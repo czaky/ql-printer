@@ -129,6 +129,16 @@ public class PrintOptionsActivity extends Activity {
         }
     }
 
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (previewPermBanner != null) {
+            SharedPreferences p = getSharedPreferences("ql", MODE_PRIVATE);
+            previewPermBanner.setVisibility(
+                    UiHelper.needsPreviewPermissionBanner(this, p) ? View.VISIBLE : View.GONE);
+        }
+    }
+
     private View buildUi(PrinterInfo pInfo, int halftoneMode, int cropMode, int printScope, int cutMode, int rotMode, int fitMode) {
         ScrollView scroll = new ScrollView(this);
         LinearLayout root = new LinearLayout(this);

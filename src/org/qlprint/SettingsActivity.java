@@ -163,6 +163,15 @@ public class SettingsActivity extends Activity {
     }
 
     @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (previewPermBanner != null) {
+            previewPermBanner.setVisibility(
+                    UiHelper.needsPreviewPermissionBanner(this, prefs) ? View.VISIBLE : View.GONE);
+        }
+    }
+
+    @Override
     protected void onPause() {
         pollHandler.removeCallbacksAndMessages(null);
         super.onPause();

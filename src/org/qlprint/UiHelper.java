@@ -780,36 +780,51 @@ public final class UiHelper {
     }
 
     /**
-     * Opens official Android permission setup for Android Print WYSIWYG Preview:
-     * requests POST_NOTIFICATIONS on Android 13+ (for Heads-Up Preview banners) and opens
-     * "Display over other apps" (SYSTEM_ALERT_WINDOW) for instant zero-tap pop-up previews.
+     * Requests standard non-restricted Notification permission (POST_NOTIFICATIONS on Android 13+,
+     * or opens App Notification Settings if previously dismissed) so QL-Printer can display a
+     * 1-tap Heads-Up Preview banner after Print without triggering Android 15+ ECM restrictions.
      */
     public static void openPreviewPermissionSetup(Activity act) {
         if (act == null) return;
+        android.content.SharedPreferences p = act.getSharedPreferences("ql", Context.MODE_PRIVATE);
         if (Build.VERSION.SDK_INT >= 33
                 && act.checkSelfPermission("android.permission.POST_NOTIFICATIONS")
                 != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            boolean askedBefore = p.getBoolean("asked_notif_perm", false);
+            if (!askedBefore || act.shouldShowRequestPermissionRationale("android.permission.POST_NOTIFICATIONS")) {
+                p.edit().putBoolean("asked_notif_perm", true).apply();
+                try {
+                    act.requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 101);
+                    return;
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+        if (Build.VERSION.SDK_INT >= 26) {
             try {
-                act.requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 101);
+                android.content.Intent ni = new android.content.Intent(
+                        android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS);
+                ni.putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, act.getPackageName());
+                act.startActivity(ni);
+                return;
             } catch (Throwable ignored) {
             }
         }
-        if (Build.VERSION.SDK_INT >= 23 && !android.provider.Settings.canDrawOverlays(act)) {
-            try {
-                android.content.Intent i = new android.content.Intent(
-                        android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                        android.net.Uri.parse("package:" + act.getPackageName()));
-                act.startActivity(i);
-            } catch (Throwable ignored) {
-            }
+        try {
+            android.content.Intent ai = new android.content.Intent(
+                    android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    android.net.Uri.parse("package:" + act.getPackageName()));
+            act.startActivity(ai);
+        } catch (Throwable ignored) {
         }
     }
 
-    /** Returns true when Preview before printing needs overlay/notification permission on Android 10+. */
+    /** Returns true when Preview before printing needs notification/overlay permission on Android 10+. */
     public static boolean needsPreviewPermissionBanner(Context c, android.content.SharedPreferences p) {
         return Build.VERSION.SDK_INT >= 29
                 && PrinterStore.readPreviewPrintService(p)
-                && !QlPrintService.canOverlayPopup(c);
+                && !QlPrintService.canOverlayPopup(c)
+                && !QlPrintService.canPostNotifications(c);
     }
 
     /** Compact info panel + 1-tap "Allow pop-up preview" button shown when overlay permission is off. */

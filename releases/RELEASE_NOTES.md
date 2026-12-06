@@ -5,6 +5,9 @@ Archived APKs are stored under `releases/QL-Printer_v<Version>_code<Build>.apk`.
 
 ---
 
+## v2.8.3 (Build 37) — 2026-12-06
+- **Use Non-Restricted 1-Tap Notification Permission for Preview (`UiHelper` / `SettingsActivity` / `PrintOptionsActivity`):** Fixed `openPreviewPermissionSetup` colliding `POST_NOTIFICATIONS` with Android 15–17's ECM-restricted *"Display over other apps"* screen (`EnhancedConfirmationDialogActivity` → *"App was denied access"* on sideloaded APKs / during calls). Tapping **`Allow preview notifications`** now opens the standard 1-tap system notification prompt (never blocked by ECM) and hides the setup banner as soon as Notifications are granted
+
 ## v2.8.2 (Build 36) — 2026-12-06
 - **Fix Android 14–17 Silent `BAL_BLOCK` on `Print` (`QlPrintService` 3-Tier Delivery + 650 ms Watchdog):** Added official `SYSTEM_ALERT_WINDOW` + `POST_NOTIFICATIONS` support with a 3-tier delivery pipeline: (1) instant zero-tap `Print Label` pop-up when *"Display over other apps"* is granted (guarded by a 650 ms `markPreviewOpened` handshake watchdog), (2) high-priority Heads-Up Notification (`Preview` / `Print`) when Notifications are enabled, and (3) guaranteed direct-print fallback when neither permission is granted — so hitting **Print** can never silently hang or drop a job; plus automatic cleanup of orphaned `STATE_STARTED` jobs on service reconnect and a 1-tap `Allow pop-up preview` setup banner in `Settings` & `Print Options`
 - **Fix Android `Paper size` Default Tie-Breaker (`Smart Auto` Always Default):** Preserved the canonical `MediaSize` ID and exact height on the default preset (`defScope`) with unique `−1..−3 mil` heights on the 3 alternate scope presets so Android `PrintSpooler`'s closest-size matcher always selects `Smart Auto` instead of tie-breaking to `Barcode / QR Only`

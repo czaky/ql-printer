@@ -328,8 +328,8 @@
     <string name="sw_preview_print">Предпросмотр печати</string>
     <string name="sw_preview_print_sub">Показать обрезку и опции перед печатью</string>
     <string name="share_sub_print_svc">Предпросмотр Android</string>
-    <string name="btn_allow_popup">Разрешить всплыв. окно</string>
-    <string name="banner_popup_perm">Разрешите «Поверх других окон» (или уведомления), чтобы открывать предпросмотр после «Печать» — иначе печать начнётся сразу.</string>
+    <string name="btn_allow_popup">Разрешить уведомл. просмотра</string>
+    <string name="banner_popup_perm">Разрешите уведомления для баннера предпросмотра после «Печать» — иначе печать начнётся сразу.</string>
     <string name="notif_preview_title">Этикетка готова к просмотру</string>
     <string name="notif_preview_body">Нажмите: обрезка, Вся стр. или QR</string>
 </resources>

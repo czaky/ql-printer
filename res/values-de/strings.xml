@@ -328,8 +328,8 @@
     <string name="sw_preview_print">Vorschau vor Druck</string>
     <string name="sw_preview_print_sub">Zuschnitt &amp; Optionen vor Druck zeigen</string>
     <string name="share_sub_print_svc">Android-Druckvorschau</string>
-    <string name="btn_allow_popup">Pop-up-Vorschau erlauben</string>
-    <string name="banner_popup_perm">Erlauben Sie „Über anderen Apps einblenden“ (oder Benachrichtigungen), damit nach „Drucken“ die Vorschau erscheint — sonst wird direkt gedruckt.</string>
+    <string name="btn_allow_popup">Vorschau-Hinweis erlauben</string>
+    <string name="banner_popup_perm">Erlauben Sie Benachrichtigungen für das 1-Tipp-Vorschau-Banner nach „Drucken“ — sonst wird direkt gedruckt.</string>
     <string name="notif_preview_title">Etikett bereit zur Vorschau</string>
     <string name="notif_preview_body">Tippen für Zuschnitt, Ganze Seite oder QR</string>
 </resources>
