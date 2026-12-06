@@ -1,0 +1,271 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Brand & Activity Titles -->
+    <string name="app_name">QL-Printer</string>
+    <string name="app_subtitle">Brother QL Print Service</string>
+    <string name="add_printer_title">Add Printer</string>
+    <string name="add_printer_subtitle">Wi-Fi scan or IP</string>
+    <string name="print_options_title">Print Options</string>
+    <string name="print_options_subtitle">This job</string>
+    <string name="share_print_label">Print Label</string>
+    <string name="print_label_title">Print Label</string>
+
+    <!-- Onboarding Card -->
+    <string name="onboarding_title">Enable Print Service</string>
+    <string name="onboarding_body">Enable "QL-Printer" in Android Print settings so QL printers appear in all apps.</string>
+    <string name="btn_open_print_settings">Print Settings</string>
+
+    <!-- Status Pills & Media -->
+    <string name="pill_checking">CHECKING</string>
+    <string name="pill_scanning">● SCAN</string>
+    <string name="pill_not_found">NOT FOUND</string>
+    <string name="pill_offline">✖ OFFLINE</string>
+    <string name="pill_attention">▲ ALERT</string>
+    <string name="pill_printing">● PRINTING</string>
+    <string name="pill_ready">● READY</string>
+
+    <string name="searching_wifi">Scanning Wi-Fi…</string>
+    <string name="searching_wifi_placeholder">Scanning Wi-Fi…</string>
+    <string name="searching_wifi_desc">Auto-discovering Brother QL</string>
+    <string name="auto_finding_printer">Finding Brother QL…</string>
+    <string name="checking_mdns_subnet">Scanning local Wi-Fi</string>
+    <string name="scanning_network_auto">Scanning network…</string>
+    <string name="no_printer_found_title">No Printer Found</string>
+    <string name="no_printer_found_hint">Check power/Wi-Fi or tap + By IP</string>
+    <string name="supports_dk_rolls">Supports DK rolls &amp; die-cut labels</string>
+    <string name="no_printer_responded">No Brother QL replied on Wi-Fi</string>
+
+    <string name="loaded_media_header">MEDIA</string>
+    <string name="media_diecut_fmt">%1$s Die-Cut</string>
+    <string name="media_roll_fmt">%1$s Roll</string>
+    <string name="media_twocolor_fmt">%1$s Black/Red</string>
+    <string name="media_diecut_geom">%1$d×%2$d px @ 300 dpi</string>
+    <string name="media_roll_geom">%1$d px wide @ 300 dpi</string>
+    <string name="sensor_auto_short">Auto-detected</string>
+    <string name="sensor_auto_hint">Auto-detect on</string>
+    <string name="manual_media_active">Manual size</string>
+
+    <!-- Diagnostic KV Rows -->
+    <string name="kv_print_status">Status</string>
+    <string name="kv_diagnostics">Alerts</string>
+    <string name="kv_network">Network</string>
+    <string name="kv_ports">Ports</string>
+    <string name="kv_firmware">FW / Up</string>
+    <string name="kv_android_service">Service</string>
+
+    <string name="state_printing">Printing</string>
+    <string name="state_stopped">Stopped</string>
+    <string name="state_idle">Idle</string>
+    <string name="state_online">Online</string>
+    <string name="state_unknown">Unknown</string>
+    <string name="queue_count_fmt">%1$d queued</string>
+    <string name="accepting_jobs">Accepting</string>
+    <string name="paused_jobs">Paused</string>
+    <string name="no_active_errors">OK</string>
+    <string name="ports_probe_hint">:%1$d (tap Refresh)</string>
+    <string name="up_fmt">Up %1$s</string>
+    <string name="service_enabled_full">✔ Enabled</string>
+    <string name="service_disabled_full">✖ Disabled</string>
+    <string name="service_active">✔ Active</string>
+    <string name="service_disabled">✖ Disabled</string>
+    <string name="checked_time_fmt">%1$s</string>
+
+    <!-- Hardware Errors & Hints -->
+    <string name="err_cover_open">Cover open</string>
+    <string name="hint_cover_open">Close cover</string>
+    <string name="err_no_media">No media</string>
+    <string name="hint_no_media">Load DK roll</string>
+    <string name="err_jam">Paper / cutter jam</string>
+    <string name="hint_jam">Clear paper path</string>
+    <string name="err_wrong_media">Wrong media</string>
+    <string name="hint_wrong_media">Tap Refresh</string>
+    <string name="err_offline">Offline</string>
+    <string name="hint_offline">Check power &amp; Wi-Fi</string>
+
+    <!-- Side-by-Side Action Buttons (Strict Fit Budgets) -->
+    <string name="btn_refresh">Refresh</string>
+    <string name="btn_test_print">Test</string>
+    <string name="btn_web_ui">Web UI</string>
+    <string name="btn_quick_text">Text Label</string>
+    <string name="btn_auto_discover">Auto-Scan</string>
+    <string name="btn_add_ip">+ By IP</string>
+    <string name="btn_configure">Edit</string>
+    <string name="btn_run_self_test">Self-Test</string>
+    <string name="btn_view_log">Log</string>
+    <string name="btn_share_log">Share</string>
+    <string name="btn_clear_log">Clear</string>
+    <string name="btn_mode_web">Webpage</string>
+    <string name="btn_mode_text">Text / URL</string>
+    <string name="btn_paste">Paste</string>
+    <string name="btn_scan_again">Scan</string>
+    <string name="btn_add_printer">Add Printer</string>
+    <string name="btn_apply_job">Apply</string>
+
+    <!-- Reprint Last Flow -->
+    <string name="reprint_section_label">LAST PRINT</string>
+    <string name="reprint_details_one">1× %1$s • %2$s</string>
+    <string name="reprint_details_many">%1$d× %2$s • %3$s</string>
+    <string name="btn_reprint_last">↻ Reprint</string>
+    <string name="btn_reprinting">Sending…</string>
+    <string name="reprint_no_cache">No saved label.</string>
+    <string name="reprint_no_printer">No printer set.</string>
+    <string name="reprint_sending">Sending to %1$s…</string>
+    <string name="reprint_ok">✔ Sent to %1$s</string>
+    <string name="reprint_failed">Failed: %1$s</string>
+
+    <!-- Printers Card & Dialogs -->
+    <string name="printers_section">Printers</string>
+    <string name="printers_hint">Wi-Fi printers appear in Android Print.</string>
+    <string name="no_printers_saved">No printers yet. Tap Auto-Scan.</string>
+    <string name="default_badge">★ Default</string>
+    <string name="add_ip_dialog_title">Add by IP</string>
+    <string name="hint_printer_ip">IP (e.g. 192.168.1.198)</string>
+    <string name="hint_printer_port">Port (9100)</string>
+    <string name="btn_add_detect">Add</string>
+    <string name="btn_cancel">Cancel</string>
+    <string name="btn_save">Save</string>
+    <string name="btn_set_default">Default</string>
+    <string name="btn_remove">Remove</string>
+    <string name="configure_title">%1$s</string>
+    <string name="lbl_nickname">Name (opt.)</string>
+    <string name="lbl_printer_model">Model</string>
+    <string name="sw_twocolor">Black/Red roll (DK-22251)</string>
+    <string name="sw_autodetect">Auto-detect media</string>
+    <string name="lbl_manual_media_type">Type</string>
+    <string name="lbl_manual_roll_width">Roll width</string>
+    <string name="lbl_manual_diecut">Label size</string>
+
+    <!-- Print Defaults & Options -->
+    <string name="print_defaults_section">Defaults</string>
+    <string name="this_print_job_section">Options</string>
+    <string name="target_printer_media_section">Printer</string>
+    <string name="sw_auto_crop">Auto-crop</string>
+    <string name="sw_auto_crop_sub">Trim margins to label</string>
+    <string name="sw_auto_length">Auto-length</string>
+    <string name="sw_auto_length_sub">Fit roll to content</string>
+    <string name="sw_split_multi">Split multi-labels</string>
+    <string name="sw_split_multi_sub">Print stacked labels separately</string>
+    <string name="sw_hq">High quality</string>
+    <string name="sw_hq_sub">Higher contrast</string>
+    <string name="lbl_graphics_mode">Graphics</string>
+    <string name="lbl_fit_mode">Scaling</string>
+    <string name="lbl_cutter_mode">Cutter</string>
+    <string name="lbl_orientation">Orientation</string>
+
+    <!-- Advanced & Diagnostics -->
+    <string name="advanced_section">Advanced</string>
+    <string name="lbl_threshold">Darkness % (default 70)</string>
+    <string name="lbl_max_len">Max roll length (mm, def. 250)</string>
+    <string name="sw_allow_long">Long labels (up to 3 m)</string>
+    <string name="sw_allow_long_sub">Ignore max length guard</string>
+    <string name="no_log_entries">No logs.</string>
+    <string name="log_cleared">Log cleared.</string>
+    <string name="share_log_title">Share Log</string>
+
+    <!-- Feedback & Toasts -->
+    <string name="fb_scanning_wifi">Scanning Wi-Fi…</string>
+    <string name="fb_scan_none">No Brother QL found.</string>
+    <string name="fb_scan_found">Found %1$d printer(s).</string>
+    <string name="fb_add_printer_first">Add a printer first.</string>
+    <string name="fb_querying_sensors">Checking %1$s…</string>
+    <string name="fb_live_sensor">✔ %1$s</string>
+    <string name="fb_no_sensor_resp">No reply from %1$s</string>
+    <string name="fb_connecting">Connecting to %1$s…</string>
+    <string name="fb_added_media">Added %1$s (%2$s)</string>
+    <string name="fb_saved_ip">Saved %1$s</string>
+    <string name="fb_sending_test">Testing %1$s…</string>
+    <string name="fb_test_sent">✔ Test sent (%1$s, %2$s)</string>
+    <string name="fb_test_failed">Test failed: %1$s</string>
+    <string name="fb_browser_error">Browser error: %1$s</string>
+    <string name="fb_settings_error">Settings error: %1$s</string>
+    <string name="selftest_sizes_ok">✔ %1$d roll sizes (%2$s..%3$s)</string>
+    <string name="selftest_saved_printers">• Printers: %1$d</string>
+
+    <!-- SharePrintActivity -->
+    <string name="share_sub_web">Webpage</string>
+    <string name="share_sub_text">Text</string>
+    <string name="share_sub_image">Image</string>
+    <string name="share_sub_pdf">PDF</string>
+    <string name="target_printer_section">Printer</string>
+    <string name="label_text_section">Text</string>
+    <string name="hint_label_text">Type or paste text…</string>
+    <string name="sw_bold_first">Bold 1st line</string>
+    <string name="sw_bold_first_sub">Highlight heading</string>
+    <string name="preview_section">Preview</string>
+    <string name="preparing_preview">Rendering…</string>
+    <string name="lbl_copies">Copies</string>
+    <string name="btn_print_label">Print</string>
+    <string name="btn_printing">Printing…</string>
+    <string name="no_printer_badge">▲ No printer found</string>
+    <string name="still_searching">Searching for printer…</string>
+    <string name="nothing_to_print">Nothing to print.</string>
+    <string name="loading_webpage">Loading %1$s…</string>
+    <string name="smart_region_fmt">Auto: %1$s</string>
+    <string name="region_mixed">Text sharp + Photo dither</string>
+    <string name="region_photo">Photo dither</string>
+    <string name="region_sharp">Sharp B/W</string>
+    <string name="preview_split_fmt">%1$d labels (#1) • </string>
+    <string name="preview_img_of_fmt">1/%1$d imgs • </string>
+    <string name="preview_page_of_fmt">1/%1$d pgs • </string>
+    <string name="preview_error">Error: %1$s</string>
+    <string name="sent_to_printer">Sent to %1$s</string>
+    <string name="print_failed">Failed: %1$s</string>
+
+    <!-- AddPrinterActivity -->
+    <string name="discovered_wifi_section">Found on Wi-Fi</string>
+    <string name="searching_printers">Scanning Wi-Fi…</string>
+    <string name="no_printers_try_ip">None found. Add by IP below.</string>
+    <string name="tap_printer_select">Tap to select:</string>
+    <string name="selected_printer_toast">Selected %1$s</string>
+    <string name="add_manual_section">Add by IP</string>
+    <string name="add_manual_hint">If printer is on another subnet.</string>
+    <string name="enter_ip_toast">Enter IP address.</string>
+    <string name="checking_ip">Checking %1$s…</string>
+    <string name="printer_saved_ok">Saved %1$s</string>
+    <string name="printer_saved_offline">Saved %1$s (offline)</string>
+
+    <!-- PrintService Progress -->
+    <string name="svc_checking_sensors">Checking printer…</string>
+    <string name="svc_reconnecting">Reconnecting…</string>
+    <string name="svc_rendering_page">Page %1$d/%2$d…</string>
+    <string name="svc_sending_to">Sending to %1$s…</string>
+
+    <!-- Spinner String Arrays -->
+    <string-array name="halftone_modes">
+        <item>Auto (Text + Photo)</item>
+        <item>Sharp B/W</item>
+        <item>Photo Dither</item>
+    </string-array>
+
+    <string-array name="cut_modes">
+        <item>Every label</item>
+        <item>End of job</item>
+        <item>No cut</item>
+    </string-array>
+
+    <string-array name="orientation_modes">
+        <item>Auto</item>
+        <item>Portrait (0°)</item>
+        <item>Landscape (90°)</item>
+    </string-array>
+
+    <string-array name="rotate_short_labels">
+        <item>Auto</item>
+        <item>0°</item>
+        <item>90°</item>
+        <item>180°</item>
+        <item>270°</item>
+    </string-array>
+
+    <string-array name="manual_media_types">
+        <item>Roll</item>
+        <item>Die-cut</item>
+    </string-array>
+
+    <string-array name="fit_modes">
+        <item>Fit</item>
+        <item>Fill width</item>
+        <item>Fill height</item>
+        <item>Stretch</item>
+    </string-array>
+</resources>

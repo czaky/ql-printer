@@ -1,0 +1,1263 @@
+package org.qlprint;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.DialogInterface;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.Paint;
+import android.graphics.Typeface;
+import android.net.Uri;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.print.PrintAttributes;
+import android.provider.Settings;
+import android.text.Editable;
+import android.text.InputType;
+import android.text.TextWatcher;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.AdapterView;
+import android.widget.ArrayAdapter;
+import android.widget.CompoundButton;
+import android.widget.EditText;
+import android.widget.HorizontalScrollView;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.Spinner;
+import android.widget.Switch;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import java.text.SimpleDateFormat;
+import java.util.Collections;
+import java.util.Date;
+import java.util.List;
+import java.util.Locale;
+
+/**
+ * Modern Day/Night Cards UI for QL-Printer:
+ * 1. Onboarding banner (auto-hides once enabled in Android Printing)
+ * 2. Dedicated Printer Status & Diagnostics Card (live loaded media, print
+ * engine state,
+ * queued jobs, port health, firmware, uptime, and actionable error hints)
+ * 3. Multi-Printer mDNS Discovery & Management Card
+ * 4. Instant-saving Print Defaults Card (auto-crop, auto-length, Atkinson
+ * dithering, cutter mode)
+ * 5. Collapsible Advanced & Diagnostics Card (threshold, length guard,
+ * self-test, crash log)
+ */
+public class SettingsActivity extends Activity {
+
+    private static final Integer[] ROLL_WIDTHS = { 12, 29, 38, 50, 54, 62, 102, 103 };
+
+    private SharedPreferences prefs;
+    private String selectedPrinterId;
+    private QlNet.PortHealth lastPortHealth;
+    private BrotherRaster.DetectedMedia lastLiveTelemetry;
+    private volatile boolean scanning = false;
+    private volatile boolean pollInFlight = false;
+    private final Handler pollHandler = new Handler(Looper.getMainLooper());
+    private static final long AUTO_POLL_MS = 5000L;
+
+    private final Runnable pollRunnable = new Runnable() {
+        @Override
+        public void run() {
+            if (!UiHelper.isActivityAlive(SettingsActivity.this))
+                return;
+            PrinterStore.PrinterEntry cur = activePrinter();
+            if (cur != null && !scanning && !pollInFlight) {
+                pollInFlight = true;
+                final PrinterStore.PrinterEntry target = cur;
+                new Thread(new Runnable() {
+                    @Override
+                    public void run() {
+                        try {
+                            final BrotherRaster.DetectedMedia det = QlNet.detectMedia(target.ip, target.port,
+                                    target.model, 1500, 1500);
+                            if (det != null) {
+                                PrinterStore.updateSensor(SettingsActivity.this, target.id, det, true);
+                                runOnUiThread(new Runnable() {
+                                    @Override
+                                    public void run() {
+                                        if (!UiHelper.isActivityAlive(SettingsActivity.this))
+                                            return;
+                                        lastLiveTelemetry = det;
+                                        refreshStatusCard();
+                                        refreshPrintersList();
+                                    }
+                                });
+                            }
+                        } finally {
+                            pollInFlight = false;
+                        }
+                    }
+                }).start();
+            }
+            pollHandler.postDelayed(this, AUTO_POLL_MS);
+        }
+    };
+
+    // Onboarding card
+    private LinearLayout onboardingCard;
+
+    // Dedicated Printer Status & Diagnostics Card views
+    private LinearLayout statusSwitcherRow;
+    private TextView stPrinterName, stStatePill;
+    private TextView stMediaTitle, stMediaGeom, stMediaSource;
+    private TextView stPrintQueue, stReasons, stNetwork, stPorts, stFirmware, stServiceCheck;
+    private LinearLayout reprintPanel;
+    private TextView stReprintDetails, stReprintBtn;
+    private TextView stActionFeedback;
+
+    // Printers list card
+    private LinearLayout printersListBox;
+    private TextView printersHint;
+
+    // Collapsible advanced section
+    private LinearLayout advancedContent;
+    private TextView advancedHeader;
+    private boolean advancedExpanded = false;
+    private EditText thresholdEdit, maxLenEdit;
+    private TextView diagLogOut;
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        prefs = getSharedPreferences("ql", MODE_PRIVATE);
+        CrashLog.install(this);
+
+        if (getIntent() != null && getIntent().hasExtra("printer_id")) {
+            selectedPrinterId = getIntent().getStringExtra("printer_id");
+        }
+        setContentView(buildUi());
+        scanning = true;
+        refreshAllUi();
+        runMdnsAndRefreshStatus(false);
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        refreshAllUi();
+        PrinterStore.PrinterEntry cur = activePrinter();
+        if (!scanning && (cur == null || !cur.online)) {
+            runMdnsAndRefreshStatus(false);
+        }
+        pollHandler.removeCallbacksAndMessages(null);
+        pollHandler.postDelayed(pollRunnable, AUTO_POLL_MS);
+    }
+
+    @Override
+    protected void onPause() {
+        pollHandler.removeCallbacksAndMessages(null);
+        super.onPause();
+    }
+
+    private boolean isServiceEnabled() {
+        return QlPrintService.isServiceEnabled(this);
+    }
+
+    private PrinterStore.PrinterEntry activePrinter() {
+        if (selectedPrinterId != null && !selectedPrinterId.isEmpty()) {
+            PrinterStore.PrinterEntry e = PrinterStore.getById(this, selectedPrinterId);
+            if (e != null)
+                return e;
+        }
+        PrinterStore.PrinterEntry def = PrinterStore.getDefaultPrinter(this);
+        if (def != null)
+            selectedPrinterId = def.id;
+        return def;
+    }
+
+    private View buildUi() {
+        ScrollView scroll = new ScrollView(this);
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        int pad = UiHelper.dp(this, 16);
+        root.setPadding(pad, pad, pad, pad);
+
+        root.addView(UiHelper.headerBar(this, getString(R.string.app_name),
+                getString(R.string.app_subtitle)));
+
+        // ---- 1. Onboarding Banner Card (auto-hides when service is enabled) ----
+        onboardingCard = UiHelper.card(this);
+        onboardingCard.addView(UiHelper.sectionTitle(this, getString(R.string.onboarding_title)));
+        onboardingCard.addView(UiHelper.bodyText(this, getString(R.string.onboarding_body), true));
+        LinearLayout.LayoutParams enableLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        enableLp.topMargin = UiHelper.dp(this, 10);
+        onboardingCard.addView(UiHelper.primaryButton(this, getString(R.string.btn_open_print_settings),
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        openAndroidPrintSettings();
+                    }
+                }), enableLp);
+        root.addView(onboardingCard);
+
+        // ---- 2. Dedicated Printer Status & Diagnostics Card ----
+        LinearLayout statusCard = UiHelper.card(this);
+
+        HorizontalScrollView switcherScroll = new HorizontalScrollView(this);
+        switcherScroll.setHorizontalScrollBarEnabled(false);
+        statusSwitcherRow = new LinearLayout(this);
+        statusSwitcherRow.setOrientation(LinearLayout.HORIZONTAL);
+        switcherScroll.addView(statusSwitcherRow);
+        statusCard.addView(switcherScroll);
+
+        stPrinterName = new TextView(this);
+        stPrinterName.setTextSize(17);
+        stPrinterName.setTypeface(null, Typeface.BOLD);
+        stPrinterName.setTextColor(UiHelper.color(this, R.color.text_primary));
+        stStatePill = UiHelper.pill(this, getString(R.string.pill_checking),
+                R.drawable.bg_pill_info, R.color.status_info_fg);
+        LinearLayout stTop = UiHelper.headerWithAction(this, stPrinterName, stStatePill);
+        stTop.setPadding(0, UiHelper.dp(this, 4), 0, UiHelper.dp(this, 6));
+        statusCard.addView(stTop);
+
+        // Highlighted Loaded Media Sub-panel
+        LinearLayout mediaPanel = UiHelper.subPanel(this);
+        TextView mediaLbl = UiHelper.bodyText(this, getString(R.string.loaded_media_header), true);
+        mediaLbl.setTextSize(11);
+        mediaLbl.setTypeface(null, Typeface.BOLD);
+        mediaPanel.addView(mediaLbl);
+
+        stMediaTitle = new TextView(this);
+        stMediaTitle.setTextSize(16);
+        stMediaTitle.setTypeface(null, Typeface.BOLD);
+        stMediaTitle.setTextColor(UiHelper.color(this, R.color.text_primary));
+        stMediaTitle.setPadding(0, UiHelper.dp(this, 2), 0, UiHelper.dp(this, 2));
+        mediaPanel.addView(stMediaTitle);
+
+        stMediaGeom = UiHelper.bodyText(this, "", true);
+        mediaPanel.addView(stMediaGeom);
+
+        stMediaSource = UiHelper.bodyText(this, "", true);
+        stMediaSource.setTextSize(12);
+        mediaPanel.addView(stMediaSource);
+        statusCard.addView(mediaPanel);
+
+        // Diagnostic Telemetry Key-Value Rows
+        stPrintQueue = new TextView(this);
+        stReasons = new TextView(this);
+        stNetwork = new TextView(this);
+        stPorts = new TextView(this);
+        stFirmware = new TextView(this);
+        stServiceCheck = new TextView(this);
+
+        statusCard.addView(UiHelper.kvRow(this, getString(R.string.kv_print_status), stPrintQueue));
+        statusCard.addView(UiHelper.kvRow(this, getString(R.string.kv_diagnostics), stReasons));
+        statusCard.addView(UiHelper.kvRow(this, getString(R.string.kv_network), stNetwork));
+        statusCard.addView(UiHelper.kvRow(this, getString(R.string.kv_ports), stPorts));
+        statusCard.addView(UiHelper.kvRow(this, getString(R.string.kv_firmware), stFirmware));
+        statusCard.addView(UiHelper.kvRow(this, getString(R.string.kv_android_service), stServiceCheck));
+
+        // Quick Actions Row (responsive: horizontal on normal fonts, stacked full-width on large fonts)
+        TextView btnRefresh = UiHelper.chipButton(this, getString(R.string.btn_refresh), new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                refreshActivePrinterLive(true);
+            }
+        });
+        TextView btnTest = UiHelper.chipButton(this, getString(R.string.btn_test_print), new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                testPrintActive();
+            }
+        });
+        TextView btnWeb = UiHelper.chipButton(this, getString(R.string.btn_web_ui), new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                openWebUi();
+            }
+        });
+        LinearLayout stActions = UiHelper.buttonRow(this, btnRefresh, btnTest, btnWeb);
+        stActions.setPadding(0, UiHelper.dp(this, 10), 0, 0);
+        statusCard.addView(stActions);
+
+        LinearLayout.LayoutParams qtLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        qtLp.topMargin = UiHelper.dp(this, 8);
+        statusCard.addView(UiHelper.primaryButton(this, getString(R.string.btn_quick_text), new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                Intent i = new Intent(SettingsActivity.this, SharePrintActivity.class);
+                i.putExtra("quick_text_mode", true);
+                startActivity(i);
+            }
+        }), qtLp);
+
+        // Dedicated Last Printed Label Panel (clean separation of details + 1-tap Reprint button)
+        reprintPanel = UiHelper.subPanel(this);
+        reprintPanel.setVisibility(View.GONE);
+        TextView rpHdr = UiHelper.bodyText(this, getString(R.string.reprint_section_label), true);
+        rpHdr.setTextSize(11);
+        rpHdr.setTypeface(null, Typeface.BOLD);
+        reprintPanel.addView(rpHdr);
+
+        stReprintDetails = UiHelper.bodyText(this, "", false);
+        stReprintDetails.setPadding(0, UiHelper.dp(this, 2), 0, UiHelper.dp(this, 8));
+        reprintPanel.addView(stReprintDetails);
+
+        stReprintBtn = UiHelper.chipButton(this, getString(R.string.btn_reprint_last), new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                reprintLastJob();
+            }
+        });
+        reprintPanel.addView(stReprintBtn, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        statusCard.addView(reprintPanel);
+
+        stActionFeedback = UiHelper.bodyText(this, "", true);
+        stActionFeedback.setPadding(0, UiHelper.dp(this, 8), 0, 0);
+        stActionFeedback.setVisibility(View.GONE);
+        statusCard.addView(stActionFeedback);
+
+        root.addView(statusCard);
+
+        // ---- 3. Saved & Discovered Printers Card ----
+        LinearLayout printersCard = UiHelper.card(this);
+        printersCard.addView(UiHelper.sectionTitle(this, getString(R.string.printers_section)));
+        printersHint = UiHelper.bodyText(this, getString(R.string.printers_hint), true);
+        printersCard.addView(printersHint);
+
+        printersListBox = new LinearLayout(this);
+        printersListBox.setOrientation(LinearLayout.VERTICAL);
+        printersListBox.setPadding(0, UiHelper.dp(this, 6), 0, UiHelper.dp(this, 6));
+        printersCard.addView(printersListBox);
+
+        TextView btnDiscover = UiHelper.chipButton(this, getString(R.string.btn_auto_discover), new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                runMdnsAndRefreshStatus(true);
+            }
+        });
+        TextView btnAddIp = UiHelper.chipButton(this, getString(R.string.btn_add_ip), new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                showAddByIpDialog();
+            }
+        });
+        printersCard.addView(UiHelper.buttonRow(this, btnDiscover, btnAddIp));
+        root.addView(printersCard);
+
+        // ---- 4. Print Defaults Card (instant-save toggles) ----
+        LinearLayout defCard = UiHelper.card(this);
+        defCard.addView(UiHelper.sectionTitle(this, getString(R.string.print_defaults_section)));
+
+        defCard.addView(UiHelper.switchRow(this, getString(R.string.sw_auto_crop),
+                getString(R.string.sw_auto_crop_sub),
+                prefs.getBoolean("auto_crop", true),
+                new CompoundButton.OnCheckedChangeListener() {
+                    @Override
+                    public void onCheckedChanged(CompoundButton b, boolean checked) {
+                        prefs.edit().putBoolean("auto_crop", checked).apply();
+                    }
+                }));
+
+        defCard.addView(UiHelper.switchRow(this, getString(R.string.sw_auto_length),
+                getString(R.string.sw_auto_length_sub),
+                prefs.getBoolean("auto_doc_length", true),
+                new CompoundButton.OnCheckedChangeListener() {
+                    @Override
+                    public void onCheckedChanged(CompoundButton b, boolean checked) {
+                        prefs.edit().putBoolean("auto_doc_length", checked).apply();
+                    }
+                }));
+
+        defCard.addView(UiHelper.switchRow(this, getString(R.string.sw_split_multi),
+                getString(R.string.sw_split_multi_sub),
+                prefs.getBoolean("split_multi", true),
+                new CompoundButton.OnCheckedChangeListener() {
+                    @Override
+                    public void onCheckedChanged(CompoundButton b, boolean checked) {
+                        prefs.edit().putBoolean("split_multi", checked).apply();
+                    }
+                }));
+
+        defCard.addView(UiHelper.switchRow(this, getString(R.string.sw_hq),
+                getString(R.string.sw_hq_sub),
+                prefs.getBoolean("hq", true),
+                new CompoundButton.OnCheckedChangeListener() {
+                    @Override
+                    public void onCheckedChanged(CompoundButton b, boolean checked) {
+                        prefs.edit().putBoolean("hq", checked).apply();
+                    }
+                }));
+
+        defCard.addView(UiHelper.divider(this));
+        Spinner halftoneSpin = UiHelper.addLabeledSpinner(this, defCard,
+                getString(R.string.lbl_graphics_mode),
+                getResources().getStringArray(R.array.halftone_modes),
+                PrinterStore.readDefaultHalftoneMode(prefs));
+        halftoneSpin.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            @Override
+            public void onItemSelected(AdapterView<?> parent, View view, int pos, long id) {
+                prefs.edit().putInt("halftone_mode", pos)
+                        .putBoolean("dither", pos == BrotherRaster.HALFTONE_DITHER).apply();
+            }
+
+            @Override
+            public void onNothingSelected(AdapterView<?> parent) {
+            }
+        });
+
+        Spinner cutSpin = UiHelper.addLabeledSpinner(this, defCard,
+                getString(R.string.lbl_cutter_mode),
+                getResources().getStringArray(R.array.cut_modes),
+                QlPrintService.readDefaultCutMode(prefs));
+        cutSpin.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            @Override
+            public void onItemSelected(AdapterView<?> parent, View view, int pos, long id) {
+                prefs.edit().putInt("cut_mode", pos)
+                        .putBoolean("cut", pos != BrotherRaster.CUT_NONE).apply();
+            }
+
+            @Override
+            public void onNothingSelected(AdapterView<?> parent) {
+            }
+        });
+        root.addView(defCard);
+
+        // ---- 5. Collapsible Advanced & Diagnostics Card ----
+        LinearLayout advCard = UiHelper.card(this);
+        advancedHeader = UiHelper.sectionTitle(this, getString(R.string.advanced_section) + " \u25BE");
+        advancedHeader.setClickable(true);
+        advancedHeader.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                advancedExpanded = !advancedExpanded;
+                advancedContent.setVisibility(advancedExpanded ? View.VISIBLE : View.GONE);
+                advancedHeader.setText(getString(R.string.advanced_section)
+                        + (advancedExpanded ? " \u25B4" : " \u25BE"));
+            }
+        });
+        advCard.addView(advancedHeader);
+
+        advancedContent = new LinearLayout(this);
+        advancedContent.setOrientation(LinearLayout.VERTICAL);
+        advancedContent.setVisibility(View.GONE);
+
+        advancedContent.addView(UiHelper.bodyText(this, getString(R.string.lbl_threshold), true));
+        thresholdEdit = new EditText(this);
+        thresholdEdit.setInputType(InputType.TYPE_CLASS_NUMBER);
+        thresholdEdit.setText(String.valueOf(prefs.getInt("threshold", 70)));
+        thresholdEdit.setTextColor(UiHelper.color(this, R.color.text_primary));
+        thresholdEdit.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
+            @Override public void onTextChanged(CharSequence s, int a, int b, int c) {}
+            @Override public void afterTextChanged(Editable s) {
+                int v = parseInt(thresholdEdit, 70);
+                if (v >= 1 && v <= 99)
+                    prefs.edit().putInt("threshold", v).apply();
+            }
+        });
+        advancedContent.addView(thresholdEdit);
+
+        advancedContent.addView(UiHelper.bodyText(this, getString(R.string.lbl_max_len), true));
+        maxLenEdit = new EditText(this);
+        maxLenEdit.setInputType(InputType.TYPE_CLASS_NUMBER);
+        maxLenEdit.setText(String.valueOf(prefs.getInt("max_len_mm", 250)));
+        maxLenEdit.setTextColor(UiHelper.color(this, R.color.text_primary));
+        maxLenEdit.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
+            @Override public void onTextChanged(CharSequence s, int a, int b, int c) {}
+            @Override public void afterTextChanged(Editable s) {
+                int v = parseInt(maxLenEdit, 250);
+                if (v >= 30 && v <= 3000)
+                    prefs.edit().putInt("max_len_mm", v).apply();
+            }
+        });
+        advancedContent.addView(maxLenEdit);
+
+        advancedContent.addView(UiHelper.switchRow(this, getString(R.string.sw_allow_long),
+                getString(R.string.sw_allow_long_sub),
+                prefs.getBoolean("allow_long", false),
+                new CompoundButton.OnCheckedChangeListener() {
+                    @Override
+                    public void onCheckedChanged(CompoundButton b, boolean checked) {
+                        prefs.edit().putBoolean("allow_long", checked).apply();
+                    }
+                }));
+
+        TextView btnSelfTest = UiHelper.chipButton(this, getString(R.string.btn_run_self_test), new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                runSelfTest();
+            }
+        });
+        LinearLayout.LayoutParams stLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        stLp.topMargin = UiHelper.dp(this, 8);
+        stLp.bottomMargin = UiHelper.dp(this, 8);
+        advancedContent.addView(btnSelfTest, stLp);
+
+        TextView btnViewLog = UiHelper.chipButton(this, getString(R.string.btn_view_log), new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                String log = CrashLog.read(SettingsActivity.this);
+                diagLogOut.setText(log.isEmpty() ? getString(R.string.no_log_entries) : log);
+            }
+        });
+        TextView btnShareLog = UiHelper.chipButton(this, getString(R.string.btn_share_log), new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                String log = CrashLog.read(SettingsActivity.this);
+                if (log.isEmpty()) {
+                    Toast.makeText(SettingsActivity.this, getString(R.string.no_log_entries), Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                Intent i = new Intent(Intent.ACTION_SEND);
+                i.setType("text/plain");
+                i.putExtra(Intent.EXTRA_TEXT, log);
+                startActivity(Intent.createChooser(i, getString(R.string.share_log_title)));
+            }
+        });
+        TextView btnClearLog = UiHelper.chipButton(this, getString(R.string.btn_clear_log), new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                CrashLog.clear(SettingsActivity.this);
+                diagLogOut.setText(getString(R.string.log_cleared));
+            }
+        });
+        advancedContent.addView(UiHelper.buttonRow(this, btnViewLog, btnShareLog, btnClearLog));
+
+        diagLogOut = UiHelper.bodyText(this, "", true);
+        diagLogOut.setTextSize(12);
+        diagLogOut.setPadding(0, UiHelper.dp(this, 8), 0, 0);
+        advancedContent.addView(diagLogOut);
+
+        advCard.addView(advancedContent);
+        root.addView(advCard);
+
+        scroll.addView(root);
+        return scroll;
+    }
+
+    private void refreshAllUi() {
+        onboardingCard.setVisibility(isServiceEnabled() ? View.GONE : View.VISIBLE);
+        refreshStatusCard();
+        refreshPrintersList();
+    }
+
+    private void refreshStatusCard() {
+        List<PrinterStore.PrinterEntry> all = PrinterStore.loadAll(this);
+        PrinterStore.PrinterEntry cur = activePrinter();
+
+        // Printer switcher pills (when 2+ printers exist)
+        statusSwitcherRow.removeAllViews();
+        if (all.size() > 1) {
+            for (final PrinterStore.PrinterEntry e : all) {
+                boolean selected = cur != null && e.id.equals(cur.id);
+                TextView pill = UiHelper.pill(this, e.displayTitle(),
+                        selected ? R.drawable.bg_btn_primary : R.drawable.bg_chip,
+                        selected ? R.color.accent_text : R.color.chip_fg);
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                lp.rightMargin = UiHelper.dp(this, 8);
+                lp.bottomMargin = UiHelper.dp(this, 8);
+                pill.setClickable(true);
+                pill.setOnClickListener(new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        selectedPrinterId = e.id;
+                        lastPortHealth = null;
+                        lastLiveTelemetry = null;
+                        refreshAllUi();
+                        refreshActivePrinterLive(false);
+                    }
+                });
+                statusSwitcherRow.addView(pill, lp);
+            }
+        }
+
+        boolean svcOn = isServiceEnabled();
+        if (cur == null) {
+            if (scanning) {
+                stPrinterName.setText(getString(R.string.searching_wifi));
+                stStatePill.setText(getString(R.string.pill_scanning));
+                stStatePill.setBackgroundResource(R.drawable.bg_pill_info);
+                stStatePill.setTextColor(UiHelper.color(this, R.color.status_info_fg));
+                stMediaTitle.setText(getString(R.string.auto_finding_printer));
+                stMediaGeom.setText(getString(R.string.checking_mdns_subnet));
+                stMediaSource.setText("");
+                stReasons.setText(getString(R.string.scanning_network_auto));
+            } else {
+                stPrinterName.setText(getString(R.string.no_printer_found_title));
+                stStatePill.setText(getString(R.string.pill_not_found));
+                stStatePill.setBackgroundResource(R.drawable.bg_pill_warn);
+                stStatePill.setTextColor(UiHelper.color(this, R.color.status_warn_fg));
+                stMediaTitle.setText(getString(R.string.no_printer_found_hint));
+                stMediaGeom.setText(getString(R.string.supports_dk_rolls));
+                stMediaSource.setText("");
+                stReasons.setText(getString(R.string.no_printer_responded));
+            }
+            stPrintQueue.setText("\u2014");
+            stNetwork.setText("\u2014");
+            stPorts.setText("\u2014");
+            stFirmware.setText("\u2014");
+            stServiceCheck.setText(getString(svcOn ? R.string.service_enabled_full : R.string.service_disabled_full));
+            reprintPanel.setVisibility(View.GONE);
+            return;
+        }
+
+        stPrinterName.setText(cur.displayTitle());
+
+        boolean hasErr = cur.lastError != null && !cur.lastError.isEmpty();
+        if (!cur.online && cur.lastSeenMs > 0) {
+            stStatePill.setText(getString(R.string.pill_offline));
+            stStatePill.setBackgroundResource(R.drawable.bg_pill_warn);
+            stStatePill.setTextColor(UiHelper.color(this, R.color.status_warn_fg));
+        } else if (hasErr) {
+            stStatePill.setText(getString(R.string.pill_attention));
+            stStatePill.setBackgroundResource(R.drawable.bg_pill_warn);
+            stStatePill.setTextColor(UiHelper.color(this, R.color.status_warn_fg));
+        } else if (cur.printerState == 4) {
+            stStatePill.setText(getString(R.string.pill_printing));
+            stStatePill.setBackgroundResource(R.drawable.bg_pill_info);
+            stStatePill.setTextColor(UiHelper.color(this, R.color.status_info_fg));
+        } else {
+            stStatePill.setText(getString(R.string.pill_ready));
+            stStatePill.setBackgroundResource(R.drawable.bg_pill_ok);
+            stStatePill.setTextColor(UiHelper.color(this, R.color.status_ok_fg));
+        }
+
+        // Loaded media panel (Metric/Imperial auto-unit, no protocol clutter)
+        boolean imp = UiHelper.isImperial(this);
+        if (cur.effectiveIsDieCut()) {
+            BrotherRaster.DieCutSpec spec = BrotherRaster.lookupDieCut(cur.effectiveDieCutId());
+            int[] dims = BrotherRaster.dieCutDimsMm(spec);
+            stMediaTitle.setText(getString(R.string.media_diecut_fmt,
+                    BrotherRaster.formatAreaMeasure(dims[0], dims[1], imp, true)));
+            stMediaGeom.setText(getString(R.string.media_diecut_geom, spec.printablePx, spec.rows));
+        } else {
+            int rMm = cur.effectiveRollMm();
+            int[] rp = BrotherRaster.rollParams(rMm);
+            String wFmt = BrotherRaster.formatMeasure(rMm, imp, true);
+            stMediaTitle.setText(cur.effectiveTwoColor()
+                    ? getString(R.string.media_twocolor_fmt, wFmt)
+                    : getString(R.string.media_roll_fmt, wFmt));
+            stMediaGeom.setText(getString(R.string.media_roll_geom, rp[1]));
+        }
+        String srcLine = cur.autoDetect
+                ? (cur.detSource != null && !cur.detSource.isEmpty()
+                        ? getString(R.string.sensor_auto_short)
+                        : getString(R.string.sensor_auto_hint))
+                : getString(R.string.manual_media_active);
+        stMediaSource.setText(srcLine);
+
+        // Print queue & state
+        String stateWord = getString(cur.printerState == 4 ? R.string.state_printing
+                : (cur.printerState == 5 ? R.string.state_stopped
+                        : (cur.printerState == 3 ? R.string.state_idle
+                                : (cur.online ? R.string.state_online : R.string.state_unknown))));
+        StringBuilder qSb = new StringBuilder(stateWord);
+        if (cur.queuedJobs >= 0) {
+            qSb.append(" \u2022 ").append(getString(R.string.queue_count_fmt, cur.queuedJobs));
+        }
+        if (lastLiveTelemetry != null && lastLiveTelemetry.acceptingJobs != null) {
+            qSb.append(" \u2022 ").append(getString(
+                    lastLiveTelemetry.acceptingJobs ? R.string.accepting_jobs : R.string.paused_jobs));
+        }
+        stPrintQueue.setText(qSb.toString());
+
+        // Diagnostics & localized troubleshooting hint
+        if (hasErr) {
+            stReasons.setText(UiHelper.localizeError(this, cur.lastError, true));
+            stReasons.setTextColor(UiHelper.color(this, R.color.status_warn_fg));
+        } else {
+            String rawR = (cur.stateReasons != null && !cur.stateReasons.isEmpty()
+                    && !"none".equalsIgnoreCase(cur.stateReasons))
+                    ? cur.stateReasons
+                    : getString(R.string.no_active_errors);
+            stReasons.setText(rawR);
+            stReasons.setTextColor(UiHelper.color(this, R.color.text_primary));
+        }
+
+        // Network
+        stNetwork.setText(cur.ip + (cur.hostname != null && !cur.hostname.isEmpty()
+                ? " (" + cur.hostname + ")"
+                : ""));
+
+        // Ports
+        if (lastPortHealth != null) {
+            stPorts.setText("Raw :" + lastPortHealth.rawPort + (lastPortHealth.rawOpen ? " \u2714" : " \u2716")
+                    + "   IPP :631" + (lastPortHealth.ippOpen ? " \u2714" : " \u2716")
+                    + "   HTTP :80" + (lastPortHealth.httpOpen ? " \u2714" : " \u2716"));
+        } else {
+            stPorts.setText(getString(R.string.ports_probe_hint, cur.port));
+        }
+
+        // Firmware & uptime
+        String fw = (cur.firmware != null && !cur.firmware.isEmpty()) ? ("v" + cur.firmware) : "\u2014";
+        String up = cur.upTimeSec >= 0 ? BrotherRaster.DetectedMedia.formatUptime(cur.upTimeSec) : "";
+        stFirmware.setText(up.isEmpty() ? fw : (fw + " \u2022 " + getString(R.string.up_fmt, up)));
+
+        // Android service + last checked timestamp
+        String checkedStr = cur.lastSeenMs > 0
+                ? " \u2022 " + getString(R.string.checked_time_fmt,
+                        new SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(new Date(cur.lastSeenMs)))
+                : "";
+        stServiceCheck.setText(getString(svcOn ? R.string.service_active : R.string.service_disabled) + checkedStr);
+
+        // Dedicated Last Printed Label Panel
+        if (PrinterStore.hasLastJob(this)) {
+            stReprintDetails.setText(PrinterStore.formatLastJobDetails(this));
+            stReprintBtn.setText(getString(R.string.btn_reprint_last));
+            stReprintBtn.setEnabled(true);
+            reprintPanel.setVisibility(View.VISIBLE);
+        } else {
+            reprintPanel.setVisibility(View.GONE);
+        }
+    }
+
+    private void refreshPrintersList() {
+        printersListBox.removeAllViews();
+        List<PrinterStore.PrinterEntry> all = PrinterStore.loadAll(this);
+        String defId = PrinterStore.getDefaultPrinterId(this);
+
+        if (all.isEmpty()) {
+            printersListBox.addView(UiHelper.bodyText(this, getString(R.string.no_printers_saved), true));
+            return;
+        }
+
+        for (final PrinterStore.PrinterEntry e : all) {
+            LinearLayout row = UiHelper.subPanel(this);
+            row.setClickable(true);
+            row.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    selectedPrinterId = e.id;
+                    lastPortHealth = null;
+                    lastLiveTelemetry = null;
+                    refreshAllUi();
+                    refreshActivePrinterLive(false);
+                }
+            });
+
+            String title = e.displayTitle() + (e.id.equals(defId) ? "  " + getString(R.string.default_badge) : "");
+            TextView tvTitle = new TextView(this);
+            tvTitle.setText(title);
+            tvTitle.setTextSize(14);
+            tvTitle.setTypeface(null, Typeface.BOLD);
+            tvTitle.setTextColor(UiHelper.color(this, R.color.text_primary));
+
+            TextView cfg = UiHelper.chipButton(this, getString(R.string.btn_configure), new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    showConfigurePrinterDialog(e);
+                }
+            });
+            cfg.setTextSize(12);
+            cfg.setPadding(UiHelper.dp(this, 10), UiHelper.dp(this, 4),
+                    UiHelper.dp(this, 10), UiHelper.dp(this, 4));
+            row.addView(UiHelper.headerWithAction(this, tvTitle, cfg));
+
+            String sub = e.ip + " \u2022 " + e.effectiveMediaSummary(this)
+                    + (e.lastError != null && !e.lastError.isEmpty()
+                            ? " \u2022 " + UiHelper.localizeError(this, e.lastError, false) : "");
+            row.addView(UiHelper.bodyText(this, sub, true));
+            printersListBox.addView(row);
+        }
+    }
+
+    private void runMdnsAndRefreshStatus(final boolean forceSubnetSweep) {
+        scanning = true;
+        refreshStatusCard();
+        if (forceSubnetSweep)
+            showFeedback(getString(R.string.fb_scanning_wifi));
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                final List<PrinterStore.PrinterEntry> all = LanDiscovery.discoverAndSync(SettingsActivity.this,
+                        forceSubnetSweep);
+                PrinterStore.PrinterEntry active = activePrinter();
+                BrotherRaster.DetectedMedia det = null;
+                QlNet.PortHealth ph = null;
+                if (active != null && active.ip != null && !active.ip.trim().isEmpty()) {
+                    det = QlNet.detectMedia(active.ip, active.port, active.model);
+                    ph = QlNet.checkPorts(active.ip, active.port, 900);
+                    PrinterStore.updateSensor(SettingsActivity.this, active.id, det,
+                            det != null || ph.rawOpen || ph.ippOpen || ph.httpOpen);
+                }
+                final BrotherRaster.DetectedMedia fDet = det;
+                final QlNet.PortHealth fPh = ph;
+                runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        scanning = false;
+                        if (!UiHelper.isActivityAlive(SettingsActivity.this))
+                            return;
+                        lastLiveTelemetry = fDet;
+                        lastPortHealth = fPh;
+                        refreshAllUi();
+                        if (forceSubnetSweep) {
+                            showFeedback(all.isEmpty()
+                                    ? getString(R.string.fb_scan_none)
+                                    : getString(R.string.fb_scan_found, all.size()));
+                        }
+                    }
+                });
+            }
+        }).start();
+    }
+
+    private void refreshActivePrinterLive(final boolean showFeedbackMsg) {
+        final PrinterStore.PrinterEntry cur = activePrinter();
+        if (cur == null) {
+            Toast.makeText(this, getString(R.string.fb_add_printer_first), Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (showFeedbackMsg)
+            showFeedback(getString(R.string.fb_querying_sensors, cur.ip));
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                final BrotherRaster.DetectedMedia det = QlNet.detectMedia(cur.ip, cur.port, cur.model);
+                final QlNet.PortHealth ph = QlNet.checkPorts(cur.ip, cur.port, 900);
+                boolean reachable = det != null || ph.rawOpen || ph.ippOpen || ph.httpOpen;
+                final PrinterStore.PrinterEntry updated =
+                        PrinterStore.updateSensor(SettingsActivity.this, cur.id, det, reachable);
+                runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (!UiHelper.isActivityAlive(SettingsActivity.this))
+                            return;
+                        lastLiveTelemetry = det;
+                        lastPortHealth = ph;
+                        refreshAllUi();
+                        if (showFeedbackMsg) {
+                            showFeedback(det != null
+                                    ? getString(R.string.fb_live_sensor,
+                                            updated != null ? updated.effectiveMediaSummary(SettingsActivity.this) : det.describe())
+                                    : getString(R.string.fb_no_sensor_resp, cur.ip));
+                        }
+                    }
+                });
+            }
+        }).start();
+    }
+
+    private void showAddByIpDialog() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        int p = UiHelper.dp(this, 18);
+        box.setPadding(p, p, p, 0);
+
+        final EditText ipField = new EditText(this);
+        ipField.setHint(getString(R.string.hint_printer_ip));
+        ipField.setInputType(InputType.TYPE_CLASS_TEXT);
+        box.addView(ipField);
+
+        final EditText portField = new EditText(this);
+        portField.setHint(getString(R.string.hint_printer_port));
+        portField.setInputType(InputType.TYPE_CLASS_NUMBER);
+        portField.setText("9100");
+        box.addView(portField);
+
+        new AlertDialog.Builder(this)
+                .setTitle(getString(R.string.add_ip_dialog_title))
+                .setView(box)
+                .setPositiveButton(getString(R.string.btn_add_detect), new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface dialog, int which) {
+                        final String ip = ipField.getText().toString().trim();
+                        final int port = parseInt(portField, 9100);
+                        if (ip.isEmpty())
+                            return;
+                        showFeedback(getString(R.string.fb_connecting, ip));
+                        new Thread(new Runnable() {
+                            @Override
+                            public void run() {
+                                final PrinterStore.PrinterEntry saved = LanDiscovery
+                                        .addAndVerifyByIp(SettingsActivity.this, ip, port);
+                                final QlNet.PortHealth fPh = QlNet.checkPorts(ip, port, 900);
+                                if (saved != null)
+                                    selectedPrinterId = saved.id;
+                                runOnUiThread(new Runnable() {
+                                    @Override
+                                    public void run() {
+                                        if (!UiHelper.isActivityAlive(SettingsActivity.this))
+                                            return;
+                                        lastLiveTelemetry = null;
+                                        lastPortHealth = fPh;
+                                        refreshAllUi();
+                                        showFeedback(saved != null && saved.online
+                                                ? getString(R.string.fb_added_media, ip,
+                                                        saved.effectiveMediaSummary(SettingsActivity.this))
+                                                : getString(R.string.fb_saved_ip, ip));
+                                    }
+                                });
+                            }
+                        }).start();
+                    }
+                })
+                .setNegativeButton(getString(R.string.btn_cancel), null)
+                .show();
+    }
+
+    private void showConfigurePrinterDialog(final PrinterStore.PrinterEntry entry) {
+        ScrollView sv = new ScrollView(this);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        int p = UiHelper.dp(this, 18);
+        box.setPadding(p, p, p, 0);
+
+        box.addView(UiHelper.bodyText(this, getString(R.string.lbl_nickname), true));
+        final EditText nickEdit = new EditText(this);
+        nickEdit.setText(entry.nickname != null ? entry.nickname : "");
+        box.addView(nickEdit);
+
+        int modelIdx = 0;
+        for (int i = 0; i < BrotherRaster.MODELS.length; i++) {
+            if (BrotherRaster.MODELS[i].equals(entry.model)) {
+                modelIdx = i;
+                break;
+            }
+        }
+        final Spinner modelSpin = UiHelper.addLabeledSpinner(this, box,
+                getString(R.string.lbl_printer_model), BrotherRaster.MODELS, modelIdx);
+
+        final Switch twoColorSw = new Switch(this);
+        twoColorSw.setText(getString(R.string.sw_twocolor));
+        twoColorSw.setChecked(entry.twoColorRoll);
+        twoColorSw.setVisibility(BrotherRaster.supportsTwoColor(entry.model)
+                ? View.VISIBLE
+                : View.GONE);
+        box.addView(twoColorSw);
+
+        modelSpin.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            @Override
+            public void onItemSelected(AdapterView<?> parent, View view, int pos, long id) {
+                String selModel = (String) modelSpin.getSelectedItem();
+                twoColorSw.setVisibility(BrotherRaster.supportsTwoColor(selModel)
+                        ? View.VISIBLE
+                        : View.GONE);
+            }
+
+            @Override
+            public void onNothingSelected(AdapterView<?> parent) {
+            }
+        });
+
+        final Switch autoSw = new Switch(this);
+        autoSw.setText(getString(R.string.sw_autodetect));
+        autoSw.setChecked(entry.autoDetect);
+        box.addView(autoSw);
+
+        final LinearLayout manualBox = new LinearLayout(this);
+        manualBox.setOrientation(LinearLayout.VERTICAL);
+        manualBox.setVisibility(entry.autoDetect ? View.GONE : View.VISIBLE);
+
+        final Spinner mediaSpin = UiHelper.addLabeledSpinner(this, manualBox,
+                getString(R.string.lbl_manual_media_type),
+                getResources().getStringArray(R.array.manual_media_types),
+                "diecut".equals(entry.mediaType) ? 1 : 0);
+
+        boolean imp = UiHelper.isImperial(this);
+        String[] rollLabels = new String[ROLL_WIDTHS.length];
+        int rollIdx = 0;
+        for (int i = 0; i < ROLL_WIDTHS.length; i++) {
+            rollLabels[i] = BrotherRaster.formatMeasure(ROLL_WIDTHS[i], imp, true);
+            if (ROLL_WIDTHS[i] == entry.rollMm) rollIdx = i;
+        }
+        final Spinner rollSpin = UiHelper.addLabeledSpinner(this, manualBox,
+                getString(R.string.lbl_manual_roll_width), rollLabels, rollIdx);
+
+        String[] dcIds = new String[BrotherRaster.DIE_CUTS.length];
+        int dcSel = 0;
+        for (int i = 0; i < dcIds.length; i++) {
+            int[] dims = BrotherRaster.dieCutDimsMm(BrotherRaster.DIE_CUTS[i]);
+            dcIds[i] = BrotherRaster.formatAreaMeasure(dims[0], dims[1], imp, true);
+            if (BrotherRaster.DIE_CUTS[i].id.equals(entry.diecutId))
+                dcSel = i;
+        }
+        final Spinner dcSpin = UiHelper.addLabeledSpinner(this, manualBox,
+                getString(R.string.lbl_manual_diecut), dcIds, dcSel);
+
+        autoSw.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+            @Override
+            public void onCheckedChanged(CompoundButton b, boolean checked) {
+                manualBox.setVisibility(checked ? View.GONE : View.VISIBLE);
+            }
+        });
+        box.addView(manualBox);
+        sv.addView(box);
+
+        new AlertDialog.Builder(this)
+                .setTitle(getString(R.string.configure_title, entry.ip))
+                .setView(sv)
+                .setPositiveButton(getString(R.string.btn_save), new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface d, int w) {
+                        entry.nickname = nickEdit.getText().toString().trim();
+                        entry.model = (String) modelSpin.getSelectedItem();
+                        entry.twoColorRoll = BrotherRaster.supportsTwoColor(entry.model)
+                                && twoColorSw.isChecked();
+                        entry.autoDetect = autoSw.isChecked();
+                        entry.mediaType = mediaSpin.getSelectedItemPosition() == 1 ? "diecut" : "roll";
+                        entry.rollMm = ROLL_WIDTHS[rollSpin.getSelectedItemPosition()];
+                        entry.diecutId = BrotherRaster.DIE_CUTS[dcSpin.getSelectedItemPosition()].id;
+                        PrinterStore.upsert(SettingsActivity.this, entry);
+                        refreshAllUi();
+                    }
+                })
+                .setNeutralButton(getString(R.string.btn_set_default), new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface d, int w) {
+                        PrinterStore.setDefaultPrinterId(SettingsActivity.this, entry.id);
+                        selectedPrinterId = entry.id;
+                        refreshAllUi();
+                    }
+                })
+                .setNegativeButton(getString(R.string.btn_remove), new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface d, int w) {
+                        PrinterStore.remove(SettingsActivity.this, entry.id);
+                        if (entry.id.equals(selectedPrinterId))
+                            selectedPrinterId = null;
+                        refreshAllUi();
+                    }
+                })
+                .show();
+    }
+
+    private void openWebUi() {
+        PrinterStore.PrinterEntry cur = activePrinter();
+        if (cur == null)
+            return;
+        String url = cur.effectiveWebUrl();
+        if (url.isEmpty())
+            return;
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+        } catch (Exception e) {
+            Toast.makeText(this, getString(R.string.fb_browser_error, e.getMessage()),
+                    Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private void openAndroidPrintSettings() {
+        try {
+            startActivity(new Intent(Settings.ACTION_PRINT_SETTINGS));
+        } catch (Exception e) {
+            Toast.makeText(this, getString(R.string.fb_settings_error, e.getMessage()),
+                    Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private void reprintLastJob() {
+        final byte[] stream = PrinterStore.loadLastJobStream(this);
+        if (stream == null) {
+            Toast.makeText(this, getString(R.string.reprint_no_cache), Toast.LENGTH_SHORT).show();
+            refreshStatusCard();
+            return;
+        }
+        String lastPid = PrinterStore.getLastJobPrinterId(this);
+        PrinterStore.PrinterEntry target = PrinterStore.getById(this, lastPid);
+        if (target == null)
+            target = activePrinter();
+        if (target == null) {
+            Toast.makeText(this, getString(R.string.reprint_no_printer), Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final PrinterStore.PrinterEntry initial = target;
+        stReprintBtn.setEnabled(false);
+        stReprintBtn.setText(getString(R.string.btn_reprinting));
+        showFeedback(getString(R.string.reprint_sending, initial.displayTitle()));
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                PrinterStore.PrinterEntry cur = initial;
+                String errText = null;
+                try {
+                    BrotherRaster.DetectedMedia det =
+                            QlNet.detectMedia(cur.ip, cur.port, cur.model, 900, 900);
+                    if (det == null && !QlNet.probe(cur.ip, cur.port, 600)) {
+                        PrinterStore.PrinterEntry healed =
+                                LanDiscovery.healPrinter(SettingsActivity.this, cur.id);
+                        if (healed != null) {
+                            cur = healed;
+                            det = QlNet.detectMedia(cur.ip, cur.port, cur.model, 900, 900);
+                        }
+                    }
+                    if (det != null) {
+                        PrinterStore.updateSensor(SettingsActivity.this, cur.id, det, true);
+                        if (det.error != null) {
+                            throw new Exception(UiHelper.localizeError(SettingsActivity.this, det.error, false));
+                        }
+                        if (det.mediaType == 0x00) {
+                            throw new Exception(getString(R.string.err_no_media));
+                        }
+                    }
+                    String err = QlNet.send(cur.ip, cur.port, stream);
+                    if (err != null) errText = UiHelper.localizeError(SettingsActivity.this, err, false);
+                } catch (Exception e) {
+                    errText = e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
+                }
+                final String fErr = errText;
+                final String targetName = cur.displayTitle();
+                runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (!UiHelper.isActivityAlive(SettingsActivity.this)) return;
+                        stReprintBtn.setEnabled(true);
+                        stReprintBtn.setText(getString(R.string.btn_reprint_last));
+                        if (fErr == null) {
+                            String okMsg = getString(R.string.reprint_ok, targetName);
+                            showFeedback(okMsg);
+                            Toast.makeText(SettingsActivity.this, okMsg, Toast.LENGTH_SHORT).show();
+                        } else {
+                            String failMsg = getString(R.string.reprint_failed, fErr);
+                            showFeedback(failMsg);
+                            Toast.makeText(SettingsActivity.this, failMsg, Toast.LENGTH_LONG).show();
+                        }
+                    }
+                });
+            }
+        }).start();
+    }
+
+    private void testPrintActive() {
+        final PrinterStore.PrinterEntry cur = activePrinter();
+        if (cur == null) {
+            Toast.makeText(this, getString(R.string.fb_add_printer_first), Toast.LENGTH_LONG).show();
+            return;
+        }
+        showFeedback(getString(R.string.fb_sending_test, cur.displayTitle()));
+        final int thrPct = prefs.getInt("threshold", 70);
+        final int cutMode = QlPrintService.readDefaultCutMode(prefs);
+        final boolean hq = prefs.getBoolean("hq", true);
+
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                String msg;
+                try {
+                    String activeModel = cur.model;
+                    boolean dcMode = cur.effectiveIsDieCut();
+                    int rollMm = cur.effectiveRollMm();
+                    BrotherRaster.DieCutSpec spec = BrotherRaster.lookupDieCut(cur.effectiveDieCutId());
+
+                    if (cur.autoDetect) {
+                        BrotherRaster.DetectedMedia det = QlNet.detectMedia(cur.ip, cur.port, activeModel);
+                        if (det != null) {
+                            PrinterStore.updateSensor(SettingsActivity.this, cur.id, det, true);
+                            if (det.error != null) {
+                                throw new Exception(UiHelper.localizeError(SettingsActivity.this, det.error, false));
+                            }
+                            if (det.mediaType == 0x00) {
+                                throw new Exception(getString(R.string.err_no_media));
+                            }
+                            if (det.model != null)
+                                activeModel = det.model;
+                            if (det.isUsable()) {
+                                dcMode = det.dieCut;
+                                if (dcMode)
+                                    spec = det.dieCutSpec;
+                                else
+                                    rollMm = det.rollMm;
+                            } else {
+                                throw new Exception(det.describe());
+                            }
+                        }
+                    }
+
+                    int[] mp = BrotherRaster.modelParams(activeModel);
+                    int devicePx = mp[0] * 8;
+                    int[] roll = BrotherRaster.rollParams(rollMm);
+                    int rows = dcMode ? spec.rows : (int) Math.round(60 / 25.4 * 300);
+                    int areaW = dcMode ? spec.printablePx : roll[1];
+                    int rightMargin = dcMode ? spec.rightMargin(mp[1]) : (roll[2] + mp[1]);
+                    int areaLeft = devicePx - rightMargin - areaW;
+
+                    Bitmap bmp = Bitmap.createBitmap(devicePx, rows, Bitmap.Config.ARGB_8888);
+                    bmp.eraseColor(Color.WHITE);
+                    Canvas c = new Canvas(bmp);
+                    Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+                    p.setColor(Color.BLACK);
+                    p.setStyle(Paint.Style.STROKE);
+                    p.setStrokeWidth(4);
+                    c.drawRect(areaLeft + 10, 10, areaLeft + areaW - 11, rows - 11, p);
+                    p.setStyle(Paint.Style.FILL);
+                    p.setTextSize(Math.min(64, rows / 4f));
+                    p.setTextAlign(Paint.Align.CENTER);
+                    c.drawText("QL-Printer Test OK", areaLeft + areaW / 2f, rows / 2f - 20, p);
+                    p.setTextSize(Math.min(40, rows / 6f));
+                    c.drawText(activeModel + " / " + (dcMode ? spec.id + " mm" : rollMm + " mm roll"),
+                            areaLeft + areaW / 2f, rows / 2f + 56, p);
+
+                    byte[] raster = Rasterizer.pack(bmp, Rasterizer.thresholdPercentToByte(thrPct), false);
+                    bmp.recycle();
+                    byte[] stream = dcMode
+                            ? BrotherRaster.encodeDieCut(Collections.singletonList(raster),
+                                    new int[] { rows }, activeModel, spec, cutMode, hq)
+                            : BrotherRaster.encode(Collections.singletonList(raster),
+                                    new int[] { rows }, activeModel, rollMm, cutMode, hq, Rasterizer.MAX_ROWS);
+                    String err = QlNet.send(cur.ip, cur.port, stream);
+                    boolean imp = UiHelper.isImperial(SettingsActivity.this);
+                    String mediaStr;
+                    if (dcMode) {
+                        int[] dims = BrotherRaster.dieCutDimsMm(spec);
+                        mediaStr = BrotherRaster.formatAreaMeasure(dims[0], dims[1], imp, true);
+                    } else {
+                        mediaStr = getString(R.string.media_roll_fmt,
+                                BrotherRaster.formatMeasure(rollMm, imp, true));
+                    }
+                    msg = err != null ? UiHelper.localizeError(SettingsActivity.this, err, false)
+                            : getString(R.string.fb_test_sent, activeModel, mediaStr);
+                } catch (Exception e) {
+                    msg = getString(R.string.fb_test_failed, e.getMessage());
+                }
+                final String fMsg = msg;
+                runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (!UiHelper.isActivityAlive(SettingsActivity.this))
+                            return;
+                        showFeedback(fMsg);
+                        refreshAllUi();
+                    }
+                });
+            }
+        }).start();
+    }
+
+    private void runSelfTest() {
+        StringBuilder sb = new StringBuilder();
+        PrinterStore.PrinterEntry cur = activePrinter();
+        int roll = cur != null ? cur.effectiveRollMm() : 62;
+        try {
+            List<PrintAttributes.MediaSize> sizes = QlPrintService.buildMediaSizes(roll);
+            sb.append(getString(R.string.selftest_sizes_ok, sizes.size(),
+                    sizes.get(0).getId(), sizes.get(sizes.size() - 1).getId())).append("\n");
+        } catch (Throwable t) {
+            sb.append("\u2716 ").append(t).append("\n");
+        }
+        sb.append(getString(isServiceEnabled()
+                ? R.string.service_enabled_full : R.string.service_disabled_full)).append("\n");
+        sb.append(getString(R.string.selftest_saved_printers, PrinterStore.loadAll(this).size())).append("\n");
+        diagLogOut.setText(sb.toString());
+        refreshActivePrinterLive(true);
+    }
+
+    private void showFeedback(String msg) {
+        stActionFeedback.setText(msg);
+        stActionFeedback.setVisibility(msg == null || msg.isEmpty() ? View.GONE : View.VISIBLE);
+    }
+
+    private int parseInt(EditText e, int fallback) {
+        try {
+            return Integer.parseInt(e.getText().toString().trim());
+        } catch (NumberFormatException ex) {
+            return fallback;
+        }
+    }
+}

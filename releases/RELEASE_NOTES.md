@@ -1,0 +1,66 @@
+# Release Notes — QL-Printer
+
+Archived APKs are stored under `releases/QL-Printer_v<Version>_code<Build>.apk`.
+`QL-Printer.apk` in the repository root is always a copy of the latest build.
+
+---
+
+## v2.6 (Build 27) — 2026-12-05
+- Added fixed-size/die-cut **Scaling** option (`Fit` [default], `Fill width`, `Fill height`, `Stretch`) in the `Print Label` Options card and `PrintOptionsActivity` (automatically hidden on continuous rolls)
+- Upgraded `Rasterizer.placeOnCanvas` to zero-copy centered `Matrix` + `clipRect` rendering so `Fill width` / `Fill height` center-crop cleanly inside the printable area without spilling into margins or allocating huge intermediate bitmaps
+
+## v2.5.6 (Build 26) — 2026-12-05
+- Unified symmetric 3-way halftone auto-detection (`BrotherRaster.detectOptimalHalftone`): automatically selects **Photo Dither** on full photos, **Sharp B/W** on predominantly B/W text/barcode/document labels (~93%+ sharp with no photo cluster), and **Auto (Text + Photo)** on genuinely mixed labels — synced directly to the `Graphics` dropdown in `Print Label`
+- `HALFTONE_SHARP` now also runs `autoLevelPaper` so dim camera photos of text/barcode labels print on spotless white paper
+
+## v2.5.5 (Build 25) — 2026-12-05
+- Robust full-photo detection (`BrotherRaster.isPredominantlyPhoto`): detects predominantly photographic images (including smooth shadows, bright sky highlights, and natural sharp edges) and automatically switches `Graphics` in `Print Label` to **Photo Dither** (and delegates directly to full-frame dithering inside `packAdaptive`) to eliminate binary tile-boundary artifacts on photos
+- Enlarged `LabelPreviewView` height on tall screens (up to `440dp` / `screenH - 350dp` on Pixel 10 Pro) while keeping the Printer selector, full Preview, and pinned Print bar visible on the first page
+
+## v2.5.4 (Build 24) — 2026-12-05
+- Fixed 2nd-share `"An unknown error occurred"` in `org.fossify.gallery`'s editor: `SharePrintActivity` now runs as a translucent modal sheet (`ShareDialogTheme`, `taskAffinity=""`, `excludeFromRecents="true"`) so the calling editor never enters `onStop()`, and immediately caches/closes shared URIs & clears `Intent` grants
+- Upgraded thermal photo dithering (`BrotherRaster.packPhotoDither` & `packAdaptive`): percentile auto-contrast stretch (`p01..p99`), subtle 4-neighbor sharpening, thermal dot-gain gamma (`1.55`), neutral `128` dither midpoint (fixing the `+51` dark threshold bias), and 100% error-conserving serpentine Floyd-Steinberg halftoning
+
+## v2.5.3 (Build 23) — 2026-12-05
+- Pinned bottom Print bar (copies `− 1× +` stepper + primary `Print` button) in `Print Label` so the Printer selector, full true-aspect Preview, and Print button are all immediately visible on the first screen without scrolling
+- Screen-adaptive `LabelPreviewView` height and compact inline printer/media header
+
+## v2.5.2 (Build 22) — 2026-12-05
+- Horizontally center the thermal label paper canvas itself in `LabelPreviewView` (keeping the left vertical ruler auxiliary with symmetric side gutters)
+
+## v2.5.1 (Build 21) — 2026-12-05
+- Omit trailing `.0` on whole-number imperial measurements (`3.0"` → `3"`, `4.0"×6.0"` → `4"×6"`)
+- Vertical preview axis shows only the number (`106` / `4.2` / `3`) since the unit (`mm` / `"`) is already shown on the horizontal axis
+
+## v2.5 (Build 20) — 2026-12-05
+**Clean `org.qlprint` Package, Spanish (`es`), & High-Contrast Preview Rulers**
+- Migrated package and source directory from `src/de/diyql/printservice` to `src/org/qlprint` (`org.qlprint`), and localized build/test scripts and documentation to English
+- Added concise **Spanish (`es`)** localization alongside English, German, Polish, and Russian (all 5 verified in `TestTranslationsAndFit`)
+- High-contrast theme-aware preview dimension rulers: **dark green (`#166534`)** in bright/light theme and **bright red (`#FF4D4D`)** in dark theme, plus `windowLightStatusBar` support on API 23+
+- Verified Brother DK imperial rounding (`0.47"`, `1.1"`, `1.5"`, `2.1"`, `2.4"`, `4.0"`, `4.1"`) across all UI views and ruler axes
+
+## v2.4 (Build 19) — 2026-12-05
+**True-Aspect Preview Canvas, Metric/Imperial Auto-Units & Concise Labels**
+- Added custom `LabelPreviewView`: renders white thermal label paper at exact physical `width : length` aspect ratio with printable margins, top width axis, and vertically stacked left length axis (fixed die-cut or computed continuous cut length)
+- Automatic **Metric (`mm`) / Imperial (`in`)** switching based on Android system locale & Regional Preferences (showing metric in parentheses where space permits)
+- Concise, abbreviated UI labels across all languages (`Preview`, `↻ Reprint`, `Auto-Scan`, etc.) and removed `(IPP)` source noise next to media size
+
+## v2.3 (Build 18) — 2026-12-05
+**4-Language Localization, Accessibility & Reprint Last Panel**
+- Added English base UI plus German (`de`), Polish (`pl`), and Russian (`ru`) system-locale translations (`locales_config.xml`) with automated fit-budget tests
+- Dedicated **Last Print** panel with 1-tap reprint, pre-flight sensor check, and DHCP IP self-healing
+- Large-font accessibility improvements (responsive button rows, wrapping key-value rows, multi-line option spinners, WCAG AAA secondary text contrast)
+
+## v2.2 (Build 16–17) — 2026-12-05
+**Region-Adaptive Halftoning, 2-Color Black/Red, & Zero-Setup Discovery**
+- `16×16` spatial patch classifier + masked Atkinson dithering (`BrotherRaster.packAdaptive`): barcodes and text stay 100% binary sharp while photos/gradients on the same label are smoothly dithered
+- Camera-photo shadow leveling (`autoLevelPaper`) and 2-up multi-label PDF splitting
+- DK-22251 2-color Black/Red printing support on QL-800 / QL-810W / QL-820NWB
+- Parallel mDNS + `/24` LAN cold auto-discovery and service boot pre-warm
+- Fixed Android 7+/13+ Print Service enabled detection via `PrintManager.isPrintServiceEnabled` (API 33+) and `disabled_print_services` (API 24–32)
+
+## v2.0–v2.1 (Build 11–15)
+**Share-to-Print (`Print Label`), IPP/HTTP Telemetry & DayNight UI**
+- Added `SharePrintActivity` for direct Share/Open printing of images, PDFs, webpages, URLs, `PROCESS_TEXT`, and quick text labels
+- Added live IPP / HTTP / TCP-9100 media & printer telemetry probes and automatic DHCP IP healing
+- Modernized DayNight light/dark UI cards, status pills, and cutter/halftone/orientation options

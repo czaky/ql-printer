@@ -1,0 +1,17 @@
+# Build artifacts
+build/
+*.idsig
+tests/fixtures/
+
+# IMPORTANT: Never commit signing keys!
+# Anyone with keystore.jks can sign updates accepted for your installed app.
+keystore.jks
+*.jks
+*.keystore
+
+# Local logs / scratch
+*.log
+dryrun/
+
+# Root APK output (archived release APKs live in releases/)
+/QL-Printer.apk

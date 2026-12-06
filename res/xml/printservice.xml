@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<print-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:settingsActivity="org.qlprint.SettingsActivity"
+    android:addPrintersActivity="org.qlprint.AddPrinterActivity"
+    android:advancedPrintOptionsActivity="org.qlprint.PrintOptionsActivity"
+    android:vendor="QL-Printer" />

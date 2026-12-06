@@ -1,0 +1,74 @@
+name: Tests & Build
+
+on:
+  push:
+    branches: ["**"]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  reference-tests:
+    name: Reference & Unit Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Run reference & unit test suite
+        run: bash tools/run_tests.sh
+      - name: Write test summary
+        if: success()
+        run: |
+          {
+            echo "### Reference & Unit Tests: PASSED"
+            echo ""
+            echo "| Suite | Coverage |"
+            echo "|---|---|"
+            echo "| \`TestEncode\` | Byte-for-byte parity vs. \`brother_ql\` (continuous + die-cut) |"
+            echo "| \`TestRotate\` & \`TestBlocks\` | Best-fill orientation & A4 auto-crop block detection |"
+            echo "| \`TestStatus\` & \`TestMdns\` | IPP / HTTP / TCP-9100 telemetry & mDNS packet parser |"
+            echo "| \`TestDitherAndCut\` & \`TestAdaptiveAndRed\` | 3-way symmetric halftone, HDR photo dither, 2-color DK-22251 |"
+            echo "| \`TestTranslationsAndFit\` | 5-language parity (\`en/de/es/pl/ru\`), button budgets, scaling & rounding |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  apk-build:
+    name: APK Build & Verify
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Install Android SDK components
+        run: |
+          ANDROID_HOME=/usr/local/lib/android/sdk
+          SDKMANAGER=$(ls "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager | head -1)
+          yes | "$SDKMANAGER" --licenses >/dev/null || true
+          "$SDKMANAGER" --install "platforms;android-35" "build-tools;34.0.0" >/dev/null
+      - name: Build & verify APK
+        run: |
+          BT=/usr/local/lib/android/sdk/build-tools/34.0.0
+          AJ=/usr/local/lib/android/sdk/platforms/android-35/android.jar
+          BT="$BT" AJ="$AJ" ./build.sh
+          "$BT/apksigner" verify --verbose QL-Printer.apk
+          SIZE=$(stat -c%s QL-Printer.apk)
+          SHA=$(sha256sum QL-Printer.apk | awk '{print $1}')
+          echo "APK size: ${SIZE} bytes"
+          test "$SIZE" -lt 262144
+          {
+            echo "### APK Build & Signature Verify: PASSED"
+            echo "- **Size:** \`${SIZE}\` bytes (zero-bloat guard: < 256 KB)"
+            echo "- **SHA-256:** \`${SHA}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ql-printer-apk
+          path: QL-Printer.apk
+          retention-days: 14

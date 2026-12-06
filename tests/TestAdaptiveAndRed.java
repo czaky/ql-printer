@@ -1,0 +1,278 @@
+import org.qlprint.BrotherRaster;
+
+import java.util.Arrays;
+import java.util.Collections;
+
+/**
+ * Unit tests for Stage 1 v2.2 features:
+ *   1. Region-adaptive mixed-content segmentation (sharp barcode + dithered gradient on same label)
+ *   2. Dim camera-photo paper auto-leveling (and gradient non-destruction)
+ *   3. Multi-label A4 block splitting (significantBlocks)
+ *   4. DK-22251 2-color (Black/Red) separation, raster protocol, and WYSIWYG unpack
+ */
+public class TestAdaptiveAndRed {
+    static int fails = 0;
+
+    static void check(String name, boolean cond) {
+        System.out.println((cond ? "OK   " : "FAIL ") + name);
+        if (!cond) fails++;
+    }
+
+    public static void main(String[] args) {
+        // 1. Mixed-content label: top half = crisp 1D barcode (0/255), bottom half = smooth 0..255 gradient
+        int w = 256, h = 128;
+        int[] mixed = new int[w * h];
+        for (int y = 0; y < 64; y++) {
+            for (int x = 0; x < w; x++) {
+                mixed[y * w + x] = ((x / 4) % 2 == 0) ? 0 : 255;
+            }
+        }
+        for (int y = 64; y < 128; y++) {
+            for (int x = 0; x < w; x++) {
+                mixed[y * w + x] = x; // smooth horizontal gradient 0..255
+            }
+        }
+
+        String desc = BrotherRaster.describeHalftoneRegions(mixed, w, h);
+        check("describeHalftoneRegions detects mixed content (" + desc + ")",
+                desc.contains("mixed"));
+
+        byte[] packed = BrotherRaster.packAdaptive(mixed, w, h, 128);
+        int[] argb = BrotherRaster.unpackPrintablePixels(packed, w, w, 0, h);
+
+        // Verify top barcode rows (y = 8..48) are 100% binary crisp with zero dither speckles
+        int barcodeErrors = 0;
+        for (int y = 8; y < 48; y++) {
+            for (int x = 0; x < w; x++) {
+                int expect = ((x / 4) % 2 == 0) ? 0xFF000000 : 0xFFFFFFFF;
+                if (argb[y * w + x] != expect) barcodeErrors++;
+            }
+        }
+        check("Mixed label top barcode region 100% binary sharp (errors=" + barcodeErrors + ")",
+                barcodeErrors == 0);
+
+        // Verify bottom gradient mid-tone band (x = 96..160, y = 80..120) is smoothly halftoned (not all black/white)
+        int midBlack = 0, midTotal = 0;
+        for (int y = 80; y < 120; y++) {
+            for (int x = 96; x < 160; x++) {
+                midTotal++;
+                if (argb[y * w + x] == 0xFF000000) midBlack++;
+            }
+        }
+        check("Mixed label bottom gradient region is halftoned (" + midBlack + "/" + midTotal + ")",
+                midBlack > midTotal * 0.25 && midBlack < midTotal * 0.75);
+
+        // Verify transitions exist inside the mid-gray band (proving halftone pattern, not hard split)
+        int transitions = 0;
+        for (int y = 84; y < 116; y++) {
+            for (int x = 97; x < 159; x++) {
+                if (argb[y * w + x] != argb[y * w + x - 1]) transitions++;
+            }
+        }
+        check("Mixed label bottom gradient has rich halftone dot transitions (" + transitions + ")",
+                transitions > 300);
+
+        // 2. Dim camera-photo auto-leveling: gray paper (192) + dark text (30) -> pure white background (255)
+        int cw = 128, ch = 128;
+        int[] camPhoto = new int[cw * ch];
+        Arrays.fill(camPhoto, 192);
+        for (int y = 32; y < 96; y++) {
+            for (int x = 24; x < 104; x++) {
+                if ((x % 16) < 4) camPhoto[y * cw + x] = 30;
+            }
+        }
+        int[] leveled = BrotherRaster.autoLevelPaper(camPhoto, cw, ch);
+        check("autoLevelPaper stretches dim gray paper (192) to pure white (255)",
+                leveled[0] == 255 && leveled[10] == 255);
+        check("autoLevelPaper stretches dark ink (30) to pure black (0)",
+                leveled[40 * cw + 32] == 0);
+
+        byte[] camPacked = BrotherRaster.packAdaptive(camPhoto, cw, ch, 128);
+        int[] camArgb = BrotherRaster.unpackPrintablePixels(camPacked, cw, cw, 0, ch);
+        int bgNoise = 0;
+        for (int y = 0; y < 16; y++) {
+            for (int x = 0; x < cw; x++) {
+                if (camArgb[y * cw + x] != 0xFFFFFFFF) bgNoise++;
+            }
+        }
+        check("packAdaptive produces zero background snow on dim camera photo (noise=" + bgNoise + ")",
+                bgNoise == 0);
+
+        // Verify uniform grayscale gradient is NOT destroyed by autoLevelPaper
+        int[] pureGrad = new int[256 * 64];
+        for (int y = 0; y < 64; y++) {
+            for (int x = 0; x < 256; x++) pureGrad[y * 256 + x] = x;
+        }
+        int[] leveledGrad = BrotherRaster.autoLevelPaper(pureGrad, 256, 64);
+        check("autoLevelPaper preserves mid-tones in uniform gradient (128 -> " + leveledGrad[128] + ")",
+                Math.abs(leveledGrad[128] - 128) <= 4);
+
+        // 3. Multi-label A4 block splitting (significantBlocks)
+        long[] rowInk = new long[3300];
+        // Tiny 20-row page header (should be ignored)
+        for (int y = 30; y < 50; y++) rowInk[y] = 120;
+        // Label 1: 600 rows dense
+        for (int y = 300; y < 900; y++) rowInk[y] = 450;
+        // Label 2: 600 rows dense (separated by 300 white rows)
+        for (int y = 1200; y < 1800; y++) rowInk[y] = 420;
+        int[] allBlocks = BrotherRaster.computeBlocks(rowInk, 150);
+        int[] sig = BrotherRaster.significantBlocks(rowInk, allBlocks, 180, 0.20);
+        check("significantBlocks finds exactly 2 substantial labels (got " + (sig.length / 2) + ")",
+                sig.length == 4 && sig[0] == 300 && sig[1] == 899 && sig[2] == 1200 && sig[3] == 1799);
+
+        // 4. DK-22251 Two-Color support (QL-800/810W/820NWB)
+        check("supportsTwoColor true for QL-800/810W/820NWB",
+                BrotherRaster.supportsTwoColor("QL-800")
+                        && BrotherRaster.supportsTwoColor("QL-810W")
+                        && BrotherRaster.supportsTwoColor("QL-820NWB"));
+        check("supportsTwoColor false for QL-1110NWB / QL-700",
+                !BrotherRaster.supportsTwoColor("QL-1110NWB")
+                        && !BrotherRaster.supportsTwoColor("QL-700"));
+
+        int devW = 720; // QL-820NWB: 90 bytes/row * 8
+        int rows = 32;
+        int[] twoArgb = new int[devW * rows];
+        Arrays.fill(twoArgb, 0xFFFFFFFF);
+        // Black block inside printable area (areaLeft = 720 - 12 - 696 = 12)
+        for (int y = 4; y < 28; y++) {
+            for (int x = 20; x < 120; x++) twoArgb[y * devW + x] = 0xFF000000;
+            for (int x = 200; x < 300; x++) twoArgb[y * devW + x] = 0xFFE01010; // bright red
+        }
+        byte[][] layers = BrotherRaster.packTwoColor(twoArgb, devW, rows, 128, BrotherRaster.HALFTONE_AUTO);
+        int[] unpacked = BrotherRaster.unpackTwoColorPixels(layers[0], layers[1], devW, 696, 12, rows);
+        // x=50 -> px=38 should be black; x=250 -> px=238 should be red; x=400 -> px=388 should be white
+        check("unpackTwoColorPixels preserves Black, Red, and White cleanly",
+                unpacked[16 * 696 + 38] == 0xFF000000
+                        && unpacked[16 * 696 + 238] == 0xFFD32F2F
+                        && unpacked[16 * 696 + 388] == 0xFFFFFFFF);
+
+        byte[] stream = BrotherRaster.encodeTwoColor(
+                Collections.singletonList(layers[0]),
+                Collections.singletonList(layers[1]),
+                new int[]{rows}, "QL-820NWB", BrotherRaster.CUT_EACH, true, 35433);
+        check("encodeTwoColor sets ESC i K bit 0 (0x01) and uses 0x77 0x01 / 0x77 0x02 opcodes",
+                containsSeq(stream, new byte[]{0x1b, 'i', 'K', 0x09})
+                        && containsSeq(stream, new byte[]{0x77, 0x01, 90})
+                        && containsSeq(stream, new byte[]{0x77, 0x02, 90}));
+
+        // Status byte 24 == 0x81 detection for DK-22251
+        byte[] st = new byte[32];
+        st[0] = (byte) 0x80; st[1] = 0x20; st[2] = 0x42;
+        st[10] = 62; st[11] = 0x0A; st[24] = (byte) 0x81;
+        BrotherRaster.DetectedMedia detRed = BrotherRaster.parseStatus(st);
+        check("parseStatus detects DK-22251 twoColor roll from st[24]==0x81",
+                detRed != null && detRed.twoColor && detRed.describe().contains("Black/Red"));
+
+        // 5. High-dynamic-range thermal photo dithering on a dark, low-contrast indoor photo (lum 40..170) at default 70% (thresholdByte=76)
+        int pw = 256, ph = 96;
+        int[] dimPhoto = new int[pw * ph];
+        for (int y = 0; y < ph; y++) {
+            for (int x = 0; x < pw; x++) {
+                // Smooth low-contrast photo gradient spanning only 40..170
+                dimPhoto[y * pw + x] = 40 + (x * 130) / (pw - 1);
+            }
+        }
+        for (int mode : new int[]{BrotherRaster.HALFTONE_AUTO, BrotherRaster.HALFTONE_DITHER}) {
+            String tag = mode == BrotherRaster.HALFTONE_AUTO ? "HALFTONE_AUTO" : "HALFTONE_DITHER";
+            byte[] pData = BrotherRaster.packHalftone(dimPhoto, pw, ph, 76, mode);
+            int[] pArgb = BrotherRaster.unpackPrintablePixels(pData, pw, pw, 0, ph);
+            int totalBlk = 0, shBlk = 0, midBlk = 0, hiBlk = 0;
+            int bandTotal = (ph - 16) * 48;
+            for (int y = 8; y < ph - 8; y++) {
+                for (int x = 0; x < pw; x++) {
+                    boolean blk = pArgb[y * pw + x] == 0xFF000000;
+                    if (blk) {
+                        totalBlk++;
+                        if (x >= 16 && x < 64) shBlk++;
+                        else if (x >= 104 && x < 152) midBlk++;
+                        else if (x >= 192 && x < 240) hiBlk++;
+                    }
+                }
+            }
+            double overallPct = 100.0 * totalBlk / ((ph - 16) * pw);
+            double shPct = 100.0 * shBlk / bandTotal;
+            double midPct = 100.0 * midBlk / bandTotal;
+            double hiPct = 100.0 * hiBlk / bandTotal;
+            check(tag + " dim photo (40..170 @ 70%) stays bright & open (overall="
+                    + String.format("%.1f", overallPct) + "%, sh=" + String.format("%.1f", shPct)
+                    + "%, mid=" + String.format("%.1f", midPct) + "%, hi=" + String.format("%.1f", hiPct) + "%)",
+                    overallPct > 20.0 && overallPct < 52.0
+                            && shPct > midPct + 12.0 && midPct > hiPct + 12.0 && hiPct < 20.0);
+        }
+
+        // 6. Full-photo detection: portrait/landscape photo with shadows, midtones, bright sky & sharp silhouette edge
+        int fw = 192, fh = 192;
+        int[] fullPhoto = new int[fw * fh];
+        for (int y = 0; y < fh; y++) {
+            for (int x = 0; x < fw; x++) {
+                int v;
+                if (y < 64) {
+                    // Bright sky highlight gradient (200..235) with a sharp dark silhouette branch
+                    v = 200 + (y * 35) / 64;
+                    if (x >= 92 && x <= 100 && y >= 20) v = 25;
+                } else if (y < 144) {
+                    // Rich mid-tone skin / foliage (75..175)
+                    v = 75 + ((x + y) % 100);
+                } else {
+                    // Smooth dark shadow / coat (20..48)
+                    v = 20 + (x * 28) / fw;
+                }
+                fullPhoto[y * fw + x] = v;
+            }
+        }
+        check("isPredominantlyPhoto true on full-frame photo with shadows/sky/silhouette",
+                BrotherRaster.isPredominantlyPhoto(fullPhoto, fw, fh));
+        check("describeHalftoneRegions reports 'photo dither' on full photo",
+                "photo dither".equals(BrotherRaster.describeHalftoneRegions(fullPhoto, fw, fh)));
+        check("detectOptimalHalftone returns HALFTONE_AUTO on mixed barcode+gradient label",
+                BrotherRaster.detectOptimalHalftone(mixed, w, h) == BrotherRaster.HALFTONE_AUTO);
+        check("isPredominantlySharp true on photographed text document",
+                BrotherRaster.isPredominantlySharp(camPhoto, cw, ch));
+
+        // Verify HALFTONE_SHARP also auto-levels dim gray paper (192) to zero background noise
+        byte[] sharpCam = BrotherRaster.packHalftone(camPhoto, cw, ch, 76, BrotherRaster.HALFTONE_SHARP);
+        int[] sharpCamArgb = BrotherRaster.unpackPrintablePixels(sharpCam, cw, cw, 0, ch);
+        int sharpBgNoise = 0;
+        for (int y = 0; y < 16; y++) {
+            for (int x = 0; x < cw; x++) {
+                if (sharpCamArgb[y * cw + x] != 0xFFFFFFFF) sharpBgNoise++;
+            }
+        }
+        check("HALFTONE_SHARP auto-levels dim paper to zero background noise (noise=" + sharpBgNoise + ")",
+                sharpBgNoise == 0);
+
+        // 7. Symmetric full Sharp B/W detection: 97% crisp barcode/text label + 1 tiny isolated gray smudge tile
+        int sw = 256, sh = 192;
+        int[] mostlyBw = new int[sw * sh];
+        Arrays.fill(mostlyBw, 255);
+        for (int y = 16; y < 176; y++) {
+            for (int x = 16; x < 240; x++) {
+                if (((x / 4) % 2) == 0) mostlyBw[y * sw + x] = 0;
+            }
+        }
+        // Add a single isolated 16x16 anti-aliased gray smudge tile (out of ~140 active tiles)
+        for (int y = 16; y < 32; y++) {
+            for (int x = 16; x < 32; x++) {
+                mostlyBw[y * sw + x] = 128 + ((x + y) % 8);
+            }
+        }
+        check("isPredominantlySharp true on 97%+ B/W label with 1 stray gray tile",
+                BrotherRaster.isPredominantlySharp(mostlyBw, sw, sh));
+        check("describeHalftoneRegions reports 'sharp B/W' on mostly B/W label",
+                "sharp B/W".equals(BrotherRaster.describeHalftoneRegions(mostlyBw, sw, sh)));
+
+        System.out.println(fails == 0 ? "TestAdaptiveAndRed: ALL PASSED" : fails + " FAILURES");
+        if (fails > 0) System.exit(1);
+    }
+
+    private static boolean containsSeq(byte[] hay, byte[] needle) {
+        outer:
+        for (int i = 0; i <= hay.length - needle.length; i++) {
+            for (int j = 0; j < needle.length; j++) {
+                if (hay[i + j] != needle[j]) continue outer;
+            }
+            return true;
+        }
+        return false;
+    }
+}

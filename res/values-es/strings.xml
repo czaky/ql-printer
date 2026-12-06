@@ -1,0 +1,271 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Brand & Activity Titles -->
+    <string name="app_name">QL-Printer</string>
+    <string name="app_subtitle">Servicio Brother QL</string>
+    <string name="add_printer_title">Añadir impresora</string>
+    <string name="add_printer_subtitle">Wi-Fi o IP</string>
+    <string name="print_options_title">Opciones</string>
+    <string name="print_options_subtitle">Este trabajo</string>
+    <string name="share_print_label">Imprimir etiqueta</string>
+    <string name="print_label_title">Imprimir etiqueta</string>
+
+    <!-- Onboarding Card -->
+    <string name="onboarding_title">Activar servicio</string>
+    <string name="onboarding_body">Activa "QL-Printer" en los ajustes de impresión de Android para imprimir desde cualquier app.</string>
+    <string name="btn_open_print_settings">Ajustes de impresión</string>
+
+    <!-- Status Pills & Media -->
+    <string name="pill_checking">COMPROB.</string>
+    <string name="pill_scanning">● BUSCANDO</string>
+    <string name="pill_not_found">NO HALLADA</string>
+    <string name="pill_offline">✖ SIN RED</string>
+    <string name="pill_attention">▲ ALERTA</string>
+    <string name="pill_printing">● IMPRIM.</string>
+    <string name="pill_ready">● LISTA</string>
+
+    <string name="searching_wifi">Buscando Wi-Fi…</string>
+    <string name="searching_wifi_placeholder">Buscando Wi-Fi…</string>
+    <string name="searching_wifi_desc">Buscando Brother QL</string>
+    <string name="auto_finding_printer">Buscando Brother QL…</string>
+    <string name="checking_mdns_subnet">Escaneando red local</string>
+    <string name="scanning_network_auto">Escaneando red…</string>
+    <string name="no_printer_found_title">Sin impresora</string>
+    <string name="no_printer_found_hint">Revisa Wi-Fi o toca + Por IP</string>
+    <string name="supports_dk_rolls">Rollos DK y etiquetas troqueladas</string>
+    <string name="no_printer_responded">Ninguna Brother QL respondió</string>
+
+    <string name="loaded_media_header">PAPEL</string>
+    <string name="media_diecut_fmt">%1$s Troquel.</string>
+    <string name="media_roll_fmt">%1$s Rollo</string>
+    <string name="media_twocolor_fmt">%1$s Negro/Rojo</string>
+    <string name="media_diecut_geom">%1$d×%2$d px @ 300 dpi</string>
+    <string name="media_roll_geom">%1$d px ancho @ 300 dpi</string>
+    <string name="sensor_auto_short">Autodetectado</string>
+    <string name="sensor_auto_hint">Detección auto</string>
+    <string name="manual_media_active">Tamaño manual</string>
+
+    <!-- Diagnostic KV Rows -->
+    <string name="kv_print_status">Estado</string>
+    <string name="kv_diagnostics">Alertas</string>
+    <string name="kv_network">Red</string>
+    <string name="kv_ports">Puertos</string>
+    <string name="kv_firmware">FW / Act.</string>
+    <string name="kv_android_service">Servicio</string>
+
+    <string name="state_printing">Imprimiendo</string>
+    <string name="state_stopped">Detenida</string>
+    <string name="state_idle">Inactiva</string>
+    <string name="state_online">En línea</string>
+    <string name="state_unknown">Desconocido</string>
+    <string name="queue_count_fmt">%1$d en cola</string>
+    <string name="accepting_jobs">Aceptando</string>
+    <string name="paused_jobs">En pausa</string>
+    <string name="no_active_errors">OK</string>
+    <string name="ports_probe_hint">:%1$d (toca Actualizar)</string>
+    <string name="up_fmt">Act. %1$s</string>
+    <string name="service_enabled_full">✔ Activado</string>
+    <string name="service_disabled_full">✖ Desactivado</string>
+    <string name="service_active">✔ Activo</string>
+    <string name="service_disabled">✖ Inactivo</string>
+    <string name="checked_time_fmt">%1$s</string>
+
+    <!-- Hardware Errors & Hints -->
+    <string name="err_cover_open">Tapa abierta</string>
+    <string name="hint_cover_open">Cierra la tapa</string>
+    <string name="err_no_media">Sin papel</string>
+    <string name="hint_no_media">Carga rollo DK</string>
+    <string name="err_jam">Atasco de papel</string>
+    <string name="hint_jam">Despeja el papel</string>
+    <string name="err_wrong_media">Papel erróneo</string>
+    <string name="hint_wrong_media">Toca Actualizar</string>
+    <string name="err_offline">Sin conexión</string>
+    <string name="hint_offline">Revisa energía y Wi-Fi</string>
+
+    <!-- Side-by-Side Action Buttons (Strict Fit Budgets) -->
+    <string name="btn_refresh">Actualizar</string>
+    <string name="btn_test_print">Prueba</string>
+    <string name="btn_web_ui">Web UI</string>
+    <string name="btn_quick_text">Etiqueta texto</string>
+    <string name="btn_auto_discover">Auto-buscar</string>
+    <string name="btn_add_ip">+ Por IP</string>
+    <string name="btn_configure">Editar</string>
+    <string name="btn_run_self_test">Autoprueba</string>
+    <string name="btn_view_log">Registro</string>
+    <string name="btn_share_log">Enviar</string>
+    <string name="btn_clear_log">Borrar</string>
+    <string name="btn_mode_web">Página web</string>
+    <string name="btn_mode_text">Texto / URL</string>
+    <string name="btn_paste">Pegar</string>
+    <string name="btn_scan_again">Buscar</string>
+    <string name="btn_add_printer">Añadir</string>
+    <string name="btn_apply_job">Aplicar</string>
+
+    <!-- Reprint Last Flow -->
+    <string name="reprint_section_label">ÚLTIMA IMPRESIÓN</string>
+    <string name="reprint_details_one">1× %1$s • %2$s</string>
+    <string name="reprint_details_many">%1$d× %2$s • %3$s</string>
+    <string name="btn_reprint_last">↻ Repetir</string>
+    <string name="btn_reprinting">Enviando…</string>
+    <string name="reprint_no_cache">Sin etiqueta guardada.</string>
+    <string name="reprint_no_printer">Sin impresora.</string>
+    <string name="reprint_sending">Enviando a %1$s…</string>
+    <string name="reprint_ok">✔ Enviado a %1$s</string>
+    <string name="reprint_failed">Error: %1$s</string>
+
+    <!-- Printers Card & Dialogs -->
+    <string name="printers_section">Impresoras</string>
+    <string name="printers_hint">Las impresoras Wi-Fi aparecen en Android.</string>
+    <string name="no_printers_saved">Sin impresoras. Toca Auto-buscar.</string>
+    <string name="default_badge">★ Predet.</string>
+    <string name="add_ip_dialog_title">Añadir por IP</string>
+    <string name="hint_printer_ip">IP (ej. 192.168.1.198)</string>
+    <string name="hint_printer_port">Puerto (9100)</string>
+    <string name="btn_add_detect">Añadir</string>
+    <string name="btn_cancel">Cancelar</string>
+    <string name="btn_save">Guardar</string>
+    <string name="btn_set_default">Predet.</string>
+    <string name="btn_remove">Quitar</string>
+    <string name="configure_title">%1$s</string>
+    <string name="lbl_nickname">Nombre (opc.)</string>
+    <string name="lbl_printer_model">Modelo</string>
+    <string name="sw_twocolor">Rollo Negro/Rojo (DK-22251)</string>
+    <string name="sw_autodetect">Detectar papel auto.</string>
+    <string name="lbl_manual_media_type">Tipo</string>
+    <string name="lbl_manual_roll_width">Ancho rollo</string>
+    <string name="lbl_manual_diecut">Tamaño etiqueta</string>
+
+    <!-- Print Defaults & Options -->
+    <string name="print_defaults_section">Predeterminado</string>
+    <string name="this_print_job_section">Opciones</string>
+    <string name="target_printer_media_section">Impresora</string>
+    <string name="sw_auto_crop">Recorte auto</string>
+    <string name="sw_auto_crop_sub">Recortar márgenes</string>
+    <string name="sw_auto_length">Largo auto</string>
+    <string name="sw_auto_length_sub">Ajustar rollo al contenido</string>
+    <string name="sw_split_multi">Dividir etiquetas</string>
+    <string name="sw_split_multi_sub">Separar etiquetas apiladas</string>
+    <string name="sw_hq">Alta calidad</string>
+    <string name="sw_hq_sub">Mayor contraste</string>
+    <string name="lbl_graphics_mode">Gráficos</string>
+    <string name="lbl_fit_mode">Escala</string>
+    <string name="lbl_cutter_mode">Cuchilla</string>
+    <string name="lbl_orientation">Orientación</string>
+
+    <!-- Advanced & Diagnostics -->
+    <string name="advanced_section">Avanzado</string>
+    <string name="lbl_threshold">Oscuridad % (predet. 70)</string>
+    <string name="lbl_max_len">Largo máx. rollo (mm, predet. 250)</string>
+    <string name="sw_allow_long">Etiquetas largas (hasta 3 m)</string>
+    <string name="sw_allow_long_sub">Ignorar límite de largo</string>
+    <string name="no_log_entries">Sin registros.</string>
+    <string name="log_cleared">Registro borrado.</string>
+    <string name="share_log_title">Compartir registro</string>
+
+    <!-- Feedback & Toasts -->
+    <string name="fb_scanning_wifi">Buscando Wi-Fi…</string>
+    <string name="fb_scan_none">No se halló Brother QL.</string>
+    <string name="fb_scan_found">%1$d impresora(s) hallada(s).</string>
+    <string name="fb_add_printer_first">Añade una impresora primero.</string>
+    <string name="fb_querying_sensors">Comprobando %1$s…</string>
+    <string name="fb_live_sensor">✔ %1$s</string>
+    <string name="fb_no_sensor_resp">Sin respuesta de %1$s</string>
+    <string name="fb_connecting">Conectando a %1$s…</string>
+    <string name="fb_added_media">Añadida %1$s (%2$s)</string>
+    <string name="fb_saved_ip">Guardada %1$s</string>
+    <string name="fb_sending_test">Probando %1$s…</string>
+    <string name="fb_test_sent">✔ Prueba enviada (%1$s, %2$s)</string>
+    <string name="fb_test_failed">Error prueba: %1$s</string>
+    <string name="fb_browser_error">Error navegador: %1$s</string>
+    <string name="fb_settings_error">Error ajustes: %1$s</string>
+    <string name="selftest_sizes_ok">✔ %1$d tamaños rollo (%2$s..%3$s)</string>
+    <string name="selftest_saved_printers">• Impresoras: %1$d</string>
+
+    <!-- SharePrintActivity -->
+    <string name="share_sub_web">Página web</string>
+    <string name="share_sub_text">Texto</string>
+    <string name="share_sub_image">Imagen</string>
+    <string name="share_sub_pdf">PDF</string>
+    <string name="target_printer_section">Impresora</string>
+    <string name="label_text_section">Texto</string>
+    <string name="hint_label_text">Escribe o pega texto…</string>
+    <string name="sw_bold_first">1.ª línea en negrita</string>
+    <string name="sw_bold_first_sub">Resaltar título</string>
+    <string name="preview_section">Vista previa</string>
+    <string name="preparing_preview">Generando…</string>
+    <string name="lbl_copies">Copias</string>
+    <string name="btn_print_label">Imprimir</string>
+    <string name="btn_printing">Imprimiendo…</string>
+    <string name="no_printer_badge">▲ Sin impresora</string>
+    <string name="still_searching">Buscando impresora…</string>
+    <string name="nothing_to_print">Nada que imprimir.</string>
+    <string name="loading_webpage">Cargando %1$s…</string>
+    <string name="smart_region_fmt">Auto: %1$s</string>
+    <string name="region_mixed">Texto nítido + Trama foto</string>
+    <string name="region_photo">Trama foto</string>
+    <string name="region_sharp">Nítido B/N</string>
+    <string name="preview_split_fmt">%1$d etiq. (#1) • </string>
+    <string name="preview_img_of_fmt">1/%1$d imgs • </string>
+    <string name="preview_page_of_fmt">1/%1$d págs • </string>
+    <string name="preview_error">Error: %1$s</string>
+    <string name="sent_to_printer">Enviado a %1$s</string>
+    <string name="print_failed">Error: %1$s</string>
+
+    <!-- AddPrinterActivity -->
+    <string name="discovered_wifi_section">En Wi-Fi</string>
+    <string name="searching_printers">Buscando Wi-Fi…</string>
+    <string name="no_printers_try_ip">Ninguna hallada. Añade por IP abajo.</string>
+    <string name="tap_printer_select">Toca para elegir:</string>
+    <string name="selected_printer_toast">Elegida %1$s</string>
+    <string name="add_manual_section">Añadir por IP</string>
+    <string name="add_manual_hint">Si está en otra subred.</string>
+    <string name="enter_ip_toast">Introduce la IP.</string>
+    <string name="checking_ip">Comprobando %1$s…</string>
+    <string name="printer_saved_ok">Guardada %1$s</string>
+    <string name="printer_saved_offline">Guardada %1$s (sin red)</string>
+
+    <!-- PrintService Progress -->
+    <string name="svc_checking_sensors">Comprobando impresora…</string>
+    <string name="svc_reconnecting">Reconectando…</string>
+    <string name="svc_rendering_page">Pág. %1$d/%2$d…</string>
+    <string name="svc_sending_to">Enviando a %1$s…</string>
+
+    <!-- Spinner String Arrays -->
+    <string-array name="halftone_modes">
+        <item>Auto (Texto + Foto)</item>
+        <item>Nítido B/N</item>
+        <item>Trama foto</item>
+    </string-array>
+
+    <string-array name="cut_modes">
+        <item>Cada etiqueta</item>
+        <item>Fin de trabajo</item>
+        <item>Sin corte</item>
+    </string-array>
+
+    <string-array name="orientation_modes">
+        <item>Auto</item>
+        <item>Vertical (0°)</item>
+        <item>Horizontal (90°)</item>
+    </string-array>
+
+    <string-array name="rotate_short_labels">
+        <item>Auto</item>
+        <item>0°</item>
+        <item>90°</item>
+        <item>180°</item>
+        <item>270°</item>
+    </string-array>
+
+    <string-array name="manual_media_types">
+        <item>Rollo</item>
+        <item>Troquelada</item>
+    </string-array>
+
+    <string-array name="fit_modes">
+        <item>Ajustar</item>
+        <item>Llenar ancho</item>
+        <item>Llenar alto</item>
+        <item>Estirar</item>
+    </string-array>
+</resources>
