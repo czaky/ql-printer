@@ -8,8 +8,8 @@ BT="${BT:?Set environment variable BT to Android build-tools directory (aapt2, d
 AJ="${AJ:?Set environment variable AJ to android.jar}"
 
 # Version (override via environment variables if needed):
-VERSION_CODE="${VERSION_CODE:-29}"
-VERSION_NAME="${VERSION_NAME:-2.7.1}"
+VERSION_CODE="${VERSION_CODE:-30}"
+VERSION_NAME="${VERSION_NAME:-2.7.2}"
 ARCHIVE_DIR="releases"
 
 cd "$(dirname "$0")"
@@ -40,7 +40,11 @@ mkdir -p build/dex
     $(find build/classes -name '*.class')
 
 echo "[5/6] Packaging & aligning APK ..."
-(cd build/dex && zip -q ../base.apk classes.dex)
+if command -v zip >/dev/null 2>&1; then
+    (cd build/dex && zip -q ../base.apk classes.dex)
+else
+    python3 -c 'import zipfile; z=zipfile.ZipFile("build/base.apk","a",zipfile.ZIP_DEFLATED); z.write("build/dex/classes.dex","classes.dex"); z.close()'
+fi
 "$BT/zipalign" -f 4 build/base.apk build/aligned.apk
 
 echo "[6/6] Signing APK ..."

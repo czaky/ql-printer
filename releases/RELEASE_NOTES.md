@@ -5,6 +5,9 @@ Archived APKs are stored under `releases/QL-Printer_v<Version>_code<Build>.apk`.
 
 ---
 
+## v2.7.2 (Build 30) — 2026-12-06
+- **App Version Display:** Added subtle borderless app version label (`v2.7.2`) to the top header of all QL-Printer dialogs (`Settings`, `Print Options`, `Print Label`, `Add Printer`) plus a centered version/build footer (`QL-Printer v2.7.2 (30)`) in `Settings`
+
 ## v2.7.1 (Build 29) — 2026-12-06
 - **Zero Mid-Print Red Status Flashes (Verified Live on QL-1110NWB):** Fixed the transient red pill flash during active TCP `:9100` printing caused by Brother's IPP daemon temporarily reporting `printer-state = 5` (`stopped`) with `printer-state-reasons = none` while Raw `:9100` owns the print engine. SNMP 32-byte hardware registers now stay authoritative over generic/transient IPP states, phase-change/busy packets classify as Green slow-blinking `PRINTING`, and `SharePrintActivity` / `SettingsActivity` transition cleanly `READY` → `PRINTING` → `READY` without polling races
 - **Auto-Unrotate & Aspect-Restore for Rotated-Stretched Labels (Amazon Fix):** Added pure-Java content-aware typography orientation & glyph-aspect distortion detection (`BrotherRaster.detectRotatedStretchedLabel`) so labels rotated 90° left and stretched into a portrait frame automatically rotate `+90°` CW and apply `Stretch` scaling to restore crisp upright proportions — while leaving normal upright labels, valid native sideways 4×6 carrier labels, and photos untouched

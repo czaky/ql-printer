@@ -85,6 +85,37 @@ public final class UiHelper {
         return Build.VERSION.SDK_INT < 17 || !a.isDestroyed();
     }
 
+    /** Returns the app's short version label (e.g. "v2.7.2"), or "" if unavailable. */
+    public static String appVersionName(Context c) {
+        if (c == null) return "";
+        try {
+            android.content.pm.PackageInfo pi = c.getPackageManager()
+                    .getPackageInfo(c.getPackageName(), 0);
+            if (pi != null && pi.versionName != null && !pi.versionName.isEmpty()) {
+                return "v" + pi.versionName;
+            }
+        } catch (Throwable ignored) {
+        }
+        return "";
+    }
+
+    /** Returns the app's version name and build code (e.g. "v2.7.2 (30)"), or "". */
+    @SuppressWarnings("deprecation")
+    public static String appVersionFull(Context c) {
+        if (c == null) return "";
+        try {
+            android.content.pm.PackageInfo pi = c.getPackageManager()
+                    .getPackageInfo(c.getPackageName(), 0);
+            if (pi != null && pi.versionName != null && !pi.versionName.isEmpty()) {
+                long code = Build.VERSION.SDK_INT >= 28
+                        ? pi.getLongVersionCode() : (long) pi.versionCode;
+                return "v" + pi.versionName + " (" + code + ")";
+            }
+        } catch (Throwable ignored) {
+        }
+        return "";
+    }
+
     public static LinearLayout headerBar(Context c, String title, String subtitle) {
         LinearLayout row = new LinearLayout(c);
         row.setOrientation(LinearLayout.HORIZONTAL);
@@ -100,12 +131,29 @@ public final class UiHelper {
         LinearLayout col = new LinearLayout(c);
         col.setOrientation(LinearLayout.VERTICAL);
 
+        LinearLayout titleRow = new LinearLayout(c);
+        titleRow.setOrientation(LinearLayout.HORIZONTAL);
+        titleRow.setGravity(Gravity.CENTER_VERTICAL);
+
         TextView tv = new TextView(c);
         tv.setText(title);
         tv.setTextSize(21);
         tv.setTypeface(null, Typeface.BOLD);
         tv.setTextColor(color(c, R.color.text_primary));
-        col.addView(tv);
+        titleRow.addView(tv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+
+        String ver = appVersionName(c);
+        if (!ver.isEmpty()) {
+            TextView verTv = new TextView(c);
+            verTv.setText(ver);
+            verTv.setTextSize(12);
+            verTv.setTextColor(color(c, R.color.text_secondary));
+            LinearLayout.LayoutParams vlp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            vlp.leftMargin = dp(c, 8);
+            titleRow.addView(verTv, vlp);
+        }
+        col.addView(titleRow);
 
         if (subtitle != null && !subtitle.isEmpty()) {
             TextView sub = new TextView(c);

@@ -695,6 +695,16 @@ public class SettingsActivity extends Activity {
         advCard.addView(advancedContent);
         root.addView(advCard);
 
+        String verFull = UiHelper.appVersionFull(this);
+        if (!verFull.isEmpty()) {
+            TextView verFooter = UiHelper.bodyText(this,
+                    getString(R.string.app_name) + " " + verFull, true);
+            verFooter.setTextSize(12);
+            verFooter.setGravity(Gravity.CENTER);
+            verFooter.setPadding(0, UiHelper.dp(this, 4), 0, UiHelper.dp(this, 8));
+            root.addView(verFooter);
+        }
+
         scroll.addView(root);
         return scroll;
     }
