@@ -475,6 +475,240 @@ public final class BrotherRaster {
         return out;
     }
 
+    /**
+     * Strips thin single-line browser running headers/footers (e.g. URL at top 4.5% or
+     * "1 of 2 / timestamp" at bottom 4.5%) when substantial content blocks exist in between.
+     */
+    public static int[] stripRunningHeadersFooters(long[] rowInk, int[] blocks, int pageH) {
+        if (blocks == null || blocks.length < 4 || pageH <= 0) return blocks;
+        int maxThinH = Math.max(48, pageH / 40);
+        int topLimit = (pageH * 45) / 1000;
+        int botLimit = (pageH * 955) / 1000;
+        java.util.ArrayList<Integer> kept = new java.util.ArrayList<>();
+        for (int i = 0; 2 * i + 1 < blocks.length; i++) {
+            int y0 = blocks[2 * i];
+            int y1 = blocks[2 * i + 1];
+            int bh = y1 - y0 + 1;
+            boolean isTopHdr = (y0 <= topLimit && bh <= maxThinH);
+            boolean isBotFtr = (y1 >= botLimit && bh <= maxThinH);
+            if (!isTopHdr && !isBotFtr) {
+                kept.add(y0);
+                kept.add(y1);
+            }
+        }
+        if (kept.isEmpty()) return blocks;
+        int[] out = new int[kept.size()];
+        for (int i = 0; i < kept.size(); i++) out[i] = kept.get(i);
+        return out;
+    }
+
+    /**
+     * Detects solid-bordered or dashed cut-line shipping labels embedded inside full-page
+     * A4/Letter instruction sheets (e.g. Amazon "Print Label & instructions", UPS, USPS, FedEx).
+     *
+     * Returns non-overlapping label boxes {@code [x0, y0, x1, y1]} in top-to-bottom order,
+     * or an empty list when no framed shipping label is present.
+     */
+    public static List<int[]> detectFramedLabels(int[] lum, int w, int h) {
+        java.util.ArrayList<int[]> result = new java.util.ArrayList<>();
+        if (lum == null || w < 120 || h < 120 || lum.length < w * h) return result;
+
+        final int thr = 195;
+        int xMin = 4;
+        int xMax = w - 5;
+        int yMin = 4;
+        int yMax = h - 5;
+        int minSpan = (w * 45) / 100;
+
+        // 1. Detect horizontal solid or uniformly-dashed border/cut-line segments
+        java.util.ArrayList<int[]> rawLines = new java.util.ArrayList<>();
+        for (int y = yMin; y <= yMax; y++) {
+            int row0 = y * w;
+            int row1 = (y + 1 < h) ? (row0 + w) : row0;
+            int fx = -1, lx = -1;
+            for (int x = xMin; x <= xMax; x++) {
+                int v = Math.min(lum[row0 + x], lum[row1 + x]);
+                if (v < thr) {
+                    if (fx < 0) fx = x;
+                    lx = x;
+                }
+            }
+            if (fx < 0) continue;
+            int span = lx - fx + 1;
+            if (span < minSpan) continue;
+
+            int dark = 0;
+            int runs = 0;
+            int curWhite = 0;
+            int maxWhite = 0;
+            boolean inDark = false;
+            for (int x = fx; x <= lx; x++) {
+                boolean isD = Math.min(lum[row0 + x], lum[row1 + x]) < thr;
+                if (isD) {
+                    dark++;
+                    if (!inDark) {
+                        runs++;
+                        inDark = true;
+                        if (curWhite > maxWhite) maxWhite = curWhite;
+                        curWhite = 0;
+                    }
+                } else {
+                    inDark = false;
+                    curWhite++;
+                }
+            }
+            boolean isSolid = (dark * 100 >= span * 78 && runs <= 10);
+            boolean isDashed = (dark * 100 >= span * 25 && dark * 100 <= span * 78
+                    && runs >= 12 && maxWhite <= Math.max(28, span / 10));
+            if (isSolid || isDashed) {
+                rawLines.add(new int[]{y, fx, lx});
+            }
+        }
+        if (rawLines.size() < 2) return result;
+
+        // Cluster adjacent candidate rows within <= 5 px into single horizontal border lines
+        java.util.ArrayList<int[]> hLines = new java.util.ArrayList<>();
+        int gStart = rawLines.get(0)[0];
+        int gEnd = gStart;
+        int gX0 = rawLines.get(0)[1];
+        int gX1 = rawLines.get(0)[2];
+        for (int i = 1; i < rawLines.size(); i++) {
+            int[] cur = rawLines.get(i);
+            if (cur[0] - gEnd <= 5 && Math.abs(cur[1] - gX0) <= 24 && Math.abs(cur[2] - gX1) <= 24) {
+                gEnd = cur[0];
+                if (cur[1] < gX0) gX0 = cur[1];
+                if (cur[2] > gX1) gX1 = cur[2];
+            } else {
+                hLines.add(new int[]{(gStart + gEnd) / 2, gX0, gX1});
+                gStart = gEnd = cur[0];
+                gX0 = cur[1];
+                gX1 = cur[2];
+            }
+        }
+        hLines.add(new int[]{(gStart + gEnd) / 2, gX0, gX1});
+        if (hLines.size() < 2) return result;
+
+        // 2. Pair top/bottom horizontal lines and verify vertical solid/dashed side walls & interior
+        int xTol = Math.max(16, w / 40);
+        long pageArea = (long) w * h;
+        java.util.ArrayList<int[]> candidates = new java.util.ArrayList<>();
+        for (int i = 0; i < hLines.size(); i++) {
+            int[] top = hLines.get(i);
+            for (int j = i + 1; j < hLines.size(); j++) {
+                int[] bot = hLines.get(j);
+                if (Math.abs(top[1] - bot[1]) > xTol || Math.abs(top[2] - bot[2]) > xTol) continue;
+                int bx0 = Math.min(top[1], bot[1]);
+                int bx1 = Math.max(top[2], bot[2]);
+                int by0 = top[0];
+                int by1 = bot[0];
+                int bw = bx1 - bx0 + 1;
+                int bh = by1 - by0 + 1;
+                if (bh < h / 6 || bw < minSpan) continue;
+                long area = (long) bw * bh;
+                if (area * 100 < pageArea * 14 || area * 100 > pageArea * 88) continue;
+                float aspect = Math.max(bw, bh) / (float) Math.max(1, Math.min(bw, bh));
+                if (aspect < 1.15f || aspect > 2.20f) continue;
+
+                int leftWallX = findVerticalBorderWall(lum, w, h, bx0 - 4, bx0 + 6, by0, by1, thr);
+                if (leftWallX < 0) continue;
+                int rightWallX = findVerticalBorderWall(lum, w, h, bx1 - 6, bx1 + 4, by0, by1, thr);
+                if (rightWallX < 0) continue;
+
+                // Verify non-empty label interior (3%..70% ink)
+                int ix0 = Math.min(rightWallX - 1, leftWallX + 12);
+                int ix1 = Math.max(ix0 + 1, rightWallX - 12);
+                int iy0 = Math.min(by1 - 1, by0 + 12);
+                int iy1 = Math.max(iy0 + 1, by1 - 12);
+                long sampleTotal = 0;
+                long sampleDark = 0;
+                for (int y = iy0; y <= iy1; y += 2) {
+                    int rowOff = y * w;
+                    for (int x = ix0; x <= ix1; x += 2) {
+                        sampleTotal++;
+                        if (lum[rowOff + x] < thr) sampleDark++;
+                    }
+                }
+                if (sampleTotal == 0 || sampleDark * 100 < sampleTotal * 3
+                        || sampleDark * 100 > sampleTotal * 70) {
+                    continue;
+                }
+                candidates.add(new int[]{leftWallX, by0, rightWallX, by1});
+            }
+        }
+        if (candidates.isEmpty()) return result;
+
+        // Deduplicate overlapping boxes (keep largest area first), then sort top-to-bottom
+        java.util.Collections.sort(candidates, new java.util.Comparator<int[]>() {
+            @Override
+            public int compare(int[] a, int[] b) {
+                long aa = (long) (a[2] - a[0] + 1) * (a[3] - a[1] + 1);
+                long bb = (long) (b[2] - b[0] + 1) * (b[3] - b[1] + 1);
+                return Long.compare(bb, aa);
+            }
+        });
+        for (int[] c : candidates) {
+            boolean overlaps = false;
+            for (int[] k : result) {
+                int ox = Math.min(c[2], k[2]) - Math.max(c[0], k[0]);
+                int oy = Math.min(c[3], k[3]) - Math.max(c[1], k[1]);
+                if (ox > 0 && oy > 0) {
+                    overlaps = true;
+                    break;
+                }
+            }
+            if (!overlaps) result.add(c);
+        }
+        java.util.Collections.sort(result, new java.util.Comparator<int[]>() {
+            @Override
+            public int compare(int[] a, int[] b) {
+                return Integer.compare(a[1], b[1]);
+            }
+        });
+        return result;
+    }
+
+    private static int findVerticalBorderWall(int[] lum, int w, int h,
+                                              int xFrom, int xTo, int y0, int y1, int thr) {
+        int bh = y1 - y0 + 1;
+        if (bh < 20) return -1;
+        int xs = Math.max(1, xFrom);
+        int xe = Math.min(w - 2, xTo);
+        int bestX = -1;
+        int bestDark = -1;
+        for (int cx = xs; cx <= xe; cx++) {
+            int vDark = 0;
+            int vRuns = 0;
+            int curW = 0;
+            int maxW = 0;
+            boolean inD = false;
+            for (int y = y0; y <= y1; y++) {
+                int off = y * w + cx;
+                boolean isD = lum[off - 1] < thr || lum[off] < thr || lum[off + 1] < thr;
+                if (isD) {
+                    vDark++;
+                    if (!inD) {
+                        vRuns++;
+                        inD = true;
+                        if (curW > maxW) maxW = curW;
+                        curW = 0;
+                    }
+                } else {
+                    inD = false;
+                    curW++;
+                }
+            }
+            if (curW > maxW) maxW = curW;
+            boolean isSolid = vDark * 100 >= bh * 75;
+            boolean isDashed = vDark * 100 >= bh * 25 && vRuns >= 8
+                    && maxW <= Math.max(28, bh / 8);
+            if ((isSolid || isDashed) && vDark > bestDark) {
+                bestDark = vDark;
+                bestX = cx;
+            }
+        }
+        return bestX;
+    }
+
     /** Returns true for Brother QL models that support DK-22251 2-color (Black/Red) 62 mm tape. */
     public static boolean supportsTwoColor(String model) {
         if (model == null) return false;

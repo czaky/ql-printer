@@ -5,6 +5,10 @@ Archived APKs are stored under `releases/QL-Printer_v<Version>_code<Build>.apk`.
 
 ---
 
+## v2.7.3 (Build 31) — 2026-12-06
+- **Smart Framed & Dashed Shipping-Label Extraction (Amazon / UPS / USPS / FedEx Full-Page Fix):** Added pure-Java `BrotherRaster.detectFramedLabels(...)` so full-page A4/Letter return & instruction sheets (like Amazon's *"Print Label & instructions"* page where a 90°-left rotated dashed-border UPS label sits only ~20–40 px from surrounding instructions) automatically isolate **only** the shipping label rectangle, rotate it `+90°` CW right-side up, and fill the thermal label edge-to-edge
+- **Browser Running Header/Footer Stripping:** Added `BrotherRaster.stripRunningHeadersFooters(...)` to automatically trim thin top/bottom browser URL and page-number lines (`1 of 2`, timestamps) on web printouts
+
 ## v2.7.2 (Build 30) — 2026-12-06
 - **App Version Display:** Added subtle borderless app version label (`v2.7.2`) to the top header of all QL-Printer dialogs (`Settings`, `Print Options`, `Print Label`, `Add Printer`) plus a centered version/build footer (`QL-Printer v2.7.2 (30)`) in `Settings`
 

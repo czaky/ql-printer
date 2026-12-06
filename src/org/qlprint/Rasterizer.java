@@ -126,15 +126,50 @@ public final class Rasterizer {
         return new int[]{cx0, cy0, cx1, cy1};
     }
 
-    /** Determines automatic crop bounds: densest content block plus default 2 mm margin, or null. */
+    /** Detects solid or dashed framed shipping-label boxes, mapped back to full page300 pixels. */
+    private static List<int[]> detectFramedLabelCrops(Bitmap page300, int marginPx) {
+        List<int[]> mapped = new ArrayList<>();
+        int w = page300.getWidth();
+        int h = page300.getHeight();
+        if (w < 120 || h < 120) return mapped;
+        int maxDim = Math.max(w, h);
+        int step = maxDim > 1400 ? (maxDim + 1399) / 1400 : 1;
+        int sw = Math.max(1, w / step);
+        int sh = Math.max(1, h / step);
+        int[] lum = new int[sw * sh];
+        int[] line = new int[w];
+        for (int y = 0; y < sh; y++) {
+            int sy = Math.min(h - 1, y * step);
+            page300.getPixels(line, 0, w, 0, sy, w, 1);
+            int base = y * sw;
+            for (int x = 0; x < sw; x++) {
+                lum[base + x] = lum(line[Math.min(w - 1, x * step)]);
+            }
+        }
+        List<int[]> boxes = BrotherRaster.detectFramedLabels(lum, sw, sh);
+        int pad = Math.min(Math.max(0, marginPx), 8);
+        for (int[] b : boxes) {
+            int fx0 = Math.max(0, b[0] * step - pad);
+            int fy0 = Math.max(0, b[1] * step - pad);
+            int fx1 = Math.min(w - 1, b[2] * step + step - 1 + pad);
+            int fy1 = Math.min(h - 1, b[3] * step + step - 1 + pad);
+            mapped.add(new int[]{fx0, fy0, fx1, fy1});
+        }
+        return mapped;
+    }
+
+    /** Determines automatic crop bounds: framed shipping label or densest content block, or null. */
     public static int[] detectCrop(Bitmap page300) {
         return detectCrop(page300, CROP_MARGIN_PX);
     }
 
     /** Determines automatic crop bounds with an explicit pixel margin. */
     public static int[] detectCrop(Bitmap page300, int marginPx) {
+        List<int[]> framed = detectFramedLabelCrops(page300, marginPx);
+        if (!framed.isEmpty()) return framed.get(0);
         long[] rowInk = rowInkProfile(page300);
-        int[] blocks = BrotherRaster.computeBlocks(rowInk, CROP_GAP_PX);
+        int[] blocks = BrotherRaster.stripRunningHeadersFooters(
+                rowInk, BrotherRaster.computeBlocks(rowInk, CROP_GAP_PX), page300.getHeight());
         if (blocks.length == 0) return null;
         int bi = BrotherRaster.densestBlock(rowInk, blocks);
         return bi < 0 ? null : cropRectForRows(page300, blocks[2 * bi], blocks[2 * bi + 1], true, marginPx);
@@ -146,14 +181,16 @@ public final class Rasterizer {
     }
 
     /**
-     * Detects multiple substantial label blocks stacked vertically on a single page
-     * (e.g. 2-up / 4-up A4 shipping or FBA label sheets).
-     * Reuses the single rowInk pass when falling back to the densest single block.
+     * Detects framed shipping labels or multiple substantial label blocks stacked vertically
+     * on a single page (e.g. Amazon return sheets, 2-up / 4-up A4 shipping or FBA label sheets).
      */
     public static List<int[]> detectMultiCrops(Bitmap page300, int marginPx) {
+        List<int[]> framed = detectFramedLabelCrops(page300, marginPx);
+        if (!framed.isEmpty()) return framed;
         List<int[]> crops = new ArrayList<>();
         long[] rowInk = rowInkProfile(page300);
-        int[] blocks = BrotherRaster.computeBlocks(rowInk, CROP_GAP_PX);
+        int[] blocks = BrotherRaster.stripRunningHeadersFooters(
+                rowInk, BrotherRaster.computeBlocks(rowInk, CROP_GAP_PX), page300.getHeight());
         if (blocks.length == 0) return crops;
         int[] sig = BrotherRaster.significantBlocks(rowInk, blocks, 180, 0.20);
         if (sig.length >= 4) {
