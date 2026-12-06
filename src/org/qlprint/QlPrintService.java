@@ -642,6 +642,7 @@ public class QlPrintService extends PrintService {
                                 cropMarginPx, tuning);
                         for (Rasterizer.PageRaster pr : pageLabels) {
                             if (pr.info != null && pr.info.length() > 0) {
+                                Log.i(TAG, "Page " + (i + 1) + ": " + pr.info);
                                 CrashLog.writeInfo(this, "Page " + (i + 1) + ": " + pr.info);
                             }
                             if (pr.warning != null) {

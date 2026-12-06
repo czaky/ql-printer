@@ -5,6 +5,11 @@ Archived APKs are stored under `releases/QL-Printer_v<Version>_code<Build>.apk`.
 
 ---
 
+## v2.7.4 (Build 32) — 2026-12-06
+- **Return Authorization Slip & Pre-Block Browser Header/Footer Stripping:** Added `BrotherRaster.clearRunningHeadersFooters(...)` before coarse block merging so thin browser URL headers (`~55–110 px` above Page 2 slips) and `"2 of 2"` footers are cleanly stripped before cropping, isolating the RMA Return Authorization Slip and auto-rotating it `+90°` CW into standard QL portrait orientation
+- **1-Page Combined Return Sheet RMA Slip Detection:** Added `BrotherRaster.hasBarcode1D(...)` and `findTrailingBarcodeSlip(...)` so single-page A4/Letter return PDFs containing both a framed shipping label and a trailing RMA barcode slip automatically split into Label 1 + Label 2 (while ignoring plain-text instructions or orphaned headings without barcodes)
+- **Cross-Website & Orientation-Change Robustness:** Hardened `detectFramedLabels(...)` for CSS gray/dotted/anti-aliased borders, portrait `4×6` labels (`30%+` page width), and landscape `11"×8.5"` side-by-side 2-up sheets (reading Left→Right); added `findIsolatedHorizontalCutLines(...)` + `splitBlocksAtCuts(...)` for borderless tear-line half-sheets, `detectSideBySideColumns(...)` for borderless landscape 2-column sheets, and near-square orientation disambiguation in `detectRotatedStretchedLabel(...)`
+
 ## v2.7.3 (Build 31) — 2026-12-06
 - **Smart Framed & Dashed Shipping-Label Extraction (Amazon / UPS / USPS / FedEx Full-Page Fix):** Added pure-Java `BrotherRaster.detectFramedLabels(...)` so full-page A4/Letter return & instruction sheets (like Amazon's *"Print Label & instructions"* page where a 90°-left rotated dashed-border UPS label sits only ~20–40 px from surrounding instructions) automatically isolate **only** the shipping label rectangle, rotate it `+90°` CW right-side up, and fill the thermal label edge-to-edge
 - **Browser Running Header/Footer Stripping:** Added `BrotherRaster.stripRunningHeadersFooters(...)` to automatically trim thin top/bottom browser URL and page-number lines (`1 of 2`, timestamps) on web printouts

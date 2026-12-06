@@ -389,6 +389,16 @@ public final class BrotherRaster {
                 || (p60 > 2.05f && corr < 0.82f && restored >= 1.02f && restored <= 1.95f)) {
             return new AutoLayoutTransform(alignedRot, true, true);
         }
+        // Near-square unstretched orientation disambiguation on portrait QL targets
+        if (p60 >= 1.05f && p60 <= 1.90f && textWinCount >= 4 && targetRows > printablePx * 1.15f) {
+            float whRatio = w / (float) Math.max(1, h);
+            if (whRatio >= 0.85f && whRatio <= 1.0f && sumVarCols >= sumVarRows * 2.0) {
+                return new AutoLayoutTransform(90, false, false);
+            }
+            if (whRatio > 1.0f && whRatio <= 1.18f && sumVarRows >= sumVarCols * 2.0) {
+                return new AutoLayoutTransform(0, false, false);
+            }
+        }
         return new AutoLayoutTransform(stdRot, false, false);
     }
 
@@ -476,6 +486,50 @@ public final class BrotherRaster {
     }
 
     /**
+     * Clears thin single-line browser running headers/footers (e.g. URL at top 6% or
+     * "2 of 2 / timestamp" at bottom 6%) from a per-row ink profile BEFORE coarse
+     * block merging ({@link #computeBlocks}), preventing a close URL header (~55-110 px gap)
+     * from fusing onto a Return Authorization Slip or label below it.
+     */
+    public static long[] clearRunningHeadersFooters(long[] rowInk) {
+        if (rowInk == null) return null;
+        long[] cleaned = rowInk.clone();
+        int h = cleaned.length;
+        if (h < 200) return cleaned;
+
+        int fineGap = Math.max(8, h / 140);
+        int[] fine = computeBlocks(cleaned, fineGap);
+        if (fine.length < 4) return cleaned;
+
+        int maxLineH = Math.max(32, h / 40);
+        int minSep = Math.max(16, h / 80);
+        int topZone = (h * 60) / 1000;
+        int botZone = (h * 940) / 1000;
+
+        boolean hasSubstantialBody = false;
+        for (int i = 0; 2 * i + 1 < fine.length; i++) {
+            if (fine[2 * i + 1] - fine[2 * i] + 1 > maxLineH) {
+                hasSubstantialBody = true;
+                break;
+            }
+        }
+        if (!hasSubstantialBody) return cleaned;
+
+        // Top running header
+        int ty0 = fine[0], ty1 = fine[1];
+        if (ty0 <= topZone && (ty1 - ty0 + 1) <= maxLineH && (fine[2] - ty1) > minSep) {
+            for (int y = ty0; y <= ty1; y++) cleaned[y] = 0;
+        }
+        // Bottom running footer
+        int last = fine.length / 2 - 1;
+        int fy0 = fine[2 * last], fy1 = fine[2 * last + 1];
+        if (fy1 >= botZone && (fy1 - fy0 + 1) <= maxLineH && (fy0 - fine[2 * last - 1]) > minSep) {
+            for (int y = fy0; y <= fy1; y++) cleaned[y] = 0;
+        }
+        return cleaned;
+    }
+
+    /**
      * Strips thin single-line browser running headers/footers (e.g. URL at top 4.5% or
      * "1 of 2 / timestamp" at bottom 4.5%) when substantial content blocks exist in between.
      */
@@ -503,92 +557,105 @@ public final class BrotherRaster {
     }
 
     /**
-     * Detects solid-bordered or dashed cut-line shipping labels embedded inside full-page
-     * A4/Letter instruction sheets (e.g. Amazon "Print Label & instructions", UPS, USPS, FedEx).
+     * Detects solid-bordered, dashed, or dotted cut-line shipping labels embedded inside full-page
+     * A4/Letter instruction sheets (e.g. Amazon "Print Label & instructions", UPS, USPS, FedEx,
+     * eBay, Pirate Ship, PayPal, DHL) — including portrait 4x6 and landscape side-by-side 2-up sheets.
      *
-     * Returns non-overlapping label boxes {@code [x0, y0, x1, y1]} in top-to-bottom order,
-     * or an empty list when no framed shipping label is present.
+     * Returns non-overlapping label boxes {@code [x0, y0, x1, y1]} in reading order
+     * (top-to-bottom, left-to-right within the same row band), or an empty list when none is present.
      */
     public static List<int[]> detectFramedLabels(int[] lum, int w, int h) {
         java.util.ArrayList<int[]> result = new java.util.ArrayList<>();
         if (lum == null || w < 120 || h < 120 || lum.length < w * h) return result;
 
-        final int thr = 195;
+        final int thrBorder = 215;
+        final int thrInterior = 195;
         int xMin = 4;
         int xMax = w - 5;
         int yMin = 4;
         int yMax = h - 5;
-        int minSpan = (w * 45) / 100;
+        int minSpan = (w * 30) / 100;
 
-        // 1. Detect horizontal solid or uniformly-dashed border/cut-line segments
+        // 1. Detect horizontal solid, dashed, or dotted border/cut-line segments
         java.util.ArrayList<int[]> rawLines = new java.util.ArrayList<>();
         for (int y = yMin; y <= yMax; y++) {
             int row0 = y * w;
             int row1 = (y + 1 < h) ? (row0 + w) : row0;
-            int fx = -1, lx = -1;
-            for (int x = xMin; x <= xMax; x++) {
-                int v = Math.min(lum[row0 + x], lum[row1 + x]);
-                if (v < thr) {
-                    if (fx < 0) fx = x;
-                    lx = x;
-                }
-            }
-            if (fx < 0) continue;
-            int span = lx - fx + 1;
-            if (span < minSpan) continue;
-
-            int dark = 0;
-            int runs = 0;
-            int curWhite = 0;
-            int maxWhite = 0;
-            boolean inDark = false;
-            for (int x = fx; x <= lx; x++) {
-                boolean isD = Math.min(lum[row0 + x], lum[row1 + x]) < thr;
-                if (isD) {
-                    dark++;
-                    if (!inDark) {
-                        runs++;
-                        inDark = true;
-                        if (curWhite > maxWhite) maxWhite = curWhite;
-                        curWhite = 0;
+            // Scan for distinct horizontal line segments separated by large gaps (> 6% of w)
+            // so side-by-side 2-up framed labels on landscape sheets are both detected cleanly.
+            int segGapMax = Math.max(42, w / 16);
+            int x = xMin;
+            while (x <= xMax) {
+                while (x <= xMax && Math.min(lum[row0 + x], lum[row1 + x]) >= thrBorder) x++;
+                if (x > xMax) break;
+                int fx = x;
+                int lx = x;
+                int dark = 0;
+                int runs = 0;
+                int curWhite = 0;
+                int maxWhite = 0;
+                boolean inDark = false;
+                while (x <= xMax) {
+                    boolean isD = Math.min(lum[row0 + x], lum[row1 + x]) < thrBorder;
+                    if (isD) {
+                        if (!inDark) {
+                            if (runs > 0 && curWhite > segGapMax) break;
+                            runs++;
+                            inDark = true;
+                            if (curWhite > maxWhite) maxWhite = curWhite;
+                            curWhite = 0;
+                        }
+                        dark++;
+                        lx = x;
+                    } else {
+                        inDark = false;
+                        curWhite++;
+                        if (curWhite > segGapMax) {
+                            x++;
+                            break;
+                        }
                     }
-                } else {
-                    inDark = false;
-                    curWhite++;
+                    x++;
                 }
-            }
-            boolean isSolid = (dark * 100 >= span * 78 && runs <= 10);
-            boolean isDashed = (dark * 100 >= span * 25 && dark * 100 <= span * 78
-                    && runs >= 12 && maxWhite <= Math.max(28, span / 10));
-            if (isSolid || isDashed) {
-                rawLines.add(new int[]{y, fx, lx});
+                int span = lx - fx + 1;
+                if (span < minSpan) continue;
+                boolean isSolid = (dark * 100 >= span * 75);
+                boolean isDashed = (dark * 100 >= span * 14 && dark * 100 < span * 75
+                        && runs >= 8 && maxWhite <= Math.max(42, span / 7));
+                if (isSolid || isDashed) {
+                    rawLines.add(new int[]{y, fx, lx});
+                }
             }
         }
         if (rawLines.size() < 2) return result;
 
-        // Cluster adjacent candidate rows within <= 5 px into single horizontal border lines
+        // Cluster adjacent candidate rows within <= 5 px and aligned X span into single horizontal lines
         java.util.ArrayList<int[]> hLines = new java.util.ArrayList<>();
-        int gStart = rawLines.get(0)[0];
-        int gEnd = gStart;
-        int gX0 = rawLines.get(0)[1];
-        int gX1 = rawLines.get(0)[2];
-        for (int i = 1; i < rawLines.size(); i++) {
-            int[] cur = rawLines.get(i);
-            if (cur[0] - gEnd <= 5 && Math.abs(cur[1] - gX0) <= 24 && Math.abs(cur[2] - gX1) <= 24) {
-                gEnd = cur[0];
-                if (cur[1] < gX0) gX0 = cur[1];
-                if (cur[2] > gX1) gX1 = cur[2];
-            } else {
-                hLines.add(new int[]{(gStart + gEnd) / 2, gX0, gX1});
-                gStart = gEnd = cur[0];
-                gX0 = cur[1];
-                gX1 = cur[2];
+        boolean[] used = new boolean[rawLines.size()];
+        for (int i = 0; i < rawLines.size(); i++) {
+            if (used[i]) continue;
+            used[i] = true;
+            int[] first = rawLines.get(i);
+            int gStart = first[0];
+            int gEnd = gStart;
+            int gX0 = first[1];
+            int gX1 = first[2];
+            for (int j = i + 1; j < rawLines.size(); j++) {
+                if (used[j]) continue;
+                int[] cur = rawLines.get(j);
+                if (cur[0] - gEnd > 5) break;
+                if (Math.abs(cur[1] - gX0) <= 24 && Math.abs(cur[2] - gX1) <= 24) {
+                    used[j] = true;
+                    gEnd = cur[0];
+                    if (cur[1] < gX0) gX0 = cur[1];
+                    if (cur[2] > gX1) gX1 = cur[2];
+                }
             }
+            hLines.add(new int[]{(gStart + gEnd) / 2, gX0, gX1});
         }
-        hLines.add(new int[]{(gStart + gEnd) / 2, gX0, gX1});
         if (hLines.size() < 2) return result;
 
-        // 2. Pair top/bottom horizontal lines and verify vertical solid/dashed side walls & interior
+        // 2. Pair top/bottom horizontal lines and verify vertical solid/dashed/dotted walls & interior
         int xTol = Math.max(16, w / 40);
         long pageArea = (long) w * h;
         java.util.ArrayList<int[]> candidates = new java.util.ArrayList<>();
@@ -605,16 +672,16 @@ public final class BrotherRaster {
                 int bh = by1 - by0 + 1;
                 if (bh < h / 6 || bw < minSpan) continue;
                 long area = (long) bw * bh;
-                if (area * 100 < pageArea * 14 || area * 100 > pageArea * 88) continue;
+                if (area * 100 < pageArea * 11 || area * 100 > pageArea * 90) continue;
                 float aspect = Math.max(bw, bh) / (float) Math.max(1, Math.min(bw, bh));
-                if (aspect < 1.15f || aspect > 2.20f) continue;
+                if (aspect < 1.05f || aspect > 2.85f) continue;
 
-                int leftWallX = findVerticalBorderWall(lum, w, h, bx0 - 4, bx0 + 6, by0, by1, thr);
+                int leftWallX = findVerticalBorderWall(lum, w, h, bx0 - 4, bx0 + 6, by0, by1, thrBorder);
                 if (leftWallX < 0) continue;
-                int rightWallX = findVerticalBorderWall(lum, w, h, bx1 - 6, bx1 + 4, by0, by1, thr);
+                int rightWallX = findVerticalBorderWall(lum, w, h, bx1 - 6, bx1 + 4, by0, by1, thrBorder);
                 if (rightWallX < 0) continue;
 
-                // Verify non-empty label interior (3%..70% ink)
+                // Verify non-empty label interior (3%..72% ink)
                 int ix0 = Math.min(rightWallX - 1, leftWallX + 12);
                 int ix1 = Math.max(ix0 + 1, rightWallX - 12);
                 int iy0 = Math.min(by1 - 1, by0 + 12);
@@ -625,11 +692,11 @@ public final class BrotherRaster {
                     int rowOff = y * w;
                     for (int x = ix0; x <= ix1; x += 2) {
                         sampleTotal++;
-                        if (lum[rowOff + x] < thr) sampleDark++;
+                        if (lum[rowOff + x] < thrInterior) sampleDark++;
                     }
                 }
                 if (sampleTotal == 0 || sampleDark * 100 < sampleTotal * 3
-                        || sampleDark * 100 > sampleTotal * 70) {
+                        || sampleDark * 100 > sampleTotal * 72) {
                     continue;
                 }
                 candidates.add(new int[]{leftWallX, by0, rightWallX, by1});
@@ -637,7 +704,7 @@ public final class BrotherRaster {
         }
         if (candidates.isEmpty()) return result;
 
-        // Deduplicate overlapping boxes (keep largest area first), then sort top-to-bottom
+        // Deduplicate overlapping boxes (keep largest area first), then sort in reading order
         java.util.Collections.sort(candidates, new java.util.Comparator<int[]>() {
             @Override
             public int compare(int[] a, int[] b) {
@@ -658,9 +725,13 @@ public final class BrotherRaster {
             }
             if (!overlaps) result.add(c);
         }
+        final int rowBandTol = Math.max(16, h / 8);
         java.util.Collections.sort(result, new java.util.Comparator<int[]>() {
             @Override
             public int compare(int[] a, int[] b) {
+                if (Math.abs(a[1] - b[1]) <= rowBandTol) {
+                    return Integer.compare(a[0], b[0]);
+                }
                 return Integer.compare(a[1], b[1]);
             }
         });
@@ -698,15 +769,437 @@ public final class BrotherRaster {
                 }
             }
             if (curW > maxW) maxW = curW;
-            boolean isSolid = vDark * 100 >= bh * 75;
-            boolean isDashed = vDark * 100 >= bh * 25 && vRuns >= 8
-                    && maxW <= Math.max(28, bh / 8);
+            boolean isSolid = vDark * 100 >= bh * 72;
+            boolean isDashed = vDark * 100 >= bh * 14 && vRuns >= 6
+                    && maxW <= Math.max(42, bh / 6);
             if ((isSolid || isDashed) && vDark > bestDark) {
                 bestDark = vDark;
                 bestX = cx;
             }
         }
         return bestX;
+    }
+
+    /**
+     * Returns true when rectangle {@code [x0..x1, y0..y1]} contains a genuine 1D barcode grating
+     * (either vertical bars scanned horizontally, or horizontal bars scanned vertically).
+     * Immune to plain text paragraphs and thin 1-3 px dotted cut lines.
+     */
+    public static boolean hasBarcode1D(int[] lum, int w, int h, int x0, int y0, int x1, int y1) {
+        if (lum == null || w <= 0 || h <= 0 || lum.length < w * h) return false;
+        int rx0 = Math.max(0, x0);
+        int ry0 = Math.max(0, y0);
+        int rx1 = Math.min(w - 1, x1);
+        int ry1 = Math.min(h - 1, y1);
+        int rw = rx1 - rx0 + 1;
+        int rh = ry1 - ry0 + 1;
+        if (Math.max(rw, rh) < 40 || Math.min(rw, rh) < 20) return false;
+
+        final int thr = 185;
+        int minBand = Math.max(14, Math.min(rw, rh) / 16);
+
+        // 1. Horizontal scan for vertical-bar 1D barcodes (e.g. RMA / Code128 / UPC / Tracking)
+        int maxBarGapH = Math.max(24, w / 25);
+        int runH = 0;
+        int missH = 0;
+        for (int y = ry0; y < ry1; y++) {
+            int row = y * w;
+            int nextRow = row + w;
+            int bestTrans = 0;
+            int bestStart = rx0;
+            int bestEnd = rx0;
+            int curTrans = 0;
+            int curStart = rx0;
+            int lastEdgeX = -1;
+            boolean prevD = lum[row + rx0] < thr;
+            for (int x = rx0 + 1; x <= rx1; x++) {
+                boolean d = lum[row + x] < thr;
+                if (d != prevD) {
+                    if (lastEdgeX >= 0 && (x - lastEdgeX) <= maxBarGapH) {
+                        curTrans++;
+                    } else {
+                        curTrans = 1;
+                        curStart = x;
+                    }
+                    lastEdgeX = x;
+                    if (curTrans > bestTrans) {
+                        bestTrans = curTrans;
+                        bestStart = curStart;
+                        bestEnd = x;
+                    }
+                    prevD = d;
+                }
+            }
+            boolean isBarRow = false;
+            if (bestTrans >= 18 && bestEnd > bestStart + 20) {
+                long gx = 0;
+                long gy = 0;
+                for (int x = bestStart; x < bestEnd; x++) {
+                    int v = lum[row + x];
+                    int dx = v - lum[row + x + 1];
+                    int dy = v - lum[nextRow + x];
+                    gx += dx >= 0 ? dx : -dx;
+                    gy += dy >= 0 ? dy : -dy;
+                }
+                if (gx >= 4L * Math.max(1L, gy)) isBarRow = true;
+            }
+            if (isBarRow) {
+                runH++;
+                missH = 0;
+                if (runH >= minBand) return true;
+            } else if (runH > 0 && ++missH > 1) {
+                runH = 0;
+                missH = 0;
+            }
+        }
+
+        // 2. Vertical scan for horizontal-bar 1D barcodes (rotated 90 deg)
+        int maxBarGapV = Math.max(24, h / 25);
+        int runV = 0;
+        int missV = 0;
+        for (int x = rx0; x < rx1; x++) {
+            int bestTrans = 0;
+            int bestStart = ry0;
+            int bestEnd = ry0;
+            int curTrans = 0;
+            int curStart = ry0;
+            int lastEdgeY = -1;
+            boolean prevD = lum[ry0 * w + x] < thr;
+            for (int y = ry0 + 1; y <= ry1; y++) {
+                boolean d = lum[y * w + x] < thr;
+                if (d != prevD) {
+                    if (lastEdgeY >= 0 && (y - lastEdgeY) <= maxBarGapV) {
+                        curTrans++;
+                    } else {
+                        curTrans = 1;
+                        curStart = y;
+                    }
+                    lastEdgeY = y;
+                    if (curTrans > bestTrans) {
+                        bestTrans = curTrans;
+                        bestStart = curStart;
+                        bestEnd = y;
+                    }
+                    prevD = d;
+                }
+            }
+            boolean isBarCol = false;
+            if (bestTrans >= 18 && bestEnd > bestStart + 20) {
+                long gx = 0;
+                long gy = 0;
+                for (int y = bestStart; y < bestEnd; y++) {
+                    int off = y * w + x;
+                    int v = lum[off];
+                    int dx = v - lum[off + 1];
+                    int dy = v - lum[off + w];
+                    gx += dx >= 0 ? dx : -dx;
+                    gy += dy >= 0 ? dy : -dy;
+                }
+                if (gy >= 4L * Math.max(1L, gx)) isBarCol = true;
+            }
+            if (isBarCol) {
+                runV++;
+                missV = 0;
+                if (runV >= minBand) return true;
+            } else if (runV > 0 && ++missV > 1) {
+                runV = 0;
+                missV = 0;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Detects isolated full-width horizontal dashed/dotted tear/cut/fold lines (e.g. "---✂---")
+     * with blank whitespace both above and below (never matches solid divider bars or box borders).
+     *
+     * @return [cy0_a, cy1_a, cy0_b, cy1_b, ...]
+     */
+    public static int[] findIsolatedHorizontalCutLines(int[] lum, int w, int h) {
+        if (lum == null || w < 100 || h < 100 || lum.length < w * h) return new int[0];
+        final int thr = 210;
+        long[] rowInk = new long[h];
+        for (int y = 0; y < h; y++) {
+            int base = y * w;
+            long c = 0;
+            for (int x = 0; x < w; x++) {
+                if (lum[base + x] < thr) c++;
+            }
+            rowInk[y] = (c >= 5) ? c : 0;
+        }
+        int maxBandH = Math.max(6, h / 200);
+        int minBlank = Math.max(8, h / 180);
+        int minSpan = (w * 50) / 100;
+        java.util.ArrayList<Integer> cuts = new java.util.ArrayList<>();
+
+        int y = 0;
+        while (y < h) {
+            if (rowInk[y] == 0) {
+                y++;
+                continue;
+            }
+            int cy0 = y;
+            while (y < h && rowInk[y] > 0) y++;
+            int cy1 = y - 1;
+            int bh = cy1 - cy0 + 1;
+            if (bh > maxBandH) continue;
+            if (cy0 < minBlank || cy1 + minBlank >= h) continue;
+
+            boolean clearAbove = true;
+            for (int k = cy0 - minBlank; k < cy0; k++) {
+                if (rowInk[k] > 0) {
+                    clearAbove = false;
+                    break;
+                }
+            }
+            if (!clearAbove) continue;
+            boolean clearBelow = true;
+            for (int k = cy1 + 1; k <= cy1 + minBlank; k++) {
+                if (rowInk[k] > 0) {
+                    clearBelow = false;
+                    break;
+                }
+            }
+            if (!clearBelow) continue;
+
+            // Combine dark pixels across [cy0..cy1] per column and verify dashed/dotted pattern
+            int fx = -1, lx = -1;
+            int dark = 0;
+            int runs = 0;
+            boolean inDark = false;
+            for (int x = 0; x < w; x++) {
+                boolean isD = false;
+                for (int r = cy0; r <= cy1; r++) {
+                    if (lum[r * w + x] < thr) {
+                        isD = true;
+                        break;
+                    }
+                }
+                if (isD) {
+                    if (fx < 0) fx = x;
+                    lx = x;
+                    dark++;
+                    if (!inDark) {
+                        runs++;
+                        inDark = true;
+                    }
+                } else {
+                    inDark = false;
+                }
+            }
+            if (fx < 0) continue;
+            int span = lx - fx + 1;
+            if (span >= minSpan && runs >= 10 && dark * 100 < span * 75) {
+                cuts.add(cy0);
+                cuts.add(cy1);
+            }
+        }
+        int[] out = new int[cuts.size()];
+        for (int i = 0; i < cuts.size(); i++) out[i] = cuts.get(i);
+        return out;
+    }
+
+    /**
+     * Splits content blocks from {@link #computeBlocks} wherever an explicit cut-line range
+     * {@code [cy0, cy1]} falls inside a block, trimming resulting sub-blocks to non-zero {@code rowInk}.
+     */
+    public static int[] splitBlocksAtCuts(int[] blocks, long[] rowInk, int[] cutYs) {
+        if (blocks == null || blocks.length < 2 || rowInk == null || cutYs == null || cutYs.length < 2) {
+            return blocks;
+        }
+        java.util.ArrayList<int[]> cur = new java.util.ArrayList<>();
+        for (int i = 0; 2 * i + 1 < blocks.length; i++) {
+            cur.add(new int[]{blocks[2 * i], blocks[2 * i + 1]});
+        }
+        for (int c = 0; 2 * c + 1 < cutYs.length; c++) {
+            int cy0 = cutYs[2 * c];
+            int cy1 = cutYs[2 * c + 1];
+            java.util.ArrayList<int[]> next = new java.util.ArrayList<>();
+            for (int[] b : cur) {
+                if (cy1 < b[0] || cy0 > b[1]) {
+                    next.add(b);
+                    continue;
+                }
+                int a0 = b[0], a1 = Math.min(b[1], cy0 - 1);
+                while (a0 <= a1 && rowInk[a0] == 0) a0++;
+                while (a1 >= a0 && rowInk[a1] == 0) a1--;
+                if (a0 <= a1) next.add(new int[]{a0, a1});
+
+                int d0 = Math.max(b[0], cy1 + 1), d1 = b[1];
+                while (d0 <= d1 && rowInk[d0] == 0) d0++;
+                while (d1 >= d0 && rowInk[d1] == 0) d1--;
+                if (d0 <= d1) next.add(new int[]{d0, d1});
+            }
+            cur = next;
+        }
+        int[] out = new int[cur.size() * 2];
+        for (int i = 0; i < cur.size(); i++) {
+            out[2 * i] = cur.get(i)[0];
+            out[2 * i + 1] = cur.get(i)[1];
+        }
+        return out;
+    }
+
+    /**
+     * Scans below a framed shipping label ({@code y > afterY}) for a trailing barcode slip
+     * (e.g. Amazon's Return Authorization Slip with its RMA 1D barcode on a 1-page return PDF).
+     * Returns {@code [x0, y0, x1, y1]} or null if only plain text / cut-lines appear below.
+     */
+    public static int[] findTrailingBarcodeSlip(int[] lum, int w, int h, int afterY) {
+        if (lum == null || w < 100 || h < 100 || lum.length < w * h) return null;
+        int startY = Math.max(0, afterY + Math.max(10, h / 110));
+        if (startY >= h - 40) return null;
+
+        final int thr = 195;
+        long[] subInk = new long[h];
+        for (int y = startY; y < h; y++) {
+            int base = y * w;
+            long c = 0;
+            for (int x = 0; x < w; x++) {
+                if (lum[base + x] < thr) c++;
+            }
+            subInk[y] = (c >= 5) ? c : 0;
+        }
+
+        // Clear any thin bottom browser running footer ("1 of 2 / timestamp")
+        int[] fine = computeBlocks(subInk, Math.max(8, h / 140));
+        if (fine.length >= 2) {
+            int last = fine.length / 2 - 1;
+            int fy0 = fine[2 * last], fy1 = fine[2 * last + 1];
+            int maxLineH = Math.max(32, h / 40);
+            if (fy1 >= (h * 940) / 1000 && (fy1 - fy0 + 1) <= maxLineH) {
+                for (int y = fy0; y <= fy1; y++) subInk[y] = 0;
+            }
+        }
+
+        // Zero any isolated horizontal dashed/dotted scissors cut-lines
+        int[] cuts = findIsolatedHorizontalCutLines(lum, w, h);
+        for (int c = 0; 2 * c + 1 < cuts.length; c++) {
+            int cy0 = Math.max(startY, cuts[2 * c]);
+            int cy1 = Math.min(h - 1, cuts[2 * c + 1]);
+            for (int y = cy0; y <= cy1; y++) subInk[y] = 0;
+        }
+
+        int[] blocks = computeBlocks(subInk, Math.max(32, h / 20));
+        int minSlipH = Math.max(48, h / 22);
+        for (int i = 0; 2 * i + 1 < blocks.length; i++) {
+            int by0 = blocks[2 * i];
+            int by1 = blocks[2 * i + 1];
+            if (by1 - by0 + 1 < minSlipH) continue;
+            int bx0 = w, bx1 = -1;
+            for (int y = by0; y <= by1; y++) {
+                int base = y * w;
+                for (int x = 0; x < w; x++) {
+                    if (lum[base + x] < thr) {
+                        if (x < bx0) bx0 = x;
+                        if (x > bx1) bx1 = x;
+                    }
+                }
+            }
+            if (bx1 > bx0 + 40 && hasBarcode1D(lum, w, h, bx0, by0, bx1, by1)) {
+                return new int[]{bx0, by0, bx1, by1};
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Detects 2 side-by-side label/receipt columns on a landscape page ({@code w > 1.12 * h}),
+     * e.g. PayPal / eBay / Pirate Ship / USPS 11"x8.5" half-sheets separated by a vertical
+     * center gutter or vertical dashed fold line.
+     *
+     * @return list of 2 {@code [x0, y0, x1, y1]} rectangles (left, right), or empty list
+     */
+    public static List<int[]> detectSideBySideColumns(int[] lum, int w, int h, int y0, int y1) {
+        java.util.ArrayList<int[]> cols = new java.util.ArrayList<>();
+        if (lum == null || w < 200 || h < 120 || lum.length < w * h) return cols;
+        if (w <= (h * 112) / 100) return cols;
+        int ry0 = Math.max(0, y0);
+        int ry1 = Math.min(h - 1, y1);
+        int rh = ry1 - ry0 + 1;
+        if (rh < h / 4) return cols;
+
+        final int thr = 195;
+        long[] colInk = new long[w];
+        for (int x = 0; x < w; x++) {
+            long c = 0;
+            for (int y = ry0; y <= ry1; y++) {
+                if (lum[y * w + x] < thr) c++;
+            }
+            colInk[x] = (c >= 4) ? c : 0;
+        }
+
+        // Erase any isolated thin vertical dashed/dotted center fold line in [35%..65%] of w
+        int maxFoldW = Math.max(6, w / 200);
+        int minBlankCols = Math.max(8, w / 180);
+        int cxLo = (w * 35) / 100;
+        int cxHi = (w * 65) / 100;
+        int x = cxLo;
+        while (x <= cxHi) {
+            if (colInk[x] == 0) {
+                x++;
+                continue;
+            }
+            int fx0 = x;
+            while (x <= cxHi && colInk[x] > 0) x++;
+            int fx1 = x - 1;
+            if (fx1 - fx0 + 1 > maxFoldW) continue;
+            if (fx0 < minBlankCols || fx1 + minBlankCols >= w) continue;
+            boolean clearL = true, clearR = true;
+            for (int k = fx0 - minBlankCols; k < fx0; k++) {
+                if (colInk[k] > 0) { clearL = false; break; }
+            }
+            for (int k = fx1 + 1; k <= fx1 + minBlankCols; k++) {
+                if (colInk[k] > 0) { clearR = false; break; }
+            }
+            if (!clearL || !clearR) continue;
+            int vDark = 0, vRuns = 0;
+            boolean inD = false;
+            for (int y = ry0; y <= ry1; y++) {
+                boolean d = false;
+                for (int c = fx0; c <= fx1; c++) {
+                    if (lum[y * w + c] < 210) { d = true; break; }
+                }
+                if (d) {
+                    vDark++;
+                    if (!inD) { vRuns++; inD = true; }
+                } else {
+                    inD = false;
+                }
+            }
+            if (vRuns >= 10 && vDark * 100 < rh * 75) {
+                for (int c = fx0; c <= fx1; c++) colInk[c] = 0;
+            }
+        }
+
+        int[] colBlocks = computeBlocks(colInk, Math.max(32, w / 28));
+        if (colBlocks.length != 4) return cols;
+        int lw = colBlocks[1] - colBlocks[0] + 1;
+        int rw = colBlocks[3] - colBlocks[2] + 1;
+        int gapCenter = (colBlocks[1] + colBlocks[2]) / 2;
+        if (lw < w / 5 || rw < w / 5 || gapCenter < (w * 28) / 100 || gapCenter > (w * 72) / 100) {
+            return cols;
+        }
+
+        for (int i = 0; i < 2; i++) {
+            int cx0 = colBlocks[2 * i];
+            int cx1 = colBlocks[2 * i + 1];
+            int ty0 = ry1, ty1 = ry0;
+            for (int y = ry0; y <= ry1; y++) {
+                int base = y * w;
+                for (int col = cx0; col <= cx1; col++) {
+                    if (lum[base + col] < thr) {
+                        if (y < ty0) ty0 = y;
+                        if (y > ty1) ty1 = y;
+                        break;
+                    }
+                }
+            }
+            if (ty1 > ty0 + 20) {
+                cols.add(new int[]{cx0, ty0, cx1, ty1});
+            }
+        }
+        return cols.size() == 2 ? cols : new java.util.ArrayList<int[]>();
     }
 
     /** Returns true for Brother QL models that support DK-22251 2-color (Black/Red) 62 mm tape. */

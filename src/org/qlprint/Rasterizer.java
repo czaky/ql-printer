@@ -126,14 +126,26 @@ public final class Rasterizer {
         return new int[]{cx0, cy0, cx1, cy1};
     }
 
-    /** Detects solid or dashed framed shipping-label boxes, mapped back to full page300 pixels. */
-    private static List<int[]> detectFramedLabelCrops(Bitmap page300, int marginPx) {
-        List<int[]> mapped = new ArrayList<>();
+    private static final class PageLum {
+        final int[] lum;
+        final int w;
+        final int h;
+        final int step;
+
+        PageLum(int[] lum, int w, int h, int step) {
+            this.lum = lum;
+            this.w = w;
+            this.h = h;
+            this.step = step;
+        }
+    }
+
+    /** Subsamples a 300-dpi page bitmap to <= 1800 px max dim (~150 dpi) so 1D barcodes stay crisp. */
+    private static PageLum subsampleForLayout(Bitmap page300) {
         int w = page300.getWidth();
         int h = page300.getHeight();
-        if (w < 120 || h < 120) return mapped;
         int maxDim = Math.max(w, h);
-        int step = maxDim > 1400 ? (maxDim + 1399) / 1400 : 1;
+        int step = maxDim > 1800 ? (maxDim + 1799) / 1800 : 1;
         int sw = Math.max(1, w / step);
         int sh = Math.max(1, h / step);
         int[] lum = new int[sw * sh];
@@ -146,16 +158,71 @@ public final class Rasterizer {
                 lum[base + x] = lum(line[Math.min(w - 1, x * step)]);
             }
         }
-        List<int[]> boxes = BrotherRaster.detectFramedLabels(lum, sw, sh);
-        int pad = Math.min(Math.max(0, marginPx), 8);
-        for (int[] b : boxes) {
-            int fx0 = Math.max(0, b[0] * step - pad);
-            int fy0 = Math.max(0, b[1] * step - pad);
-            int fx1 = Math.min(w - 1, b[2] * step + step - 1 + pad);
-            int fy1 = Math.min(h - 1, b[3] * step + step - 1 + pad);
-            mapped.add(new int[]{fx0, fy0, fx1, fy1});
+        return new PageLum(lum, sw, sh, step);
+    }
+
+    private static int[] mapSubRect(int[] box, int step, int w, int h, int pad) {
+        int fx0 = Math.max(0, box[0] * step - pad);
+        int fy0 = Math.max(0, box[1] * step - pad);
+        int fx1 = Math.min(w - 1, box[2] * step + step - 1 + pad);
+        int fy1 = Math.min(h - 1, box[3] * step + step - 1 + pad);
+        return new int[]{fx0, fy0, fx1, fy1};
+    }
+
+    private static int[] mapCutLines(int[] subCuts, int step, int h) {
+        if (subCuts == null || subCuts.length < 2) return new int[0];
+        int[] out = new int[subCuts.length];
+        for (int i = 0; 2 * i + 1 < subCuts.length; i++) {
+            out[2 * i] = Math.max(0, subCuts[2 * i] * step);
+            out[2 * i + 1] = Math.min(h - 1, subCuts[2 * i + 1] * step + step - 1);
         }
-        return mapped;
+        return out;
+    }
+
+    private static long rectInk(PageLum pl, int[] r) {
+        long ink = 0;
+        for (int y = Math.max(0, r[1]); y <= Math.min(pl.h - 1, r[3]); y++) {
+            int base = y * pl.w;
+            for (int x = Math.max(0, r[0]); x <= Math.min(pl.w - 1, r[2]); x++) {
+                if (pl.lum[base + x] < CROP_DARK) ink++;
+            }
+        }
+        return ink;
+    }
+
+    private static int pickBestRowBlock(long[] rowInk, int[] blocks, PageLum pl) {
+        int count = blocks.length / 2;
+        if (count == 0) return -1;
+        if (count == 1) return 0;
+        long[] inks = new long[count];
+        boolean[] hasBc = new boolean[count];
+        long maxInk = 0;
+        boolean anyBc = false;
+        for (int i = 0; i < count; i++) {
+            int y0 = blocks[2 * i], y1 = blocks[2 * i + 1];
+            long s = 0;
+            for (int y = y0; y <= y1; y++) s += rowInk[y];
+            inks[i] = s;
+            if (s > maxInk) maxInk = s;
+            if (pl != null) {
+                int sy0 = Math.max(0, y0 / pl.step);
+                int sy1 = Math.min(pl.h - 1, y1 / pl.step);
+                hasBc[i] = BrotherRaster.hasBarcode1D(pl.lum, pl.w, pl.h, 0, sy0, pl.w - 1, sy1);
+                if (hasBc[i]) anyBc = true;
+            }
+        }
+        if (anyBc && maxInk > 0) {
+            int best = -1;
+            long bestInk = -1;
+            for (int i = 0; i < count; i++) {
+                if (hasBc[i] && inks[i] * 4 >= maxInk && inks[i] > bestInk) {
+                    bestInk = inks[i];
+                    best = i;
+                }
+            }
+            if (best >= 0) return best;
+        }
+        return BrotherRaster.densestBlock(rowInk, blocks);
     }
 
     /** Determines automatic crop bounds: framed shipping label or densest content block, or null. */
@@ -165,13 +232,43 @@ public final class Rasterizer {
 
     /** Determines automatic crop bounds with an explicit pixel margin. */
     public static int[] detectCrop(Bitmap page300, int marginPx) {
-        List<int[]> framed = detectFramedLabelCrops(page300, marginPx);
-        if (!framed.isEmpty()) return framed.get(0);
-        long[] rowInk = rowInkProfile(page300);
-        int[] blocks = BrotherRaster.stripRunningHeadersFooters(
-                rowInk, BrotherRaster.computeBlocks(rowInk, CROP_GAP_PX), page300.getHeight());
+        int w = page300.getWidth();
+        int h = page300.getHeight();
+        PageLum pl = (w >= 120 && h >= 120) ? subsampleForLayout(page300) : null;
+        if (pl != null) {
+            List<int[]> framed = BrotherRaster.detectFramedLabels(pl.lum, pl.w, pl.h);
+            if (!framed.isEmpty()) {
+                int pad = Math.min(Math.max(0, marginPx), 8);
+                return mapSubRect(framed.get(0), pl.step, w, h, pad);
+            }
+        }
+        long[] rowInk = BrotherRaster.clearRunningHeadersFooters(rowInkProfile(page300));
+        int[] cutYs = (pl != null)
+                ? mapCutLines(BrotherRaster.findIsolatedHorizontalCutLines(pl.lum, pl.w, pl.h), pl.step, h)
+                : new int[0];
+        for (int c = 0; 2 * c + 1 < cutYs.length; c++) {
+            for (int y = cutYs[2 * c]; y <= cutYs[2 * c + 1]; y++) rowInk[y] = 0;
+        }
+        int[] blocks = BrotherRaster.splitBlocksAtCuts(
+                BrotherRaster.computeBlocks(rowInk, CROP_GAP_PX), rowInk, cutYs);
+        blocks = BrotherRaster.stripRunningHeadersFooters(rowInk, blocks, h);
         if (blocks.length == 0) return null;
-        int bi = BrotherRaster.densestBlock(rowInk, blocks);
+
+        // Landscape 2-column half-sheet (e.g. PayPal / eBay / Pirate Ship 11"x8.5")
+        if (pl != null && blocks.length == 2 && w > (h * 112) / 100) {
+            List<int[]> cols = BrotherRaster.detectSideBySideColumns(
+                    pl.lum, pl.w, pl.h, blocks[0] / pl.step, blocks[1] / pl.step);
+            if (cols.size() == 2) {
+                int[] c0 = cols.get(0), c1 = cols.get(1);
+                boolean bc0 = BrotherRaster.hasBarcode1D(pl.lum, pl.w, pl.h, c0[0], c0[1], c0[2], c0[3]);
+                boolean bc1 = BrotherRaster.hasBarcode1D(pl.lum, pl.w, pl.h, c1[0], c1[1], c1[2], c1[3]);
+                int[] pick = (bc0 && !bc1) ? c0 : ((bc1 && !bc0) ? c1
+                        : (rectInk(pl, c0) >= rectInk(pl, c1) ? c0 : c1));
+                return mapSubRect(pick, pl.step, w, h, Math.max(0, marginPx));
+            }
+        }
+
+        int bi = pickBestRowBlock(rowInk, blocks, pl);
         return bi < 0 ? null : cropRectForRows(page300, blocks[2 * bi], blocks[2 * bi + 1], true, marginPx);
     }
 
@@ -181,27 +278,103 @@ public final class Rasterizer {
     }
 
     /**
-     * Detects framed shipping labels or multiple substantial label blocks stacked vertically
-     * on a single page (e.g. Amazon return sheets, 2-up / 4-up A4 shipping or FBA label sheets).
+     * Detects framed shipping labels (plus any trailing RMA barcode slip), side-by-side landscape
+     * 2-up sheets, or multiple substantial label blocks stacked vertically on a single page.
      */
     public static List<int[]> detectMultiCrops(Bitmap page300, int marginPx) {
-        List<int[]> framed = detectFramedLabelCrops(page300, marginPx);
-        if (!framed.isEmpty()) return framed;
         List<int[]> crops = new ArrayList<>();
-        long[] rowInk = rowInkProfile(page300);
-        int[] blocks = BrotherRaster.stripRunningHeadersFooters(
-                rowInk, BrotherRaster.computeBlocks(rowInk, CROP_GAP_PX), page300.getHeight());
+        int w = page300.getWidth();
+        int h = page300.getHeight();
+        PageLum pl = (w >= 120 && h >= 120) ? subsampleForLayout(page300) : null;
+        if (pl != null) {
+            List<int[]> framed = BrotherRaster.detectFramedLabels(pl.lum, pl.w, pl.h);
+            if (!framed.isEmpty()) {
+                int pad = Math.min(Math.max(0, marginPx), 8);
+                for (int[] b : framed) {
+                    crops.add(mapSubRect(b, pl.step, w, h, pad));
+                }
+                if (framed.size() == 1) {
+                    int[] slip = BrotherRaster.findTrailingBarcodeSlip(pl.lum, pl.w, pl.h, framed.get(0)[3]);
+                    if (slip != null) {
+                        crops.add(mapSubRect(slip, pl.step, w, h, Math.max(0, marginPx)));
+                    }
+                }
+                return crops;
+            }
+        }
+
+        long[] rowInk = BrotherRaster.clearRunningHeadersFooters(rowInkProfile(page300));
+        int[] cutYs = (pl != null)
+                ? mapCutLines(BrotherRaster.findIsolatedHorizontalCutLines(pl.lum, pl.w, pl.h), pl.step, h)
+                : new int[0];
+        for (int c = 0; 2 * c + 1 < cutYs.length; c++) {
+            for (int y = cutYs[2 * c]; y <= cutYs[2 * c + 1]; y++) rowInk[y] = 0;
+        }
+        int[] blocks = BrotherRaster.splitBlocksAtCuts(
+                BrotherRaster.computeBlocks(rowInk, CROP_GAP_PX), rowInk, cutYs);
+        blocks = BrotherRaster.stripRunningHeadersFooters(rowInk, blocks, h);
         if (blocks.length == 0) return crops;
-        int[] sig = BrotherRaster.significantBlocks(rowInk, blocks, 180, 0.20);
-        if (sig.length >= 4) {
-            for (int i = 0; 2 * i + 1 < sig.length; i++) {
-                int[] rect = cropRectForRows(page300, sig[2 * i], sig[2 * i + 1], false, marginPx);
-                if (rect != null) crops.add(rect);
+
+        // Landscape 2-column half-sheet (either 2 labels, label + RMA slip, or label + receipt)
+        if (pl != null && blocks.length == 2 && w > (h * 112) / 100) {
+            List<int[]> cols = BrotherRaster.detectSideBySideColumns(
+                    pl.lum, pl.w, pl.h, blocks[0] / pl.step, blocks[1] / pl.step);
+            if (cols.size() == 2) {
+                int[] c0 = cols.get(0), c1 = cols.get(1);
+                long i0 = rectInk(pl, c0), i1 = rectInk(pl, c1);
+                long maxI = Math.max(1L, Math.max(i0, i1));
+                boolean bc0 = BrotherRaster.hasBarcode1D(pl.lum, pl.w, pl.h, c0[0], c0[1], c0[2], c0[3]);
+                boolean bc1 = BrotherRaster.hasBarcode1D(pl.lum, pl.w, pl.h, c1[0], c1[1], c1[2], c1[3]);
+                boolean keepBoth = (bc0 && bc1 && Math.min(i0, i1) * 100 >= maxI * 12)
+                        || (!bc0 && !bc1 && Math.min(i0, i1) * 100 >= maxI * 45);
+                if (keepBoth) {
+                    crops.add(mapSubRect(c0, pl.step, w, h, Math.max(0, marginPx)));
+                    crops.add(mapSubRect(c1, pl.step, w, h, Math.max(0, marginPx)));
+                } else {
+                    int[] pick = (bc0 && !bc1) ? c0 : ((bc1 && !bc0) ? c1 : (i0 >= i1 ? c0 : c1));
+                    crops.add(mapSubRect(pick, pl.step, w, h, Math.max(0, marginPx)));
+                }
+                return crops;
+            }
+        }
+
+        if (blocks.length >= 4) {
+            int count = blocks.length / 2;
+            long[] inks = new long[count];
+            boolean[] hasBc = new boolean[count];
+            long maxInk = 0;
+            boolean anyBc = false;
+            boolean hasCut = cutYs.length >= 2;
+            for (int i = 0; i < count; i++) {
+                int y0 = blocks[2 * i], y1 = blocks[2 * i + 1];
+                long s = 0;
+                for (int y = y0; y <= y1; y++) s += rowInk[y];
+                inks[i] = s;
+                if (s > maxInk) maxInk = s;
+                if (pl != null) {
+                    int sy0 = Math.max(0, y0 / pl.step);
+                    int sy1 = Math.min(pl.h - 1, y1 / pl.step);
+                    hasBc[i] = BrotherRaster.hasBarcode1D(pl.lum, pl.w, pl.h, 0, sy0, pl.w - 1, sy1);
+                    if (hasBc[i]) anyBc = true;
+                }
+            }
+            int minH = Math.min(180, Math.max(60, h / 10));
+            for (int i = 0; i < count; i++) {
+                int y0 = blocks[2 * i], y1 = blocks[2 * i + 1];
+                if (y1 - y0 + 1 < minH || maxInk <= 0) continue;
+                boolean keep = (hasBc[i] && inks[i] * 100 >= maxInk * 12)
+                        || (!hasCut && !anyBc && inks[i] * 100 >= maxInk * 20)
+                        || (inks[i] * 100 >= maxInk * 60 && (!hasCut || hasBc[i] || !anyBc));
+                if (keep) {
+                    int[] rect = cropRectForRows(page300, y0, y1, false, marginPx);
+                    if (rect != null) crops.add(rect);
+                }
             }
             if (crops.size() >= 2) return crops;
             crops.clear();
         }
-        int bi = BrotherRaster.densestBlock(rowInk, blocks);
+
+        int bi = pickBestRowBlock(rowInk, blocks, pl);
         if (bi >= 0) {
             int[] single = cropRectForRows(page300, blocks[2 * bi], blocks[2 * bi + 1], true, marginPx);
             if (single != null) crops.add(single);
@@ -354,8 +527,8 @@ public final class Rasterizer {
                         : (autoLength ? Math.round(printablePx * 1.5f) : targetRows);
                 BrotherRaster.AutoLayoutTransform tf = BrotherRaster.detectRotatedStretchedLabel(
                         cropLum, cDims[0], cDims[1], printablePx, probeTargetRows, dieCut);
-                if (tf.detectedRotatedStretch) {
-                    rotDeg = tf.rotDeg;
+                rotDeg = tf.rotDeg;
+                if (tf.autoStretch) {
                     effFitMode = BrotherRaster.FIT_STRETCH;
                     autoUnstretched = true;
                 }

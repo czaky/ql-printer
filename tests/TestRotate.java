@@ -147,6 +147,18 @@ public class TestRotate {
         check("Amazon 90-deg left rotated + stretched on continuous roll -> rotDeg=90 + autoStretch=true",
                 r5.detectedRotatedStretch && r5.autoStretch && r5.rotDeg == 90);
 
+        // Near-square padded 90-deg left sideways label (960x1020, unstretched): auto-rotates 90 CW upright
+        BufferedImage nearSqPadded = new BufferedImage(960, 1020, BufferedImage.TYPE_INT_RGB);
+        Graphics2D gn = nearSqPadded.createGraphics();
+        gn.setColor(Color.WHITE);
+        gn.fillRect(0, 0, 960, 1020);
+        gn.drawImage(rotUnstretched, 0, 110, 960, 640, null);
+        gn.dispose();
+        BrotherRaster.AutoLayoutTransform r6 = BrotherRaster.detectRotatedStretchedLabel(
+                toLum(nearSqPadded), 960, 1020, 1200, 1822, true);
+        check("Near-square padded 90-deg left sideways label -> rotDeg=90, no stretch",
+                !r6.detectedRotatedStretch && !r6.autoStretch && r6.rotDeg == 90);
+
         System.out.println(fails == 0 ? "TestRotate: ALL PASSED" : fails + " FAILURES");
         if (fails > 0) System.exit(1);
     }
