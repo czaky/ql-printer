@@ -12,6 +12,8 @@
     <color name="status_ok_fg">#BBF7D0</color>
     <color name="status_warn_bg">#78350F</color>
     <color name="status_warn_fg">#FDE68A</color>
+    <color name="status_err_bg">#7F1D1D</color>
+    <color name="status_err_fg">#FCA5A5</color>
     <color name="status_info_bg">#1E3A8A</color>
     <color name="status_info_fg">#BFDBFE</color>
     <color name="chip_bg">#1E3A5F</color>

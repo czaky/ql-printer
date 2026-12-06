@@ -4,16 +4,21 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.net.DatagramPacket;
+import java.net.DatagramSocket;
 import java.net.HttpURLConnection;
+import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /** Network helpers: send print data, query printer status (IPP/HTTP/TCP-9100), and probe ports. */
 public final class QlNet {
 
     private static final int MAX_HTTP_BYTES = 65536;
+    private static final AtomicInteger SNMP_REQ_ID = new AtomicInteger(100);
 
     private QlNet() {
     }
@@ -47,8 +52,11 @@ public final class QlNet {
             } catch (IOException ignored) {
             }
             if (off == 32 && BrotherRaster.isValidStatus(buf)) {
-                String err = BrotherRaster.statusErrors(buf);
-                if (err != null) return "Printer reports: " + err;
+                int code = BrotherRaster.statusIssueCode(buf);
+                if (BrotherRaster.issueForCode(code).isErrorOrWarning()) {
+                    String err = BrotherRaster.statusErrors(buf);
+                    if (err != null) return "Printer reports: " + err;
+                }
             }
             return null;
         } finally {
@@ -57,16 +65,6 @@ public final class QlNet {
             } catch (IOException ignored) {
             }
         }
-    }
-
-    /** Queries printer status (ESC i S over raw TCP) using default timeouts. */
-    public static byte[] queryStatus(String ip, int port) {
-        return queryStatus(ip, port, null, 4000, 2500);
-    }
-
-    /** Queries printer status (ESC i S over raw TCP) with model-specific preamble. */
-    public static byte[] queryStatus(String ip, int port, String model) {
-        return queryStatus(ip, port, model, 4000, 2500);
     }
 
     /**
@@ -104,28 +102,33 @@ public final class QlNet {
     /** Result of probing key Brother QL network ports for diagnostics. */
     public static final class PortHealth {
         public final int rawPort;
+        public final boolean snmpOpen;
         public final boolean rawOpen;
         public final boolean ippOpen;
         public final boolean httpOpen;
 
-        public PortHealth(int rawPort, boolean rawOpen, boolean ippOpen, boolean httpOpen) {
+        public PortHealth(int rawPort, boolean snmpOpen, boolean rawOpen,
+                          boolean ippOpen, boolean httpOpen) {
             this.rawPort = rawPort;
+            this.snmpOpen = snmpOpen;
             this.rawOpen = rawOpen;
             this.ippOpen = ippOpen;
             this.httpOpen = httpOpen;
         }
     }
 
-    /** Probes Raw TCP (rawPort), IPP (:631), and HTTP (:80) reachability. */
+    /** Probes SNMP (:161), IPP (:631), HTTP (:80), and Raw TCP (rawPort) reachability. */
     public static PortHealth checkPorts(String ip, int rawPort, int timeoutMs) {
+        int rp = rawPort > 0 ? rawPort : 9100;
         if (ip == null || ip.trim().isEmpty()) {
-            return new PortHealth(rawPort, false, false, false);
+            return new PortHealth(rp, false, false, false, false);
         }
         String host = ip.trim();
-        boolean raw = probe(host, rawPort > 0 ? rawPort : 9100, timeoutMs);
+        boolean snmp = querySnmpStatus(host, 161, Math.min(450, timeoutMs)) != null;
+        boolean raw = probe(host, rp, timeoutMs);
         boolean ipp = probe(host, 631, timeoutMs);
         boolean http = probe(host, 80, timeoutMs);
-        return new PortHealth(rawPort > 0 ? rawPort : 9100, raw, ipp, http);
+        return new PortHealth(rp, snmp, raw, ipp, http);
     }
 
     /** Queries loaded media and printer state via IPP Get-Printer-Attributes (default port 631). */
@@ -181,28 +184,82 @@ public final class QlNet {
         }
     }
 
-    /** Detects loaded media with default timeouts: IPP (:631) -> HTTP (:80) -> Raw TCP (rawPort). */
+    /**
+     * Queries the 32-byte Brother QL hardware status frame via a single UDP SNMPv1 GET
+     * (OID 1.3.6.1.4.1.2435.3.3.9.1.6.1.0, port 161). Works in ~3 ms even when TCP :9100
+     * is wedged in an active error state or P-touch Template mode.
+     */
+    public static BrotherRaster.DetectedMedia querySnmpStatus(String ip, int snmpPort, int timeoutMs) {
+        if (ip == null || ip.trim().isEmpty()) return null;
+        long t0 = System.currentTimeMillis();
+        DatagramSocket sock = null;
+        try {
+            InetAddress addr = InetAddress.getByName(ip.trim());
+            sock = new DatagramSocket();
+            int perTryMs = Math.max(200, Math.min(1000, timeoutMs / 2));
+            sock.setSoTimeout(perTryMs);
+            byte[] buf = new byte[512];
+            for (int attempt = 0; attempt < 2; attempt++) {
+                try {
+                    int reqId = SNMP_REQ_ID.incrementAndGet() & 0x7fffffff;
+                    byte[] req = BrotherRaster.snmpStatusRequestPacket(reqId);
+                    sock.send(new DatagramPacket(req, req.length, addr, snmpPort));
+                    DatagramPacket resp = new DatagramPacket(buf, buf.length);
+                    sock.receive(resp);
+                    byte[] data = new byte[resp.getLength()];
+                    System.arraycopy(resp.getData(), resp.getOffset(), data, 0, resp.getLength());
+                    BrotherRaster.DetectedMedia d = BrotherRaster.parseSnmpStatusResponse(data);
+                    if (d != null) return d.withLatency(System.currentTimeMillis() - t0);
+                } catch (IOException retryable) {
+                    if (attempt == 1) return null;
+                }
+            }
+            return null;
+        } catch (IOException e) {
+            return null;
+        } finally {
+            if (sock != null) sock.close();
+        }
+    }
+
+    /** Detects loaded media with default timeouts: fused IPP+SNMP -> HTTP -> Raw TCP. */
     public static BrotherRaster.DetectedMedia detectMedia(String ip, int rawPort, String model) {
-        return detectMedia(ip, rawPort, model, 3000, 2500);
+        return detectMedia(ip, rawPort, model, 2000, 2000);
     }
 
     /**
-     * Detects loaded media using a triple fallback:
-     *   1. IPP Get-Printer-Attributes on port 631
-     *   2. Embedded HTTP status page on port 80
-     *   3. Raw TCP ESC i S on {@code rawPort}
+     * Detects loaded media and authoritative hardware error status across all Brother QL models:
+     *   1. Fast UDP SNMP (:161) 32-byte hardware status + IPP (:631) rich telemetry, merged cleanly
+     *   2. HTTP (:80) status page fallback / enrichment when SNMP is unavailable during an IPP error
+     *   3. Raw TCP ESC i S on {@code rawPort} fallback
      */
     public static BrotherRaster.DetectedMedia detectMedia(String ip, int rawPort, String model,
                                                           int connectMs, int readMs) {
         if (ip == null || ip.trim().isEmpty()) return null;
         String host = ip.trim();
-        BrotherRaster.DetectedMedia d = queryIppStatus(host, 631, connectMs, readMs);
-        if (d != null) return d;
-        d = queryHttpStatus(host, 80, connectMs, readMs);
-        if (d != null) return d;
+        BrotherRaster.DetectedMedia snmp = querySnmpStatus(host, 161, Math.min(600, connectMs));
+        BrotherRaster.DetectedMedia ipp = queryIppStatus(host, 631, connectMs, readMs);
+        if (ipp != null && snmp != null) {
+            return BrotherRaster.mergeDetectedMedia(ipp, snmp);
+        }
+        if (ipp != null) {
+            if (ipp.error == null && ipp.printerState != 5) return ipp;
+            BrotherRaster.DetectedMedia http = queryHttpStatus(host, 80, connectMs, readMs);
+            return http != null ? BrotherRaster.mergeDetectedMedia(ipp, http) : ipp;
+        }
+        if (snmp != null) {
+            if (snmp.model == null) {
+                BrotherRaster.DetectedMedia http = queryHttpStatus(host, 80, connectMs, readMs);
+                if (http != null) return BrotherRaster.mergeDetectedMedia(http, snmp);
+            }
+            return snmp;
+        }
+        BrotherRaster.DetectedMedia http = queryHttpStatus(host, 80, connectMs, readMs);
+        if (http != null) return http;
         long t0 = System.currentTimeMillis();
-        d = BrotherRaster.parseStatus(queryStatus(host, rawPort, model, connectMs, readMs));
-        return d != null ? d.withLatency(System.currentTimeMillis() - t0) : null;
+        BrotherRaster.DetectedMedia raw =
+                BrotherRaster.parseStatus(queryStatus(host, rawPort, model, connectMs, readMs));
+        return raw != null ? raw.withLatency(System.currentTimeMillis() - t0) : null;
     }
 
     private static byte[] readAllLimited(InputStream in, int maxBytes) throws IOException {
@@ -223,26 +280,6 @@ public final class QlNet {
             } catch (IOException ignored) {
             }
         }
-    }
-
-    /** Decodes error bits from status bytes (null = no error). */
-    public static String statusErrors(byte[] st) {
-        return BrotherRaster.statusErrors(st);
-    }
-
-    /** Media type from status: 0x00 = none, 0x0A = continuous roll, 0x0B = die-cut, -1 = unknown. */
-    public static int statusMediaType(byte[] st) {
-        return BrotherRaster.isValidStatus(st) ? (st[11] & 0xff) : -1;
-    }
-
-    /** Media width in mm from status (-1 = unknown). */
-    public static int statusMediaWidthMm(byte[] st) {
-        return BrotherRaster.isValidStatus(st) ? (st[10] & 0xff) : -1;
-    }
-
-    /** Media length in mm from status (-1 = unknown; 0 for continuous rolls). */
-    public static int statusMediaLengthMm(byte[] st) {
-        return BrotherRaster.isValidStatus(st) ? (st[17] & 0xff) : -1;
     }
 
     /** Checks whether a service is listening on host:port (used for LAN discovery). */

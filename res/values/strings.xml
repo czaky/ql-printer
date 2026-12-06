@@ -16,13 +16,24 @@
     <string name="btn_open_print_settings">Print Settings</string>
 
     <!-- Status Pills & Media -->
-    <string name="pill_checking">CHECKING</string>
-    <string name="pill_scanning">● SCAN</string>
+    <string name="pill_checking">CHECK</string>
+    <string name="pill_scanning">SCAN</string>
     <string name="pill_not_found">NOT FOUND</string>
-    <string name="pill_offline">✖ OFFLINE</string>
-    <string name="pill_attention">▲ ALERT</string>
-    <string name="pill_printing">● PRINTING</string>
-    <string name="pill_ready">● READY</string>
+    <string name="pill_offline">OFFLINE</string>
+    <string name="pill_attention">ALERT</string>
+    <string name="pill_printing">PRINTING</string>
+    <string name="pill_ready">READY</string>
+    <string name="pill_cover">COVER</string>
+    <string name="pill_cooling">COOLING</string>
+    <string name="pill_size">SIZE</string>
+    <string name="pill_no_roll">NO ROLL</string>
+    <string name="pill_empty">EMPTY</string>
+    <string name="pill_feed">FEED</string>
+    <string name="pill_cutter">CUTTER</string>
+    <string name="pill_jam">JAM</string>
+    <string name="pill_comm">DATA ERR</string>
+    <string name="pill_error">ERROR</string>
+    <string name="pill_system">SYSTEM</string>
 
     <string name="searching_wifi">Scanning Wi-Fi…</string>
     <string name="searching_wifi_placeholder">Scanning Wi-Fi…</string>
@@ -72,13 +83,27 @@
 
     <!-- Hardware Errors & Hints -->
     <string name="err_cover_open">Cover open</string>
-    <string name="hint_cover_open">Close cover</string>
-    <string name="err_no_media">No media</string>
-    <string name="hint_no_media">Load DK roll</string>
-    <string name="err_jam">Paper / cutter jam</string>
-    <string name="hint_jam">Clear paper path</string>
-    <string name="err_wrong_media">Wrong media</string>
-    <string name="hint_wrong_media">Tap Refresh</string>
+    <string name="hint_cover_open">Close roll cover firmly</string>
+    <string name="err_cooling">Print head cooling</string>
+    <string name="hint_cooling">Wait a moment to resume</string>
+    <string name="err_no_media">No roll loaded</string>
+    <string name="hint_no_media">Load DK roll &amp; press Feed</string>
+    <string name="err_end_media">Roll empty</string>
+    <string name="hint_end_media">Insert a new DK roll</string>
+    <string name="err_feed">Cannot feed labels</string>
+    <string name="hint_feed">Re-seat roll &amp; press Feed</string>
+    <string name="err_cutter">Cutter jam</string>
+    <string name="hint_cutter">Open cover, clear jam &amp; restart</string>
+    <string name="err_jam">Label jam</string>
+    <string name="hint_jam">Open cover &amp; clear paper path</string>
+    <string name="err_wrong_media">Size mismatch</string>
+    <string name="hint_wrong_media">Load matching roll or tap Refresh</string>
+    <string name="err_comm">Data / buffer error</string>
+    <string name="hint_comm">Press Feed/Power &amp; retry</string>
+    <string name="err_printer_gen">Roll feed or printer error</string>
+    <string name="hint_printer_gen">Re-seat roll &amp; press Feed, or restart</string>
+    <string name="err_system">Hardware fault</string>
+    <string name="hint_system">Turn off 10s, then restart</string>
     <string name="err_offline">Offline</string>
     <string name="hint_offline">Check power &amp; Wi-Fi</string>
 
@@ -148,16 +173,27 @@
     <string name="sw_hq">High quality</string>
     <string name="sw_hq_sub">Higher contrast</string>
     <string name="lbl_graphics_mode">Graphics</string>
+    <string name="lbl_photo_gamma_short">Photo gamma</string>
+    <string name="lbl_darkness_short">Darkness</string>
     <string name="lbl_fit_mode">Scaling</string>
     <string name="lbl_cutter_mode">Cutter</string>
     <string name="lbl_orientation">Orientation</string>
 
     <!-- Advanced & Diagnostics -->
     <string name="advanced_section">Advanced</string>
-    <string name="lbl_threshold">Darkness % (default 70)</string>
+    <string name="lbl_threshold">Darkness % (10–95, def. 70)</string>
+    <string name="lbl_photo_gamma">Photo gamma (0.80–2.40, def. 1.55)</string>
+    <string name="lbl_photo_sharpen">Photo crispness % (0–100, def. 25)</string>
+    <string name="sw_photo_contrast">Auto-contrast photos</string>
+    <string name="sw_photo_contrast_sub">Stretch full dynamic range</string>
+    <string name="lbl_crop_margin">Crop margin (mm, 0–10, def. 2)</string>
     <string name="lbl_max_len">Max roll length (mm, def. 250)</string>
     <string name="sw_allow_long">Long labels (up to 3 m)</string>
     <string name="sw_allow_long_sub">Ignore max length guard</string>
+    <string name="lbl_poll_interval">Status refresh (sec, 2–60, def. 5)</string>
+    <string name="lbl_net_timeout">Network timeout (ms, def. 1500)</string>
+    <string name="btn_reset_adv">Reset defaults</string>
+    <string name="fb_defaults_reset">Advanced defaults restored.</string>
     <string name="no_log_entries">No logs.</string>
     <string name="log_cleared">Log cleared.</string>
     <string name="share_log_title">Share Log</string>
@@ -208,6 +244,7 @@
     <string name="preview_img_of_fmt">1/%1$d imgs • </string>
     <string name="preview_page_of_fmt">1/%1$d pgs • </string>
     <string name="preview_error">Error: %1$s</string>
+    <string name="warn_shrink_fmt">Scaled to %1$d%% on %2$s — small barcodes may be hard to scan</string>
     <string name="sent_to_printer">Sent to %1$s</string>
     <string name="print_failed">Failed: %1$s</string>
 

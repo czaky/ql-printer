@@ -153,9 +153,22 @@ public class TestTranslationsAndFit {
             }
             String rp = loc.strings.get("btn_reprint_last");
             int rpLen = rp.codePointCount(0, rp.length());
-            check("Locale [" + loc.name + "] concise fit budgets (3-up<=10, 2-up<=13, inline<=10, reprint="
+            String[] pills = {"pill_checking", "pill_scanning", "pill_not_found", "pill_offline",
+                    "pill_attention", "pill_printing", "pill_ready", "pill_cover", "pill_cooling",
+                    "pill_size", "pill_no_roll", "pill_empty", "pill_feed", "pill_cutter",
+                    "pill_jam", "pill_comm", "pill_error", "pill_system"};
+            boolean okPills = true;
+            for (String pk : pills) {
+                String pv = loc.strings.get(pk);
+                int plen = pv != null ? pv.codePointCount(0, pv.length()) : 99;
+                if (plen > 10 || (pv != null && (pv.contains("\u25CF") || pv.contains("\u25B2") || pv.contains("\u2716")))) {
+                    System.out.println("  PILL BAD [" + loc.name + "] " + pk + "='" + pv + "' (" + plen + ")");
+                    okPills = false;
+                }
+            }
+            check("Locale [" + loc.name + "] concise fit budgets (3-up<=10, 2-up<=13, inline<=10, pills<=10, reprint="
                     + rpLen + "<=16, opts<=26)",
-                    ok3 && ok2 && okInline && okOpts && rpLen <= 16);
+                    ok3 && ok2 && okInline && okOpts && okPills && rpLen <= 16);
         }
 
         // Measurement & physical paper dimension helper tests

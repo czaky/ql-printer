@@ -261,6 +261,27 @@ public class TestAdaptiveAndRed {
         check("describeHalftoneRegions reports 'sharp B/W' on mostly B/W label",
                 "sharp B/W".equals(BrotherRaster.describeHalftoneRegions(mostlyBw, sw, sh)));
 
+        // Configurable HalftoneTuning gamma check: lower gamma = darker (more black dots), higher gamma = lighter
+        int gw = 64, gh = 64;
+        int[] midGray = new int[gw * gh];
+        for (int y = 0; y < gh; y++) {
+            for (int x = 0; x < gw; x++) {
+                midGray[y * gw + x] = 110 + ((x + y) % 16);
+            }
+        }
+        byte[] gLow = BrotherRaster.packPhotoDither(midGray, gw, gh, 76,
+                new BrotherRaster.HalftoneTuning(1.00, 25, false));
+        byte[] gDef = BrotherRaster.packPhotoDither(midGray, gw, gh, 76,
+                BrotherRaster.HalftoneTuning.DEFAULT);
+        byte[] gHigh = BrotherRaster.packPhotoDither(midGray, gw, gh, 76,
+                new BrotherRaster.HalftoneTuning(2.10, 25, false));
+        int dotsLow = 0, dotsDef = 0, dotsHigh = 0;
+        for (byte b : gLow) dotsLow += Integer.bitCount(b & 0xff);
+        for (byte b : gDef) dotsDef += Integer.bitCount(b & 0xff);
+        for (byte b : gHigh) dotsHigh += Integer.bitCount(b & 0xff);
+        check("HalftoneTuning gamma monotonic (gamma 1.0=" + dotsLow + " > 1.55=" + dotsDef + " > 2.1=" + dotsHigh + ")",
+                dotsLow > dotsDef && dotsDef > dotsHigh);
+
         System.out.println(fails == 0 ? "TestAdaptiveAndRed: ALL PASSED" : fails + " FAILURES");
         if (fails > 0) System.exit(1);
     }

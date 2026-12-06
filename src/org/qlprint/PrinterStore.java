@@ -52,8 +52,9 @@ public final class PrinterStore {
         public int detRollMm = 62;
         public String detDiecutId = "62x100";
         public boolean detTwoColor = false;
-        public String detSource = "";       // "IPP", "HTTP", "TCP-9100"
+        public String detSource = "";       // "IPP", "SNMP", "HTTP", "TCP-9100"
         public String lastError = "";
+        public int lastIssueCode = BrotherRaster.ISSUE_NONE;
         public int printerState = 0;        // 3=idle, 4=printing, 5=stopped
         public String stateReasons = "";
         public int queuedJobs = -1;
@@ -96,6 +97,28 @@ public final class PrinterStore {
                     && !effectiveIsDieCut()
                     && effectiveRollMm() == 62
                     && (twoColorRoll || (autoDetect && detTwoColor));
+        }
+
+        /** Returns true when manual media selection disagrees with the live printer sensor or model width. */
+        public boolean hasManualSensorMismatch() {
+            if (autoDetect) return false;
+            boolean manualDc = "diecut".equals(mediaType);
+            BrotherRaster.DieCutSpec manualSpec = manualDc ? BrotherRaster.lookupDieCut(diecutId) : null;
+            if (!BrotherRaster.isMediaCompatibleWithModel(model, manualDc, manualSpec, rollMm)) {
+                return true;
+            }
+            if (!online || detType == null || detType.isEmpty()) return false;
+            boolean sensorDc = "diecut".equals(detType);
+            if (manualDc != sensorDc) return true;
+            if (manualDc) return diecutId != null && !diecutId.equals(detDiecutId);
+            return rollMm != detRollMm;
+        }
+
+        /** Classifies this printer's live telemetry into its physical Brother QL LED state & issue code. */
+        public BrotherRaster.IssueInfo classifyIssue() {
+            return BrotherRaster.classifyIssue(
+                    online || lastSeenMs == 0L, lastIssueCode, lastError, printerState, stateReasons,
+                    hasManualSensorMismatch());
         }
 
         public String effectiveMediaSummary() {
@@ -149,6 +172,7 @@ public final class PrinterStore {
             o.put("detTwoColor", detTwoColor);
             o.put("detSource", detSource != null ? detSource : "");
             o.put("lastError", lastError != null ? lastError : "");
+            o.put("lastIssueCode", lastIssueCode);
             o.put("printerState", printerState);
             o.put("stateReasons", stateReasons != null ? stateReasons : "");
             o.put("queuedJobs", queuedJobs);
@@ -181,6 +205,7 @@ public final class PrinterStore {
             e.detTwoColor = o.optBoolean("detTwoColor", false);
             e.detSource = o.optString("detSource", "");
             e.lastError = o.optString("lastError", "");
+            e.lastIssueCode = o.optInt("lastIssueCode", BrotherRaster.ISSUE_NONE);
             e.printerState = o.optInt("printerState", 0);
             e.stateReasons = o.optString("stateReasons", "");
             e.queuedJobs = o.optInt("queuedJobs", -1);
@@ -360,9 +385,20 @@ public final class PrinterStore {
         target.lastSeenMs = System.currentTimeMillis();
         if (d != null) {
             target.detSource = d.source != null ? d.source : "";
-            target.lastError = d.error != null ? d.error
-                    : (d.mediaType == 0x00 ? "No media loaded" : "");
-            target.printerState = d.printerState;
+            boolean isPrinting = d.issueCode == BrotherRaster.ISSUE_PRINTING
+                    || (d.printerState == 4 && d.error == null);
+            if (isPrinting) {
+                target.lastError = "";
+                target.lastIssueCode = BrotherRaster.ISSUE_PRINTING;
+                target.printerState = 4;
+            } else {
+                target.lastError = d.error != null ? d.error
+                        : (d.mediaType == 0x00 ? "No media loaded"
+                        : (!d.isUsable() ? d.describe() : ""));
+                target.lastIssueCode = (d.mediaType == 0x00 && d.issueCode == BrotherRaster.ISSUE_NONE)
+                        ? BrotherRaster.ISSUE_NO_MEDIA : d.issueCode;
+                target.printerState = d.printerState;
+            }
             target.stateReasons = d.stateReasons != null ? d.stateReasons : "";
             target.queuedJobs = d.queuedJobs;
             target.upTimeSec = d.upTimeSec;
@@ -385,6 +421,7 @@ public final class PrinterStore {
         } else if (!reachable) {
             target.printerState = 0;
             target.lastError = "Offline / unreachable";
+            target.lastIssueCode = BrotherRaster.ISSUE_OFFLINE;
         }
         saveAll(c, list);
         return target;
@@ -427,6 +464,82 @@ public final class PrinterStore {
             return BrotherRaster.HALFTONE_DITHER;
         }
         return BrotherRaster.HALFTONE_AUTO;
+    }
+
+    // ---- Centralized Advanced & Print Config Preferences ----
+
+    public static final int DEFAULT_THRESHOLD_PCT = 70;
+    public static final int DEFAULT_PHOTO_GAMMA_X100 = 155;
+    public static final int DEFAULT_PHOTO_SHARPEN_PCT = 25;
+    public static final boolean DEFAULT_PHOTO_AUTO_CONTRAST = true;
+    public static final int DEFAULT_CROP_MARGIN_MM = 2;
+    public static final int DEFAULT_MAX_LEN_MM = 250;
+    public static final int DEFAULT_POLL_SEC = 5;
+    public static final int DEFAULT_NET_TIMEOUT_MS = 1500;
+
+    public static int readThresholdPct(SharedPreferences p) {
+        int v = p != null ? p.getInt("threshold", DEFAULT_THRESHOLD_PCT) : DEFAULT_THRESHOLD_PCT;
+        return Math.max(10, Math.min(95, v));
+    }
+
+    public static int readPhotoGammaX100(SharedPreferences p) {
+        int v = p != null ? p.getInt("photo_gamma_x100", DEFAULT_PHOTO_GAMMA_X100) : DEFAULT_PHOTO_GAMMA_X100;
+        return Math.max(80, Math.min(240, v));
+    }
+
+    public static int readPhotoSharpenPct(SharedPreferences p) {
+        int v = p != null ? p.getInt("photo_sharpen_pct", DEFAULT_PHOTO_SHARPEN_PCT) : DEFAULT_PHOTO_SHARPEN_PCT;
+        return Math.max(0, Math.min(100, v));
+    }
+
+    public static boolean readPhotoAutoContrast(SharedPreferences p) {
+        return p == null || p.getBoolean("photo_auto_contrast", DEFAULT_PHOTO_AUTO_CONTRAST);
+    }
+
+    public static BrotherRaster.HalftoneTuning readHalftoneTuning(SharedPreferences p, int overrideGammaX100) {
+        int gx = (overrideGammaX100 >= 80 && overrideGammaX100 <= 240)
+                ? overrideGammaX100 : readPhotoGammaX100(p);
+        return new BrotherRaster.HalftoneTuning(
+                gx / 100.0, readPhotoSharpenPct(p), readPhotoAutoContrast(p));
+    }
+
+    public static int readCropMarginMm(SharedPreferences p) {
+        int v = p != null ? p.getInt("crop_margin_mm", DEFAULT_CROP_MARGIN_MM) : DEFAULT_CROP_MARGIN_MM;
+        return Math.max(0, Math.min(10, v));
+    }
+
+    public static int readMaxLenMm(SharedPreferences p) {
+        int v = p != null ? p.getInt("max_len_mm", DEFAULT_MAX_LEN_MM) : DEFAULT_MAX_LEN_MM;
+        return Math.max(30, Math.min(3000, v));
+    }
+
+    public static int readPollIntervalSec(SharedPreferences p) {
+        int v = p != null ? p.getInt("poll_interval_sec", DEFAULT_POLL_SEC) : DEFAULT_POLL_SEC;
+        return Math.max(2, Math.min(60, v));
+    }
+
+    public static long readPollIntervalMs(SharedPreferences p) {
+        return readPollIntervalSec(p) * 1000L;
+    }
+
+    public static int readNetTimeoutMs(SharedPreferences p) {
+        int v = p != null ? p.getInt("net_timeout_ms", DEFAULT_NET_TIMEOUT_MS) : DEFAULT_NET_TIMEOUT_MS;
+        return Math.max(500, Math.min(10000, v));
+    }
+
+    public static void resetAdvancedDefaults(SharedPreferences p) {
+        if (p == null) return;
+        p.edit()
+                .putInt("threshold", DEFAULT_THRESHOLD_PCT)
+                .putInt("photo_gamma_x100", DEFAULT_PHOTO_GAMMA_X100)
+                .putInt("photo_sharpen_pct", DEFAULT_PHOTO_SHARPEN_PCT)
+                .putBoolean("photo_auto_contrast", DEFAULT_PHOTO_AUTO_CONTRAST)
+                .putInt("crop_margin_mm", DEFAULT_CROP_MARGIN_MM)
+                .putInt("max_len_mm", DEFAULT_MAX_LEN_MM)
+                .putBoolean("allow_long", false)
+                .putInt("poll_interval_sec", DEFAULT_POLL_SEC)
+                .putInt("net_timeout_ms", DEFAULT_NET_TIMEOUT_MS)
+                .apply();
     }
 
     // ---- 1-Tap Reprint Last Label Cache ----
@@ -539,15 +652,7 @@ public final class PrinterStore {
         return f.exists() && f.length() > 0 && f.length() <= MAX_LAST_JOB_BYTES;
     }
 
-    public static synchronized String getLastJobSummary(Context c) {
-        return prefs(c).getString("last_job_summary", "");
-    }
-
     public static synchronized String getLastJobPrinterId(Context c) {
         return prefs(c).getString("last_job_printer_id", "");
-    }
-
-    public static synchronized long getLastJobTimeMs(Context c) {
-        return prefs(c).getLong("last_job_time_ms", 0L);
     }
 }

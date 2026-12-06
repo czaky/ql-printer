@@ -10,6 +10,7 @@ import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
@@ -63,7 +64,6 @@ public class SettingsActivity extends Activity {
     private volatile boolean scanning = false;
     private volatile boolean pollInFlight = false;
     private final Handler pollHandler = new Handler(Looper.getMainLooper());
-    private static final long AUTO_POLL_MS = 5000L;
 
     private final Runnable pollRunnable = new Runnable() {
         @Override
@@ -74,32 +74,32 @@ public class SettingsActivity extends Activity {
             if (cur != null && !scanning && !pollInFlight) {
                 pollInFlight = true;
                 final PrinterStore.PrinterEntry target = cur;
+                final int timeoutMs = PrinterStore.readNetTimeoutMs(prefs);
                 new Thread(new Runnable() {
                     @Override
                     public void run() {
                         try {
                             final BrotherRaster.DetectedMedia det = QlNet.detectMedia(target.ip, target.port,
-                                    target.model, 1500, 1500);
-                            if (det != null) {
-                                PrinterStore.updateSensor(SettingsActivity.this, target.id, det, true);
-                                runOnUiThread(new Runnable() {
-                                    @Override
-                                    public void run() {
-                                        if (!UiHelper.isActivityAlive(SettingsActivity.this))
-                                            return;
-                                        lastLiveTelemetry = det;
-                                        refreshStatusCard();
-                                        refreshPrintersList();
-                                    }
-                                });
-                            }
+                                    target.model, timeoutMs, timeoutMs);
+                            boolean reachable = det != null || QlNet.probe(target.ip, target.port, Math.min(800, timeoutMs));
+                            PrinterStore.updateSensor(SettingsActivity.this, target.id, det, reachable);
+                            runOnUiThread(new Runnable() {
+                                @Override
+                                public void run() {
+                                    if (!UiHelper.isActivityAlive(SettingsActivity.this))
+                                        return;
+                                    lastLiveTelemetry = det;
+                                    refreshStatusCard();
+                                    refreshPrintersList();
+                                }
+                            });
                         } finally {
                             pollInFlight = false;
                         }
                     }
                 }).start();
             }
-            pollHandler.postDelayed(this, AUTO_POLL_MS);
+            pollHandler.postDelayed(this, PrinterStore.readPollIntervalMs(prefs));
         }
     };
 
@@ -121,9 +121,12 @@ public class SettingsActivity extends Activity {
 
     // Collapsible advanced section
     private LinearLayout advancedContent;
-    private TextView advancedHeader;
+    private TextView advToggleChip;
     private boolean advancedExpanded = false;
-    private EditText thresholdEdit, maxLenEdit;
+    private TextView advDarkVal, advGammaVal, advSharpVal, advCropVal, advPollVal;
+    private EditText maxLenEdit, netTimeoutEdit;
+    private Switch autoContrastSw, allowLongSw;
+    private boolean suppressAdvWatchers = false;
     private TextView diagLogOut;
 
     @Override
@@ -150,7 +153,7 @@ public class SettingsActivity extends Activity {
             runMdnsAndRefreshStatus(false);
         }
         pollHandler.removeCallbacksAndMessages(null);
-        pollHandler.postDelayed(pollRunnable, AUTO_POLL_MS);
+        pollHandler.postDelayed(pollRunnable, PrinterStore.readPollIntervalMs(prefs));
     }
 
     @Override
@@ -428,64 +431,219 @@ public class SettingsActivity extends Activity {
 
         // ---- 5. Collapsible Advanced & Diagnostics Card ----
         LinearLayout advCard = UiHelper.card(this);
-        advancedHeader = UiHelper.sectionTitle(this, getString(R.string.advanced_section) + " \u25BE");
-        advancedHeader.setClickable(true);
-        advancedHeader.setOnClickListener(new View.OnClickListener() {
+        TextView advTitle = UiHelper.sectionTitle(this, getString(R.string.advanced_section));
+        advTitle.setPadding(0, 0, 0, 0);
+        View.OnClickListener toggleAdv = new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 advancedExpanded = !advancedExpanded;
                 advancedContent.setVisibility(advancedExpanded ? View.VISIBLE : View.GONE);
-                advancedHeader.setText(getString(R.string.advanced_section)
-                        + (advancedExpanded ? " \u25B4" : " \u25BE"));
+                advToggleChip.setText(advancedExpanded ? "\u25B4" : "\u25BE");
             }
-        });
-        advCard.addView(advancedHeader);
+        };
+        advToggleChip = UiHelper.chipButton(this, "\u25BE", toggleAdv);
+        advToggleChip.setMinWidth(UiHelper.dp(this, 42));
+        advToggleChip.setMinHeight(UiHelper.dp(this, 36));
+        advToggleChip.setPadding(UiHelper.dp(this, 10), UiHelper.dp(this, 4),
+                UiHelper.dp(this, 10), UiHelper.dp(this, 4));
+        LinearLayout advHdrRow = UiHelper.headerWithAction(this, advTitle, advToggleChip);
+        advHdrRow.setClickable(true);
+        advHdrRow.setOnClickListener(toggleAdv);
+        advCard.addView(advHdrRow);
 
         advancedContent = new LinearLayout(this);
         advancedContent.setOrientation(LinearLayout.VERTICAL);
+        advancedContent.setPadding(0, UiHelper.dp(this, 8), 0, 0);
         advancedContent.setVisibility(View.GONE);
 
-        advancedContent.addView(UiHelper.bodyText(this, getString(R.string.lbl_threshold), true));
-        thresholdEdit = new EditText(this);
-        thresholdEdit.setInputType(InputType.TYPE_CLASS_NUMBER);
-        thresholdEdit.setText(String.valueOf(prefs.getInt("threshold", 70)));
-        thresholdEdit.setTextColor(UiHelper.color(this, R.color.text_primary));
-        thresholdEdit.addTextChangedListener(new TextWatcher() {
-            @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
-            @Override public void onTextChanged(CharSequence s, int a, int b, int c) {}
-            @Override public void afterTextChanged(Editable s) {
-                int v = parseInt(thresholdEdit, 70);
-                if (v >= 1 && v <= 99)
-                    prefs.edit().putInt("threshold", v).apply();
-            }
-        });
-        advancedContent.addView(thresholdEdit);
+        TextView[] darkOut = new TextView[1];
+        advancedContent.addView(UiHelper.stepperRow(this, getString(R.string.lbl_darkness_short),
+                PrinterStore.readThresholdPct(prefs) + "%",
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        int nv = Math.max(10, PrinterStore.readThresholdPct(prefs) - 5);
+                        prefs.edit().putInt("threshold", nv).apply();
+                        advDarkVal.setText(nv + "%");
+                    }
+                },
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        int nv = Math.min(95, PrinterStore.readThresholdPct(prefs) + 5);
+                        prefs.edit().putInt("threshold", nv).apply();
+                        advDarkVal.setText(nv + "%");
+                    }
+                }, darkOut));
+        advDarkVal = darkOut[0];
 
-        advancedContent.addView(UiHelper.bodyText(this, getString(R.string.lbl_max_len), true));
-        maxLenEdit = new EditText(this);
-        maxLenEdit.setInputType(InputType.TYPE_CLASS_NUMBER);
-        maxLenEdit.setText(String.valueOf(prefs.getInt("max_len_mm", 250)));
-        maxLenEdit.setTextColor(UiHelper.color(this, R.color.text_primary));
+        TextView[] gammaOut = new TextView[1];
+        advancedContent.addView(UiHelper.stepperRow(this, getString(R.string.lbl_photo_gamma_short),
+                String.format(Locale.US, "%.2f", PrinterStore.readPhotoGammaX100(prefs) / 100.0),
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        int nv = Math.max(80, PrinterStore.readPhotoGammaX100(prefs) - 5);
+                        prefs.edit().putInt("photo_gamma_x100", nv).apply();
+                        advGammaVal.setText(String.format(Locale.US, "%.2f", nv / 100.0));
+                    }
+                },
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        int nv = Math.min(240, PrinterStore.readPhotoGammaX100(prefs) + 5);
+                        prefs.edit().putInt("photo_gamma_x100", nv).apply();
+                        advGammaVal.setText(String.format(Locale.US, "%.2f", nv / 100.0));
+                    }
+                }, gammaOut));
+        advGammaVal = gammaOut[0];
+
+        TextView[] sharpOut = new TextView[1];
+        advancedContent.addView(UiHelper.stepperRow(this, getString(R.string.lbl_photo_sharpen),
+                PrinterStore.readPhotoSharpenPct(prefs) + "%",
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        int nv = Math.max(0, PrinterStore.readPhotoSharpenPct(prefs) - 5);
+                        prefs.edit().putInt("photo_sharpen_pct", nv).apply();
+                        advSharpVal.setText(nv + "%");
+                    }
+                },
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        int nv = Math.min(100, PrinterStore.readPhotoSharpenPct(prefs) + 5);
+                        prefs.edit().putInt("photo_sharpen_pct", nv).apply();
+                        advSharpVal.setText(nv + "%");
+                    }
+                }, sharpOut));
+        advSharpVal = sharpOut[0];
+
+        LinearLayout contrastRow = UiHelper.switchRow(this, getString(R.string.sw_photo_contrast),
+                getString(R.string.sw_photo_contrast_sub),
+                PrinterStore.readPhotoAutoContrast(prefs),
+                new CompoundButton.OnCheckedChangeListener() {
+                    @Override
+                    public void onCheckedChanged(CompoundButton b, boolean checked) {
+                        if (!suppressAdvWatchers) {
+                            prefs.edit().putBoolean("photo_auto_contrast", checked).apply();
+                        }
+                    }
+                });
+        autoContrastSw = findSwitch(contrastRow);
+        advancedContent.addView(contrastRow);
+
+        advancedContent.addView(UiHelper.divider(this));
+
+        TextView[] cropOut = new TextView[1];
+        advancedContent.addView(UiHelper.stepperRow(this, getString(R.string.lbl_crop_margin),
+                PrinterStore.readCropMarginMm(prefs) + " mm",
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        int nv = Math.max(0, PrinterStore.readCropMarginMm(prefs) - 1);
+                        prefs.edit().putInt("crop_margin_mm", nv).apply();
+                        advCropVal.setText(nv + " mm");
+                    }
+                },
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        int nv = Math.min(10, PrinterStore.readCropMarginMm(prefs) + 1);
+                        prefs.edit().putInt("crop_margin_mm", nv).apply();
+                        advCropVal.setText(nv + " mm");
+                    }
+                }, cropOut));
+        advCropVal = cropOut[0];
+
+        TextView[] pollOut = new TextView[1];
+        advancedContent.addView(UiHelper.stepperRow(this, getString(R.string.lbl_poll_interval),
+                PrinterStore.readPollIntervalSec(prefs) + " s",
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        int curV = PrinterStore.readPollIntervalSec(prefs);
+                        int nv = Math.max(2, curV > 10 ? curV - 5 : curV - 1);
+                        prefs.edit().putInt("poll_interval_sec", nv).apply();
+                        advPollVal.setText(nv + " s");
+                        pollHandler.removeCallbacksAndMessages(null);
+                        pollHandler.postDelayed(pollRunnable, nv * 1000L);
+                    }
+                },
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        int curV = PrinterStore.readPollIntervalSec(prefs);
+                        int nv = Math.min(60, curV >= 10 ? curV + 5 : curV + 1);
+                        prefs.edit().putInt("poll_interval_sec", nv).apply();
+                        advPollVal.setText(nv + " s");
+                        pollHandler.removeCallbacksAndMessages(null);
+                        pollHandler.postDelayed(pollRunnable, nv * 1000L);
+                    }
+                }, pollOut));
+        advPollVal = pollOut[0];
+
+        advancedContent.addView(UiHelper.divider(this));
+
+        TextView maxLenLbl = UiHelper.bodyText(this, getString(R.string.lbl_max_len), true);
+        maxLenLbl.setPadding(0, UiHelper.dp(this, 4), 0, UiHelper.dp(this, 4));
+        advancedContent.addView(maxLenLbl);
+        maxLenEdit = UiHelper.styledInput(this, "250", InputType.TYPE_CLASS_NUMBER);
+        maxLenEdit.setText(String.valueOf(PrinterStore.readMaxLenMm(prefs)));
         maxLenEdit.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
             @Override public void onTextChanged(CharSequence s, int a, int b, int c) {}
             @Override public void afterTextChanged(Editable s) {
-                int v = parseInt(maxLenEdit, 250);
-                if (v >= 30 && v <= 3000)
-                    prefs.edit().putInt("max_len_mm", v).apply();
+                if (suppressAdvWatchers) return;
+                int v = parseInt(maxLenEdit, PrinterStore.DEFAULT_MAX_LEN_MM);
+                if (v >= 30 && v <= 3000) prefs.edit().putInt("max_len_mm", v).apply();
             }
         });
         advancedContent.addView(maxLenEdit);
 
-        advancedContent.addView(UiHelper.switchRow(this, getString(R.string.sw_allow_long),
+        LinearLayout longRow = UiHelper.switchRow(this, getString(R.string.sw_allow_long),
                 getString(R.string.sw_allow_long_sub),
                 prefs.getBoolean("allow_long", false),
                 new CompoundButton.OnCheckedChangeListener() {
                     @Override
                     public void onCheckedChanged(CompoundButton b, boolean checked) {
-                        prefs.edit().putBoolean("allow_long", checked).apply();
+                        if (!suppressAdvWatchers) {
+                            prefs.edit().putBoolean("allow_long", checked).apply();
+                        }
                     }
-                }));
+                });
+        allowLongSw = findSwitch(longRow);
+        advancedContent.addView(longRow);
+
+        TextView netToLbl = UiHelper.bodyText(this, getString(R.string.lbl_net_timeout), true);
+        netToLbl.setPadding(0, UiHelper.dp(this, 4), 0, UiHelper.dp(this, 4));
+        advancedContent.addView(netToLbl);
+        netTimeoutEdit = UiHelper.styledInput(this, "1500", InputType.TYPE_CLASS_NUMBER);
+        netTimeoutEdit.setText(String.valueOf(PrinterStore.readNetTimeoutMs(prefs)));
+        netTimeoutEdit.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
+            @Override public void onTextChanged(CharSequence s, int a, int b, int c) {}
+            @Override public void afterTextChanged(Editable s) {
+                if (suppressAdvWatchers) return;
+                int v = parseInt(netTimeoutEdit, PrinterStore.DEFAULT_NET_TIMEOUT_MS);
+                if (v >= 500 && v <= 10000) prefs.edit().putInt("net_timeout_ms", v).apply();
+            }
+        });
+        advancedContent.addView(netTimeoutEdit);
+
+        TextView btnResetAdv = UiHelper.chipButton(this, getString(R.string.btn_reset_adv), new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                PrinterStore.resetAdvancedDefaults(prefs);
+                syncAdvancedFields();
+                Toast.makeText(SettingsActivity.this, getString(R.string.fb_defaults_reset),
+                        Toast.LENGTH_SHORT).show();
+            }
+        });
+        LinearLayout.LayoutParams rstLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        rstLp.topMargin = UiHelper.dp(this, 10);
+        advancedContent.addView(btnResetAdv, rstLp);
 
         TextView btnSelfTest = UiHelper.chipButton(this, getString(R.string.btn_run_self_test), new View.OnClickListener() {
             @Override
@@ -582,22 +740,22 @@ public class SettingsActivity extends Activity {
         if (cur == null) {
             if (scanning) {
                 stPrinterName.setText(getString(R.string.searching_wifi));
-                stStatePill.setText(getString(R.string.pill_scanning));
-                stStatePill.setBackgroundResource(R.drawable.bg_pill_info);
-                stStatePill.setTextColor(UiHelper.color(this, R.color.status_info_fg));
+                UiHelper.applyLedStyle(this, stStatePill, getString(R.string.pill_scanning),
+                        BrotherRaster.LED_BLUE, BrotherRaster.BLINK_SLOW);
                 stMediaTitle.setText(getString(R.string.auto_finding_printer));
                 stMediaGeom.setText(getString(R.string.checking_mdns_subnet));
                 stMediaSource.setText("");
                 stReasons.setText(getString(R.string.scanning_network_auto));
+                stReasons.setTextColor(UiHelper.color(this, R.color.text_primary));
             } else {
                 stPrinterName.setText(getString(R.string.no_printer_found_title));
-                stStatePill.setText(getString(R.string.pill_not_found));
-                stStatePill.setBackgroundResource(R.drawable.bg_pill_warn);
-                stStatePill.setTextColor(UiHelper.color(this, R.color.status_warn_fg));
+                UiHelper.applyLedStyle(this, stStatePill, getString(R.string.pill_not_found),
+                        BrotherRaster.LED_ORANGE, BrotherRaster.BLINK_STEADY);
                 stMediaTitle.setText(getString(R.string.no_printer_found_hint));
                 stMediaGeom.setText(getString(R.string.supports_dk_rolls));
                 stMediaSource.setText("");
                 stReasons.setText(getString(R.string.no_printer_responded));
+                stReasons.setTextColor(UiHelper.color(this, R.color.status_warn_fg));
             }
             stPrintQueue.setText("\u2014");
             stNetwork.setText("\u2014");
@@ -610,24 +768,8 @@ public class SettingsActivity extends Activity {
 
         stPrinterName.setText(cur.displayTitle());
 
-        boolean hasErr = cur.lastError != null && !cur.lastError.isEmpty();
-        if (!cur.online && cur.lastSeenMs > 0) {
-            stStatePill.setText(getString(R.string.pill_offline));
-            stStatePill.setBackgroundResource(R.drawable.bg_pill_warn);
-            stStatePill.setTextColor(UiHelper.color(this, R.color.status_warn_fg));
-        } else if (hasErr) {
-            stStatePill.setText(getString(R.string.pill_attention));
-            stStatePill.setBackgroundResource(R.drawable.bg_pill_warn);
-            stStatePill.setTextColor(UiHelper.color(this, R.color.status_warn_fg));
-        } else if (cur.printerState == 4) {
-            stStatePill.setText(getString(R.string.pill_printing));
-            stStatePill.setBackgroundResource(R.drawable.bg_pill_info);
-            stStatePill.setTextColor(UiHelper.color(this, R.color.status_info_fg));
-        } else {
-            stStatePill.setText(getString(R.string.pill_ready));
-            stStatePill.setBackgroundResource(R.drawable.bg_pill_ok);
-            stStatePill.setTextColor(UiHelper.color(this, R.color.status_ok_fg));
-        }
+        BrotherRaster.IssueInfo issue = cur.classifyIssue();
+        UiHelper.applyStatusPill(this, stStatePill, issue, null);
 
         // Loaded media panel (Metric/Imperial auto-unit, no protocol clutter)
         boolean imp = UiHelper.isImperial(this);
@@ -668,16 +810,12 @@ public class SettingsActivity extends Activity {
         }
         stPrintQueue.setText(qSb.toString());
 
-        // Diagnostics & localized troubleshooting hint
-        if (hasErr) {
-            stReasons.setText(UiHelper.localizeError(this, cur.lastError, true));
-            stReasons.setTextColor(UiHelper.color(this, R.color.status_warn_fg));
+        // Diagnostics & localized troubleshooting hint (color-matched to hardware LED)
+        if (issue.isErrorOrWarning()) {
+            stReasons.setText(UiHelper.formatIssue(this, issue, true));
+            stReasons.setTextColor(UiHelper.color(this, UiHelper.ledFgColorRes(issue.ledColor)));
         } else {
-            String rawR = (cur.stateReasons != null && !cur.stateReasons.isEmpty()
-                    && !"none".equalsIgnoreCase(cur.stateReasons))
-                    ? cur.stateReasons
-                    : getString(R.string.no_active_errors);
-            stReasons.setText(rawR);
+            stReasons.setText(getString(R.string.no_active_errors));
             stReasons.setTextColor(UiHelper.color(this, R.color.text_primary));
         }
 
@@ -688,9 +826,10 @@ public class SettingsActivity extends Activity {
 
         // Ports
         if (lastPortHealth != null) {
-            stPorts.setText("Raw :" + lastPortHealth.rawPort + (lastPortHealth.rawOpen ? " \u2714" : " \u2716")
+            stPorts.setText("SNMP :161" + (lastPortHealth.snmpOpen ? " \u2714" : " \u2716")
                     + "   IPP :631" + (lastPortHealth.ippOpen ? " \u2714" : " \u2716")
-                    + "   HTTP :80" + (lastPortHealth.httpOpen ? " \u2714" : " \u2716"));
+                    + "   HTTP :80" + (lastPortHealth.httpOpen ? " \u2714" : " \u2716")
+                    + "   Raw :" + lastPortHealth.rawPort + (lastPortHealth.rawOpen ? " \u2714" : " \u2716"));
         } else {
             stPorts.setText(getString(R.string.ports_probe_hint, cur.port));
         }
@@ -728,8 +867,16 @@ public class SettingsActivity extends Activity {
             return;
         }
 
+        PrinterStore.PrinterEntry curActive = activePrinter();
         for (final PrinterStore.PrinterEntry e : all) {
             LinearLayout row = UiHelper.subPanel(this);
+            if (all.size() > 1 && curActive != null && e.id.equals(curActive.id)) {
+                GradientDrawable selBg = new GradientDrawable();
+                selBg.setColor(UiHelper.color(this, R.color.bg_subpanel));
+                selBg.setCornerRadius(UiHelper.dp(this, 10));
+                selBg.setStroke(Math.max(2, UiHelper.dp(this, 2)), UiHelper.color(this, R.color.accent));
+                row.setBackground(selBg);
+            }
             row.setClickable(true);
             row.setOnClickListener(new View.OnClickListener() {
                 @Override
@@ -756,14 +903,42 @@ public class SettingsActivity extends Activity {
                 }
             });
             cfg.setTextSize(12);
+            cfg.setMinHeight(UiHelper.dp(this, 36));
             cfg.setPadding(UiHelper.dp(this, 10), UiHelper.dp(this, 4),
                     UiHelper.dp(this, 10), UiHelper.dp(this, 4));
             row.addView(UiHelper.headerWithAction(this, tvTitle, cfg));
 
-            String sub = e.ip + " \u2022 " + e.effectiveMediaSummary(this)
-                    + (e.lastError != null && !e.lastError.isEmpty()
-                            ? " \u2022 " + UiHelper.localizeError(this, e.lastError, false) : "");
-            row.addView(UiHelper.bodyText(this, sub, true));
+            BrotherRaster.IssueInfo rowIssue = e.classifyIssue();
+            TextView rowPill = UiHelper.pill(this, "", R.drawable.bg_pill_ok, R.color.status_ok_fg);
+            rowPill.setTextSize(11);
+            UiHelper.applyStatusPill(this, rowPill, rowIssue, null);
+
+            LinearLayout metaRow = new LinearLayout(this);
+            metaRow.setOrientation(UiHelper.fontScale(this) >= 1.35f
+                    ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
+            metaRow.setGravity(Gravity.CENTER_VERTICAL);
+            metaRow.setPadding(0, UiHelper.dp(this, 6), 0, 0);
+            LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            plp.rightMargin = UiHelper.dp(this, 8);
+            metaRow.addView(rowPill, plp);
+            TextView subTv = UiHelper.bodyText(this,
+                    e.ip + " \u2022 " + e.effectiveMediaSummary(this), true);
+            metaRow.addView(subTv, new LinearLayout.LayoutParams(
+                    UiHelper.fontScale(this) >= 1.35f ? ViewGroup.LayoutParams.MATCH_PARENT : 0,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    UiHelper.fontScale(this) >= 1.35f ? 0f : 1f));
+            row.addView(metaRow);
+
+            if (rowIssue.isErrorOrWarning()) {
+                TextView errTv = UiHelper.bodyText(this,
+                        UiHelper.formatIssue(this, rowIssue, true), true);
+                errTv.setTextSize(12);
+                errTv.setTypeface(null, Typeface.BOLD);
+                errTv.setTextColor(UiHelper.color(this, UiHelper.ledFgColorRes(rowIssue.ledColor)));
+                errTv.setPadding(0, UiHelper.dp(this, 4), 0, 0);
+                row.addView(errTv);
+            }
             printersListBox.addView(row);
         }
     }
@@ -785,7 +960,7 @@ public class SettingsActivity extends Activity {
                     det = QlNet.detectMedia(active.ip, active.port, active.model);
                     ph = QlNet.checkPorts(active.ip, active.port, 900);
                     PrinterStore.updateSensor(SettingsActivity.this, active.id, det,
-                            det != null || ph.rawOpen || ph.ippOpen || ph.httpOpen);
+                            det != null || ph.snmpOpen || ph.rawOpen || ph.ippOpen || ph.httpOpen);
                 }
                 final BrotherRaster.DetectedMedia fDet = det;
                 final QlNet.PortHealth fPh = ph;
@@ -822,7 +997,7 @@ public class SettingsActivity extends Activity {
             public void run() {
                 final BrotherRaster.DetectedMedia det = QlNet.detectMedia(cur.ip, cur.port, cur.model);
                 final QlNet.PortHealth ph = QlNet.checkPorts(cur.ip, cur.port, 900);
-                boolean reachable = det != null || ph.rawOpen || ph.ippOpen || ph.httpOpen;
+                boolean reachable = det != null || ph.snmpOpen || ph.rawOpen || ph.ippOpen || ph.httpOpen;
                 final PrinterStore.PrinterEntry updated =
                         PrinterStore.updateSensor(SettingsActivity.this, cur.id, det, reachable);
                 runOnUiThread(new Runnable() {
@@ -851,16 +1026,17 @@ public class SettingsActivity extends Activity {
         int p = UiHelper.dp(this, 18);
         box.setPadding(p, p, p, 0);
 
-        final EditText ipField = new EditText(this);
-        ipField.setHint(getString(R.string.hint_printer_ip));
-        ipField.setInputType(InputType.TYPE_CLASS_TEXT);
+        final EditText ipField = UiHelper.styledInput(this, getString(R.string.hint_printer_ip),
+                InputType.TYPE_CLASS_TEXT);
         box.addView(ipField);
 
-        final EditText portField = new EditText(this);
-        portField.setHint(getString(R.string.hint_printer_port));
-        portField.setInputType(InputType.TYPE_CLASS_NUMBER);
+        final EditText portField = UiHelper.styledInput(this, getString(R.string.hint_printer_port),
+                InputType.TYPE_CLASS_NUMBER);
         portField.setText("9100");
-        box.addView(portField);
+        LinearLayout.LayoutParams portLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        portLp.topMargin = UiHelper.dp(this, 10);
+        box.addView(portField, portLp);
 
         new AlertDialog.Builder(this)
                 .setTitle(getString(R.string.add_ip_dialog_title))
@@ -910,8 +1086,10 @@ public class SettingsActivity extends Activity {
         int p = UiHelper.dp(this, 18);
         box.setPadding(p, p, p, 0);
 
-        box.addView(UiHelper.bodyText(this, getString(R.string.lbl_nickname), true));
-        final EditText nickEdit = new EditText(this);
+        TextView nickLbl = UiHelper.bodyText(this, getString(R.string.lbl_nickname), true);
+        nickLbl.setPadding(0, 0, 0, UiHelper.dp(this, 4));
+        box.addView(nickLbl);
+        final EditText nickEdit = UiHelper.styledInput(this, "", InputType.TYPE_CLASS_TEXT);
         nickEdit.setText(entry.nickname != null ? entry.nickname : "");
         box.addView(nickEdit);
 
@@ -925,21 +1103,24 @@ public class SettingsActivity extends Activity {
         final Spinner modelSpin = UiHelper.addLabeledSpinner(this, box,
                 getString(R.string.lbl_printer_model), BrotherRaster.MODELS, modelIdx);
 
-        final Switch twoColorSw = new Switch(this);
-        twoColorSw.setText(getString(R.string.sw_twocolor));
-        twoColorSw.setChecked(entry.twoColorRoll);
-        twoColorSw.setVisibility(BrotherRaster.supportsTwoColor(entry.model)
-                ? View.VISIBLE
-                : View.GONE);
-        box.addView(twoColorSw);
+        final boolean[] twoColorVal = { entry.twoColorRoll };
+        final LinearLayout twoColorRow = UiHelper.switchRow(this, getString(R.string.sw_twocolor), null,
+                entry.twoColorRoll, new CompoundButton.OnCheckedChangeListener() {
+                    @Override
+                    public void onCheckedChanged(CompoundButton b, boolean checked) {
+                        twoColorVal[0] = checked;
+                    }
+                });
+        twoColorRow.setVisibility(BrotherRaster.supportsTwoColor(entry.model)
+                ? View.VISIBLE : View.GONE);
+        box.addView(twoColorRow);
 
         modelSpin.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
             @Override
             public void onItemSelected(AdapterView<?> parent, View view, int pos, long id) {
                 String selModel = (String) modelSpin.getSelectedItem();
-                twoColorSw.setVisibility(BrotherRaster.supportsTwoColor(selModel)
-                        ? View.VISIBLE
-                        : View.GONE);
+                twoColorRow.setVisibility(BrotherRaster.supportsTwoColor(selModel)
+                        ? View.VISIBLE : View.GONE);
             }
 
             @Override
@@ -947,14 +1128,19 @@ public class SettingsActivity extends Activity {
             }
         });
 
-        final Switch autoSw = new Switch(this);
-        autoSw.setText(getString(R.string.sw_autodetect));
-        autoSw.setChecked(entry.autoDetect);
-        box.addView(autoSw);
-
+        final boolean[] autoDetectVal = { entry.autoDetect };
         final LinearLayout manualBox = new LinearLayout(this);
         manualBox.setOrientation(LinearLayout.VERTICAL);
         manualBox.setVisibility(entry.autoDetect ? View.GONE : View.VISIBLE);
+
+        box.addView(UiHelper.switchRow(this, getString(R.string.sw_autodetect), null,
+                entry.autoDetect, new CompoundButton.OnCheckedChangeListener() {
+                    @Override
+                    public void onCheckedChanged(CompoundButton b, boolean checked) {
+                        autoDetectVal[0] = checked;
+                        manualBox.setVisibility(checked ? View.GONE : View.VISIBLE);
+                    }
+                }));
 
         final Spinner mediaSpin = UiHelper.addLabeledSpinner(this, manualBox,
                 getString(R.string.lbl_manual_media_type),
@@ -982,12 +1168,6 @@ public class SettingsActivity extends Activity {
         final Spinner dcSpin = UiHelper.addLabeledSpinner(this, manualBox,
                 getString(R.string.lbl_manual_diecut), dcIds, dcSel);
 
-        autoSw.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
-            @Override
-            public void onCheckedChanged(CompoundButton b, boolean checked) {
-                manualBox.setVisibility(checked ? View.GONE : View.VISIBLE);
-            }
-        });
         box.addView(manualBox);
         sv.addView(box);
 
@@ -1000,8 +1180,8 @@ public class SettingsActivity extends Activity {
                         entry.nickname = nickEdit.getText().toString().trim();
                         entry.model = (String) modelSpin.getSelectedItem();
                         entry.twoColorRoll = BrotherRaster.supportsTwoColor(entry.model)
-                                && twoColorSw.isChecked();
-                        entry.autoDetect = autoSw.isChecked();
+                                && twoColorVal[0];
+                        entry.autoDetect = autoDetectVal[0];
                         entry.mediaType = mediaSpin.getSelectedItemPosition() == 1 ? "diecut" : "roll";
                         entry.rollMm = ROLL_WIDTHS[rollSpin.getSelectedItemPosition()];
                         entry.diecutId = BrotherRaster.DIE_CUTS[dcSpin.getSelectedItemPosition()].id;
@@ -1071,6 +1251,10 @@ public class SettingsActivity extends Activity {
         final PrinterStore.PrinterEntry initial = target;
         stReprintBtn.setEnabled(false);
         stReprintBtn.setText(getString(R.string.btn_reprinting));
+        if (stStatePill != null) {
+            UiHelper.applyStatusPill(this, stStatePill,
+                    BrotherRaster.issueForCode(BrotherRaster.ISSUE_PRINTING), null);
+        }
         showFeedback(getString(R.string.reprint_sending, initial.displayTitle()));
         new Thread(new Runnable() {
             @Override
@@ -1078,22 +1262,14 @@ public class SettingsActivity extends Activity {
                 PrinterStore.PrinterEntry cur = initial;
                 String errText = null;
                 try {
-                    BrotherRaster.DetectedMedia det =
-                            QlNet.detectMedia(cur.ip, cur.port, cur.model, 900, 900);
-                    if (det == null && !QlNet.probe(cur.ip, cur.port, 600)) {
-                        PrinterStore.PrinterEntry healed =
-                                LanDiscovery.healPrinter(SettingsActivity.this, cur.id);
-                        if (healed != null) {
-                            cur = healed;
-                            det = QlNet.detectMedia(cur.ip, cur.port, cur.model, 900, 900);
+                    LanDiscovery.PreflightResult pf = LanDiscovery.preflightAndHeal(
+                            SettingsActivity.this, cur, PrinterStore.readNetTimeoutMs(prefs));
+                    cur = pf.entry;
+                    if (pf.media != null) {
+                        if (pf.media.error != null) {
+                            throw new Exception(UiHelper.localizeError(SettingsActivity.this, pf.media.error, false));
                         }
-                    }
-                    if (det != null) {
-                        PrinterStore.updateSensor(SettingsActivity.this, cur.id, det, true);
-                        if (det.error != null) {
-                            throw new Exception(UiHelper.localizeError(SettingsActivity.this, det.error, false));
-                        }
-                        if (det.mediaType == 0x00) {
+                        if (pf.media.mediaType == 0x00) {
                             throw new Exception(getString(R.string.err_no_media));
                         }
                     }
@@ -1114,10 +1290,12 @@ public class SettingsActivity extends Activity {
                             String okMsg = getString(R.string.reprint_ok, targetName);
                             showFeedback(okMsg);
                             Toast.makeText(SettingsActivity.this, okMsg, Toast.LENGTH_SHORT).show();
+                            schedulePostPrintRefresh();
                         } else {
                             String failMsg = getString(R.string.reprint_failed, fErr);
                             showFeedback(failMsg);
                             Toast.makeText(SettingsActivity.this, failMsg, Toast.LENGTH_LONG).show();
+                            refreshAllUi();
                         }
                     }
                 });
@@ -1132,7 +1310,11 @@ public class SettingsActivity extends Activity {
             return;
         }
         showFeedback(getString(R.string.fb_sending_test, cur.displayTitle()));
-        final int thrPct = prefs.getInt("threshold", 70);
+        if (stStatePill != null) {
+            UiHelper.applyStatusPill(this, stStatePill,
+                    BrotherRaster.issueForCode(BrotherRaster.ISSUE_PRINTING), null);
+        }
+        final int thrPct = PrinterStore.readThresholdPct(prefs);
         final int cutMode = QlPrintService.readDefaultCutMode(prefs);
         final boolean hq = prefs.getBoolean("hq", true);
 
@@ -1147,9 +1329,10 @@ public class SettingsActivity extends Activity {
                     BrotherRaster.DieCutSpec spec = BrotherRaster.lookupDieCut(cur.effectiveDieCutId());
 
                     if (cur.autoDetect) {
-                        BrotherRaster.DetectedMedia det = QlNet.detectMedia(cur.ip, cur.port, activeModel);
+                        LanDiscovery.PreflightResult pf = LanDiscovery.preflightAndHeal(
+                                SettingsActivity.this, cur, PrinterStore.readNetTimeoutMs(prefs));
+                        BrotherRaster.DetectedMedia det = pf.media;
                         if (det != null) {
-                            PrinterStore.updateSensor(SettingsActivity.this, cur.id, det, true);
                             if (det.error != null) {
                                 throw new Exception(UiHelper.localizeError(SettingsActivity.this, det.error, false));
                             }
@@ -1170,15 +1353,13 @@ public class SettingsActivity extends Activity {
                         }
                     }
 
-                    int[] mp = BrotherRaster.modelParams(activeModel);
-                    int devicePx = mp[0] * 8;
-                    int[] roll = BrotherRaster.rollParams(rollMm);
-                    int rows = dcMode ? spec.rows : (int) Math.round(60 / 25.4 * 300);
-                    int areaW = dcMode ? spec.printablePx : roll[1];
-                    int rightMargin = dcMode ? spec.rightMargin(mp[1]) : (roll[2] + mp[1]);
-                    int areaLeft = devicePx - rightMargin - areaW;
+                    BrotherRaster.TargetGeometry geom =
+                            BrotherRaster.resolveGeometry(activeModel, dcMode, spec, rollMm);
+                    int rows = dcMode ? geom.fixedRows : (int) Math.round(60 / 25.4 * 300);
+                    int areaW = geom.printablePx;
+                    int areaLeft = geom.devicePx - geom.rightMargin - areaW;
 
-                    Bitmap bmp = Bitmap.createBitmap(devicePx, rows, Bitmap.Config.ARGB_8888);
+                    Bitmap bmp = Bitmap.createBitmap(geom.devicePx, rows, Bitmap.Config.ARGB_8888);
                     bmp.eraseColor(Color.WHITE);
                     Canvas c = new Canvas(bmp);
                     Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -1224,6 +1405,7 @@ public class SettingsActivity extends Activity {
                             return;
                         showFeedback(fMsg);
                         refreshAllUi();
+                        schedulePostPrintRefresh();
                     }
                 });
             }
@@ -1235,7 +1417,8 @@ public class SettingsActivity extends Activity {
         PrinterStore.PrinterEntry cur = activePrinter();
         int roll = cur != null ? cur.effectiveRollMm() : 62;
         try {
-            List<PrintAttributes.MediaSize> sizes = QlPrintService.buildMediaSizes(roll);
+            List<PrintAttributes.MediaSize> sizes = QlPrintService.buildMediaSizes(
+                    roll, false, UiHelper.isImperial(this));
             sb.append(getString(R.string.selftest_sizes_ok, sizes.size(),
                     sizes.get(0).getId(), sizes.get(sizes.size() - 1).getId())).append("\n");
         } catch (Throwable t) {
@@ -1248,9 +1431,49 @@ public class SettingsActivity extends Activity {
         refreshActivePrinterLive(true);
     }
 
+    private void schedulePostPrintRefresh() {
+        Runnable r = new Runnable() {
+            @Override
+            public void run() {
+                if (UiHelper.isActivityAlive(SettingsActivity.this)) {
+                    refreshActivePrinterLive(false);
+                }
+            }
+        };
+        pollHandler.postDelayed(r, 1200L);
+        pollHandler.postDelayed(r, 3600L);
+    }
+
     private void showFeedback(String msg) {
         stActionFeedback.setText(msg);
         stActionFeedback.setVisibility(msg == null || msg.isEmpty() ? View.GONE : View.VISIBLE);
+    }
+
+    private Switch findSwitch(ViewGroup vg) {
+        for (int i = 0; i < vg.getChildCount(); i++) {
+            View child = vg.getChildAt(i);
+            if (child instanceof Switch) return (Switch) child;
+        }
+        return null;
+    }
+
+    private void syncAdvancedFields() {
+        suppressAdvWatchers = true;
+        try {
+            if (advDarkVal != null) advDarkVal.setText(PrinterStore.readThresholdPct(prefs) + "%");
+            if (advGammaVal != null) {
+                advGammaVal.setText(String.format(Locale.US, "%.2f", PrinterStore.readPhotoGammaX100(prefs) / 100.0));
+            }
+            if (advSharpVal != null) advSharpVal.setText(PrinterStore.readPhotoSharpenPct(prefs) + "%");
+            if (autoContrastSw != null) autoContrastSw.setChecked(PrinterStore.readPhotoAutoContrast(prefs));
+            if (advCropVal != null) advCropVal.setText(PrinterStore.readCropMarginMm(prefs) + " mm");
+            if (advPollVal != null) advPollVal.setText(PrinterStore.readPollIntervalSec(prefs) + " s");
+            if (maxLenEdit != null) maxLenEdit.setText(String.valueOf(PrinterStore.readMaxLenMm(prefs)));
+            if (allowLongSw != null) allowLongSw.setChecked(prefs.getBoolean("allow_long", false));
+            if (netTimeoutEdit != null) netTimeoutEdit.setText(String.valueOf(PrinterStore.readNetTimeoutMs(prefs)));
+        } finally {
+            suppressAdvWatchers = false;
+        }
     }
 
     private int parseInt(EditText e, int fallback) {

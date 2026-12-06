@@ -54,12 +54,13 @@ public class QlPrintService extends PrintService {
     // Per-job advanced option keys (shared with PrintOptionsActivity)
     public static final String OPT_AUTO_CROP = "opt_auto_crop";
     public static final String OPT_AUTO_LENGTH = "opt_auto_length";
-    public static final String OPT_DITHER = "opt_dither";
     public static final String OPT_HALFTONE = "opt_halftone";
     public static final String OPT_SPLIT_MULTI = "opt_split_multi";
     public static final String OPT_CUT_MODE = "opt_cut_mode";
     public static final String OPT_ROTATE = "opt_rotate";
     public static final String OPT_FIT_MODE = "opt_fit_mode";
+    public static final String OPT_THRESHOLD = "opt_threshold";
+    public static final String OPT_GAMMA_X100 = "opt_gamma_x100";
 
     private ExecutorService executor;
     private ExecutorService discoveryExecutor;
@@ -330,8 +331,10 @@ public class QlPrintService extends PrintService {
         cb.setDuplexModes(PrintAttributes.DUPLEX_MODE_NONE,
                 PrintAttributes.DUPLEX_MODE_NONE);
 
-        boolean hasError = e.lastError != null && !e.lastError.isEmpty();
-        int status = hasError ? PrinterInfo.STATUS_UNAVAILABLE : PrinterInfo.STATUS_IDLE;
+        BrotherRaster.IssueInfo issue = e.classifyIssue();
+        boolean hasError = issue.isErrorOrWarning();
+        int status = hasError ? PrinterInfo.STATUS_UNAVAILABLE
+                : (issue.code == BrotherRaster.ISSUE_PRINTING ? PrinterInfo.STATUS_BUSY : PrinterInfo.STATUS_IDLE);
         String mediaSum = e.effectiveMediaSummary(this);
         String displayName = e.displayTitle() + " \u2022 " + mediaSum
                 + " [" + getString(R.string.app_name) + "]";
@@ -340,12 +343,9 @@ public class QlPrintService extends PrintService {
         ib.setCapabilities(cb.build());
         ib.setInfoIntent(buildInfoIntent(e.id));
 
-        String desc;
-        if (hasError) {
-            desc = UiHelper.localizeError(this, e.lastError, false) + " \u2013 " + e.ip;
-        } else {
-            desc = mediaSum + " \u2013 " + e.ip;
-        }
+        String desc = hasError
+                ? (UiHelper.formatIssue(this, issue, false) + " \u2013 " + e.ip)
+                : (mediaSum + " \u2013 " + e.ip);
         ib.setDescription(desc);
         return ib.build();
     }
@@ -372,10 +372,6 @@ public class QlPrintService extends PrintService {
         return out;
     }
 
-    static List<PrintAttributes.MediaSize> buildMediaSizes(int rollMm, boolean includeLong) {
-        return buildMediaSizes(rollMm, includeLong, false);
-    }
-
     static List<PrintAttributes.MediaSize> buildMediaSizes(int rollMm, boolean includeLong,
                                                            boolean imperial) {
         List<PrintAttributes.MediaSize> sizes = new ArrayList<>();
@@ -386,10 +382,6 @@ public class QlPrintService extends PrintService {
                     mmToMils(rollMm), mmToMils(lenMm)));
         }
         return sizes;
-    }
-
-    static List<PrintAttributes.MediaSize> buildMediaSizes(int rollMm) {
-        return buildMediaSizes(rollMm, false);
     }
 
     static int mmToMils(int mm) {
@@ -425,10 +417,13 @@ public class QlPrintService extends PrintService {
         final int cutMode;
         final int rotationMode;
         final int fitMode;
+        final int thresholdPct;
+        final int gammaX100;
 
         JobOptions(String printerId, int copies, int targetRows,
                    boolean autoCrop, boolean autoLength, boolean splitMulti,
-                   int halftoneMode, int cutMode, int rotationMode, int fitMode) {
+                   int halftoneMode, int cutMode, int rotationMode, int fitMode,
+                   int thresholdPct, int gammaX100) {
             this.printerId = printerId;
             this.copies = copies;
             this.targetRows = targetRows;
@@ -439,6 +434,8 @@ public class QlPrintService extends PrintService {
             this.cutMode = cutMode;
             this.rotationMode = rotationMode;
             this.fitMode = fitMode;
+            this.thresholdPct = thresholdPct;
+            this.gammaX100 = gammaX100;
         }
     }
 
@@ -474,15 +471,9 @@ public class QlPrintService extends PrintService {
             boolean splitMulti = job.hasAdvancedOption(OPT_SPLIT_MULTI)
                     ? (job.getAdvancedIntOption(OPT_SPLIT_MULTI) != 0)
                     : p.getBoolean("split_multi", true);
-            int halftoneMode;
-            if (job.hasAdvancedOption(OPT_HALFTONE)) {
-                halftoneMode = job.getAdvancedIntOption(OPT_HALFTONE);
-            } else if (job.hasAdvancedOption(OPT_DITHER)) {
-                halftoneMode = job.getAdvancedIntOption(OPT_DITHER) != 0
-                        ? BrotherRaster.HALFTONE_DITHER : BrotherRaster.HALFTONE_SHARP;
-            } else {
-                halftoneMode = PrinterStore.readDefaultHalftoneMode(p);
-            }
+            int halftoneMode = job.hasAdvancedOption(OPT_HALFTONE)
+                    ? job.getAdvancedIntOption(OPT_HALFTONE)
+                    : PrinterStore.readDefaultHalftoneMode(p);
             int cutMode = job.hasAdvancedOption(OPT_CUT_MODE)
                     ? job.getAdvancedIntOption(OPT_CUT_MODE)
                     : readDefaultCutMode(p);
@@ -492,6 +483,12 @@ public class QlPrintService extends PrintService {
             int fitMode = job.hasAdvancedOption(OPT_FIT_MODE)
                     ? job.getAdvancedIntOption(OPT_FIT_MODE)
                     : BrotherRaster.FIT_BOTH;
+            int thresholdPct = job.hasAdvancedOption(OPT_THRESHOLD)
+                    ? Math.max(10, Math.min(95, job.getAdvancedIntOption(OPT_THRESHOLD)))
+                    : PrinterStore.readThresholdPct(p);
+            int gammaX100 = job.hasAdvancedOption(OPT_GAMMA_X100)
+                    ? Math.max(80, Math.min(240, job.getAdvancedIntOption(OPT_GAMMA_X100)))
+                    : PrinterStore.readPhotoGammaX100(p);
 
             PrintDocument doc = job.getDocument();
             ParcelFileDescriptor pfd = doc != null ? doc.getData() : null;
@@ -502,7 +499,7 @@ public class QlPrintService extends PrintService {
 
             final JobOptions opts = new JobOptions(
                     printerId, copies, targetRows, autoCrop, autoLength, splitMulti,
-                    halftoneMode, cutMode, rotationMode, fitMode);
+                    halftoneMode, cutMode, rotationMode, fitMode, thresholdPct, gammaX100);
             final ParcelFileDescriptor fPfd = pfd;
 
             executor.execute(new Runnable() {
@@ -538,30 +535,23 @@ public class QlPrintService extends PrintService {
             BrotherRaster.DieCutSpec spec = diecut
                     ? BrotherRaster.lookupDieCut(entry.effectiveDieCutId()) : null;
 
-            int thresholdPct = p.getInt("threshold", 70);
-            int maxLenMm = Math.max(30, p.getInt("max_len_mm", 250));
+            int thresholdPct = opts.thresholdPct;
+            int cropMarginPx = Rasterizer.cropMarginMmToPx(PrinterStore.readCropMarginMm(p));
+            BrotherRaster.HalftoneTuning tuning = PrinterStore.readHalftoneTuning(p, opts.gammaX100);
+            int timeoutMs = PrinterStore.readNetTimeoutMs(p);
+            int maxLenMm = PrinterStore.readMaxLenMm(p);
             boolean allowLong = p.getBoolean("allow_long", false);
             boolean hq = p.getBoolean("hq", true);
 
             updateProgressOnMain(job, 0.1f, getString(R.string.svc_checking_sensors));
 
-            // Pre-flight status query: IPP (:631) -> HTTP (:80) -> Raw TCP (:9100)
-            BrotherRaster.DetectedMedia detected = QlNet.detectMedia(ip, port, model);
-            if (detected == null && !QlNet.probe(ip, port, 800)) {
-                updateProgressOnMain(job, 0.15f, getString(R.string.svc_reconnecting));
-                PrinterStore.PrinterEntry healed = LanDiscovery.healPrinter(this, entry.id);
-                if (healed != null && healed.ip != null && !healed.ip.trim().isEmpty()) {
-                    entry = healed;
-                    ip = entry.ip.trim();
-                    port = entry.port > 0 ? entry.port : 9100;
-                    model = entry.model != null ? entry.model : model;
-                    detected = QlNet.detectMedia(ip, port, model);
-                }
-            }
-            PrinterStore.PrinterEntry updatedEntry = PrinterStore.updateSensor(
-                    this, entry.id, detected,
-                    detected != null || QlNet.probe(ip, port, 800));
-            if (updatedEntry != null) entry = updatedEntry;
+            // Pre-flight status query + DHCP self-healing: IPP+SNMP -> HTTP -> Raw TCP
+            LanDiscovery.PreflightResult pf = LanDiscovery.preflightAndHeal(this, entry, timeoutMs);
+            entry = pf.entry;
+            ip = entry.ip.trim();
+            port = entry.port > 0 ? entry.port : 9100;
+            model = entry.model != null ? entry.model : model;
+            BrotherRaster.DetectedMedia detected = pf.media;
 
             if (detected != null) {
                 if (detected.error != null) {
@@ -634,12 +624,8 @@ public class QlPrintService extends PrintService {
                     pdf, ParcelFileDescriptor.MODE_READ_ONLY);
             PdfRenderer renderer = new PdfRenderer(fd);
             try {
-                int[] mp = BrotherRaster.modelParams(model);
-                int devicePx = mp[0] * 8;
-                int[] roll = BrotherRaster.rollParams(rollMm);
-                int printablePx = diecut ? spec.printablePx : roll[1];
-                int rightMargin = diecut ? spec.rightMargin(mp[1]) : (roll[2] + mp[1]);
-                int fixedRows = diecut ? spec.rows : 0;
+                BrotherRaster.TargetGeometry geom =
+                        BrotherRaster.resolveGeometry(model, diecut, spec, rollMm);
                 int th = Rasterizer.thresholdPercentToByte(thresholdPct);
                 int pageCount = renderer.getPageCount();
 
@@ -649,10 +635,11 @@ public class QlPrintService extends PrintService {
                     PdfRenderer.Page pg = renderer.openPage(i);
                     try {
                         List<Rasterizer.PageRaster> pageLabels = Rasterizer.renderPageMulti(
-                                pg, devicePx, printablePx, rightMargin, opts.targetRows,
-                                fixedRows, diecut, th, opts.autoLength, opts.autoCrop,
+                                pg, geom.devicePx, geom.printablePx, geom.rightMargin, opts.targetRows,
+                                geom.fixedRows, diecut, th, opts.autoLength, opts.autoCrop,
                                 opts.splitMulti, opts.halftoneMode, opts.rotationMode,
-                                rollMm, twoColor, diecut ? opts.fitMode : BrotherRaster.FIT_BOTH);
+                                rollMm, twoColor, diecut ? opts.fitMode : BrotherRaster.FIT_BOTH,
+                                cropMarginPx, tuning);
                         for (Rasterizer.PageRaster pr : pageLabels) {
                             if (pr.info != null && pr.info.length() > 0) {
                                 CrashLog.writeInfo(this, "Page " + (i + 1) + ": " + pr.info);

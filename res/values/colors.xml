@@ -11,7 +11,9 @@
     <color name="status_ok_bg">#DCFCE7</color>
     <color name="status_ok_fg">#166534</color>
     <color name="status_warn_bg">#FEF3C7</color>
-    <color name="status_warn_fg">#92400E</color>
+    <color name="status_warn_fg">#9A3412</color>
+    <color name="status_err_bg">#FEE2E2</color>
+    <color name="status_err_fg">#B91C1C</color>
     <color name="status_info_bg">#DBEAFE</color>
     <color name="status_info_fg">#1E40AF</color>
     <color name="chip_bg">#EFF6FF</color>

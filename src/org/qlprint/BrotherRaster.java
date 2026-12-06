@@ -21,7 +21,7 @@ public final class BrotherRaster {
 
     /** Supported printer models (for the settings UI). */
     public static final String[] MODELS = {
-            "QL-500", "QL-550", "QL-560", "QL-570", "QL-580N", "QL-650TD",
+            "QL-500", "QL-550", "QL-560", "QL-570", "QL-580N", "QL-600", "QL-650TD",
             "QL-700", "QL-710W", "QL-720NW", "QL-800", "QL-810W", "QL-820NWB",
             "QL-1050", "QL-1060N", "QL-1100", "QL-1110NWB", "QL-1115NWB"
     };
@@ -40,7 +40,9 @@ public final class BrotherRaster {
             case "QL-560":
             case "QL-570":
             case "QL-700":
-                return new int[]{90, 0, 200, 0, 0, 1};
+                return new int[]{90, 0, 200, 0, 1, 1};
+            case "QL-600":
+                return new int[]{90, 0, 200, 1, 1, 0}; // Manual tear bar (no auto-cutter)
             case "QL-580N":
             case "QL-650TD":
             case "QL-710W":
@@ -57,8 +59,58 @@ public final class BrotherRaster {
             case "QL-1115NWB":
                 return new int[]{162, 44, 200, 1, 1, 1};
             default:
-                return new int[]{162, 44, 200, 1, 1, 1};
+                if (model.startsWith("QL-10") || model.startsWith("QL-11")) {
+                    return new int[]{162, 44, 200, 1, 1, 1};
+                }
+                if (model.startsWith("QL-8")) {
+                    return new int[]{90, 0, 400, 1, 1, 1};
+                }
+                return new int[]{90, 0, 200, 1, 1, 1};
         }
+    }
+
+    /** Hardware minimum continuous-roll length in 300-dpi dots for the given QL model. */
+    public static int modelMinRows(String model) {
+        if (model == null) return 301;
+        switch (model) {
+            case "QL-570":
+            case "QL-580N":
+            case "QL-600":
+            case "QL-700":
+            case "QL-710W":
+            case "QL-720NW":
+            case "QL-800":
+            case "QL-810W":
+            case "QL-820NWB":
+                return 150;
+            case "QL-500":
+            case "QL-550":
+            case "QL-560":
+            case "QL-650TD":
+            case "QL-1050":
+            case "QL-1060N":
+                return 295;
+            default:
+                return 301;
+        }
+    }
+
+    /** Hardware maximum continuous-roll length in 300-dpi dots (3 m on 102mm models, 1 m on 62mm models). */
+    public static int modelMaxRows(String model) {
+        return modelParams(model)[0] == 162 ? 35433 : 11811;
+    }
+
+    /** Maximum supported physical media width in mm (104 mm on wide models, 62 mm on narrow models). */
+    public static int maxMediaWidthMm(String model) {
+        return modelParams(model)[0] == 162 ? 104 : 62;
+    }
+
+    /** Returns true if the selected roll or die-cut media physically fits the given Brother QL model. */
+    public static boolean isMediaCompatibleWithModel(String model, boolean dieCut,
+                                                     DieCutSpec spec, int rollMm) {
+        int maxW = maxMediaWidthMm(model);
+        int widthMm = dieCut ? (spec != null ? spec.tapeMm : 62) : rollMm;
+        return widthMm <= maxW;
     }
 
     /**
@@ -73,6 +125,271 @@ public final class BrotherRaster {
         float asIs = Math.min(areaW / pageW, areaH / pageH);
         float rotated = Math.min(areaW / pageH, areaH / pageW);
         return rotated > asIs;
+    }
+
+    /** Result of automatic content-aware rotation and aspect-restoration analysis. */
+    public static final class AutoLayoutTransform {
+        public final int rotDeg;
+        public final boolean autoStretch;
+        public final boolean detectedRotatedStretch;
+
+        public AutoLayoutTransform(int rotDeg, boolean autoStretch, boolean detectedRotatedStretch) {
+            this.rotDeg = rotDeg;
+            this.autoStretch = autoStretch;
+            this.detectedRotatedStretch = detectedRotatedStretch;
+        }
+    }
+
+    /**
+     * Detects when a shipping/return label (e.g. from Amazon) was rotated 90 degrees and
+     * anisotropically stretched into the orthogonal page aspect ratio, defeating pure
+     * dimension-based {@link #shouldRotateToFill}.
+     *
+     * Uses three independent physical checks so normal upright labels, valid unstretched
+     * sideways 4x6 carrier labels, landscape slides, and photos are never altered:
+     *   1. Masks 1D barcode / border-rule cells and measures text-line projection variance
+     *      (horizontal vs vertical white inter-line corridors) in 2D text windows.
+     *   2. Measures the 60th-percentile 2D character glyph aspect ratio
+     *      (cap-height perpendicular to text baseline / advance width along baseline).
+     *      In any unstretched font (upright or native sideways 4x6), this ratio is ~1.25..1.70;
+     *      in a 90-deg rotated + aspect-stretched label, it collapses below 0.92.
+     *   3. Self-consistency check: confirms that rotating to align text upright and applying
+     *      stretch scaling to the target label restores glyph proportions into [1.02, 2.10].
+     */
+    public static AutoLayoutTransform detectRotatedStretchedLabel(int[] lum, int w, int h,
+                                                                  int printablePx, int targetRows,
+                                                                  boolean dieCut) {
+        int stdRot = shouldRotateToFill(w, h, printablePx, targetRows) ? 90 : 0;
+        if (lum == null || w < 64 || h < 64 || lum.length < w * h
+                || printablePx <= 0 || targetRows <= 0) {
+            return new AutoLayoutTransform(stdRot, false, false);
+        }
+
+        // Subsample to maxDim <= 900 so runtime stays < 4 ms on any PDF/image
+        int maxDim = Math.max(w, h);
+        int step = maxDim > 900 ? (maxDim + 899) / 900 : 1;
+        int sw = Math.max(1, w / step);
+        int sh = Math.max(1, h / step);
+        int[] work;
+        if (step == 1) {
+            work = lum;
+        } else {
+            work = new int[sw * sh];
+            for (int y = 0; y < sh; y++) {
+                int sy = Math.min(h - 1, y * step);
+                int srcRow = sy * w;
+                int dstRow = y * sw;
+                for (int x = 0; x < sw; x++) {
+                    work[dstRow + x] = lum[srcRow + Math.min(w - 1, x * step)];
+                }
+            }
+        }
+
+        final int thr = 185;
+        final int cellSize = 24;
+        int cxCount = sw / cellSize;
+        int cyCount = sh / cellSize;
+        if (cxCount < 2 || cyCount < 2) {
+            return new AutoLayoutTransform(stdRot, false, false);
+        }
+
+        // 0 = empty/other, 1 = 1D barcode/rule, 2 = 2D text
+        byte[] cellType = new byte[cxCount * cyCount];
+        for (int cy = 0; cy < cyCount; cy++) {
+            int y0 = cy * cellSize;
+            int y1 = y0 + cellSize;
+            for (int cx = 0; cx < cxCount; cx++) {
+                int x0 = cx * cellSize;
+                int x1 = x0 + cellSize;
+                int dark = 0;
+                long gx = 0;
+                long gy = 0;
+                for (int y = y0; y < y1; y++) {
+                    int row = y * sw;
+                    int nextRow = (y + 1 < y1) ? (row + sw) : -1;
+                    for (int x = x0; x < x1; x++) {
+                        int v = work[row + x];
+                        if (v < thr) dark++;
+                        if (x + 1 < x1) {
+                            int d = v - work[row + x + 1];
+                            gx += d >= 0 ? d : -d;
+                        }
+                        if (nextRow >= 0) {
+                            int d = v - work[nextRow + x];
+                            gy += d >= 0 ? d : -d;
+                        }
+                    }
+                }
+                if (dark < 8 || dark > 420 || (gx + gy) < 600) {
+                    cellType[cy * cxCount + cx] = 0;
+                } else if (gx > 5L * gy || gy > 5L * gx) {
+                    cellType[cy * cxCount + cx] = 1; // 1D barcode or straight divider rule
+                } else {
+                    cellType[cy * cxCount + cx] = 2; // 2D text / glyph structure
+                }
+            }
+        }
+
+        // Step 1: 48x48 text-window projection variance (row vs column)
+        double sumVarRows = 0.0;
+        double sumVarCols = 0.0;
+        int textWinCount = 0;
+        int[] rowCnt = new int[cellSize * 2];
+        int[] colCnt = new int[cellSize * 2];
+        for (int wy = 0; wy + 1 < cyCount; wy += 2) {
+            for (int wx = 0; wx + 1 < cxCount; wx += 2) {
+                int c00 = cellType[wy * cxCount + wx];
+                int c01 = cellType[wy * cxCount + wx + 1];
+                int c10 = cellType[(wy + 1) * cxCount + wx];
+                int c11 = cellType[(wy + 1) * cxCount + wx + 1];
+                int nText = (c00 == 2 ? 1 : 0) + (c01 == 2 ? 1 : 0)
+                        + (c10 == 2 ? 1 : 0) + (c11 == 2 ? 1 : 0);
+                int n1D = (c00 == 1 ? 1 : 0) + (c01 == 1 ? 1 : 0)
+                        + (c10 == 1 ? 1 : 0) + (c11 == 1 ? 1 : 0);
+                if (nText < 2 || n1D > 0) continue;
+
+                int x0 = wx * cellSize;
+                int y0 = wy * cellSize;
+                int win = cellSize * 2;
+                java.util.Arrays.fill(rowCnt, 0);
+                java.util.Arrays.fill(colCnt, 0);
+                int totalDark = 0;
+                for (int dy = 0; dy < win; dy++) {
+                    int row = (y0 + dy) * sw + x0;
+                    for (int dx = 0; dx < win; dx++) {
+                        if (work[row + dx] < thr) {
+                            rowCnt[dy]++;
+                            colCnt[dx]++;
+                            totalDark++;
+                        }
+                    }
+                }
+                if (totalDark < 30) continue;
+                double mean = totalDark / (double) win;
+                double vr = 0.0;
+                double vc = 0.0;
+                for (int k = 0; k < win; k++) {
+                    double dr = rowCnt[k] - mean;
+                    double dc = colCnt[k] - mean;
+                    vr += dr * dr;
+                    vc += dc * dc;
+                }
+                sumVarRows += vr / win;
+                sumVarCols += vc / win;
+                textWinCount++;
+            }
+        }
+
+        if (textWinCount < 3) {
+            return new AutoLayoutTransform(stdRot, false, false);
+        }
+        boolean textVertical = sumVarCols >= sumVarRows * 1.45;
+        boolean textHorizontal = sumVarRows >= sumVarCols * 1.45;
+        if (!textVertical && !textHorizontal) {
+            return new AutoLayoutTransform(stdRot, false, false);
+        }
+
+        // Step 2: 8-connected 2D glyph aspect ratio (perp / para) inside 2D text cells
+        int gridW = cxCount * cellSize;
+        int gridH = cyCount * cellSize;
+        boolean[] visited = new boolean[sw * sh];
+        int[] stack = new int[4096];
+        float[] ratios = new float[256];
+        int ratioCount = 0;
+        int maxGlyphW = Math.max(12, sw / 6);
+        int maxGlyphH = Math.max(12, sh / 6);
+
+        for (int y = 0; y < gridH && ratioCount < 2048; y++) {
+            int cy = y / cellSize;
+            int rowOff = y * sw;
+            for (int x = 0; x < gridW; x++) {
+                int idx = rowOff + x;
+                if (visited[idx] || work[idx] >= thr) continue;
+                int cx = x / cellSize;
+                if (cellType[cy * cxCount + cx] != 2) continue;
+
+                // Iterative 8-connected flood fill
+                int sp = 0;
+                stack[sp++] = idx;
+                visited[idx] = true;
+                int minX = x, maxX = x, minY = y, maxY = y;
+                int area = 0;
+                boolean touches1D = false;
+
+                while (sp > 0) {
+                    int cur = stack[--sp];
+                    int px = cur % sw;
+                    int py = cur / sw;
+                    area++;
+                    if (px < minX) minX = px;
+                    if (px > maxX) maxX = px;
+                    if (py < minY) minY = py;
+                    if (py > maxY) maxY = py;
+
+                    for (int dy = -1; dy <= 1; dy++) {
+                        int ny = py + dy;
+                        if (ny < 0 || ny >= gridH) continue;
+                        int ncy = ny / cellSize;
+                        int nRow = ny * sw;
+                        for (int dx = -1; dx <= 1; dx++) {
+                            if (dx == 0 && dy == 0) continue;
+                            int nx = px + dx;
+                            if (nx < 0 || nx >= gridW) continue;
+                            int nIdx = nRow + nx;
+                            if (visited[nIdx] || work[nIdx] >= thr) continue;
+                            byte ct = cellType[ncy * cxCount + (nx / cellSize)];
+                            if (ct == 1) {
+                                touches1D = true;
+                                continue;
+                            }
+                            visited[nIdx] = true;
+                            if (sp == stack.length) {
+                                stack = java.util.Arrays.copyOf(stack, stack.length * 2);
+                            }
+                            stack[sp++] = nIdx;
+                        }
+                    }
+                }
+
+                if (touches1D) continue;
+                int bw = maxX - minX + 1;
+                int bh = maxY - minY + 1;
+                if (bw < 4 || bh < 4 || bw > maxGlyphW || bh > maxGlyphH || area < 10) continue;
+                if (Math.max(bw, bh) > 4 * Math.min(bw, bh)) continue;
+                float fill = area / (float) (bw * bh);
+                if (fill < 0.18f || fill > 0.72f) continue;
+
+                float perpOverPara = textVertical ? (bw / (float) bh) : (bh / (float) bw);
+                if (ratioCount == ratios.length) {
+                    ratios = java.util.Arrays.copyOf(ratios, ratios.length * 2);
+                }
+                ratios[ratioCount++] = perpOverPara;
+            }
+        }
+
+        if (ratioCount < 10) {
+            return new AutoLayoutTransform(stdRot, false, false);
+        }
+        java.util.Arrays.sort(ratios, 0, ratioCount);
+        float p60 = ratios[(ratioCount * 60) / 100];
+
+        // Step 3: Content-aligned rotation + restored-typography self-consistency check
+        int alignedRot = textVertical ? 90 : 0;
+        int wAfter = (alignedRot == 90) ? h : w;
+        int hAfter = (alignedRot == 90) ? w : h;
+        int effRows = dieCut
+                ? targetRows
+                : Math.round(printablePx * ((float) Math.max(w, h) / Math.max(1, Math.min(w, h))));
+        float sx = printablePx / (float) Math.max(1, wAfter);
+        float sy = effRows / (float) Math.max(1, hAfter);
+        float corr = sy / Math.max(1e-5f, sx);
+        float restored = p60 * corr;
+
+        if ((p60 < 0.92f && corr > 1.22f && restored >= 1.02f && restored <= 2.10f)
+                || (p60 > 2.05f && corr < 0.82f && restored >= 1.02f && restored <= 1.95f)) {
+            return new AutoLayoutTransform(alignedRot, true, true);
+        }
+        return new AutoLayoutTransform(stdRot, false, false);
     }
 
     /**
@@ -264,14 +581,21 @@ public final class BrotherRaster {
         public final int printablePx;    // Printable width @300 dpi
         public final int rows;           // Printable raster rows @300 dpi
         public final int rightOffset;    // Right offset (dots)
+        public final int feedMargin;     // Feed margin (dots: 0 standard die-cut, 35 for 12x12 round)
 
         DieCutSpec(String id, int tapeMm, int lenMm, int printablePx, int rows, int rightOffset) {
+            this(id, tapeMm, lenMm, printablePx, rows, rightOffset, 0);
+        }
+
+        DieCutSpec(String id, int tapeMm, int lenMm, int printablePx, int rows,
+                   int rightOffset, int feedMargin) {
             this.id = id;
             this.tapeMm = tapeMm;
             this.lenMm = lenMm;
             this.printablePx = printablePx;
             this.rows = rows;
             this.rightOffset = rightOffset;
+            this.feedMargin = feedMargin;
         }
 
         /** Total right margin including the printer model's hardware offset. */
@@ -280,7 +604,7 @@ public final class BrotherRaster {
         }
     }
 
-    /** DK die-cut label formats. */
+    /** DK die-cut label formats (100% parity with brother_ql DK catalog). */
     public static final DieCutSpec[] DIE_CUTS = {
             new DieCutSpec("17x54",   17,  54,  165,  566,  0),
             new DieCutSpec("17x87",   17,  87,  165,  956,  0),
@@ -296,6 +620,7 @@ public final class BrotherRaster {
             new DieCutSpec("102x51", 102,  51, 1164,  526, 12),
             new DieCutSpec("102x152", 102, 153, 1164, 1660, 12),
             new DieCutSpec("103x164", 104, 164, 1200, 1822, 12),
+            new DieCutSpec("12x12",   12,  12,   94,   94, 113, 35),
             new DieCutSpec("24x24",   24,  24,  236,  236, 42),
             new DieCutSpec("58x58",   58,  58,  618,  618, 51),
     };
@@ -409,26 +734,104 @@ public final class BrotherRaster {
                 && (st[2] & 0xff) == 0x42;
     }
 
-    /** Decodes Error Information 1 (byte 8) and 2 (byte 9) from a valid status packet, or null. */
+    /** Decodes Brother QL model name from a 32-byte status packet (byte 4 model code), or null. */
+    public static String decodeModelFromStatus(byte[] st) {
+        if (!isValidStatus(st)) return null;
+        int code = st[4] & 0xff;
+        switch (code) {
+            case 0x4F: return "QL-500";
+            case 0x50: return "QL-550";
+            case 0x51: return "QL-560";
+            case 0x52: return "QL-570";
+            case 0x53: return "QL-580N";
+            case 0x54: return "QL-650TD";
+            case 0x55: return "QL-700";
+            case 0x47: return "QL-600";
+            case 0x56: return "QL-1050";
+            case 0x57:
+            case 0x30: return "QL-1060N";
+            case 0x35: return "QL-710W";
+            case 0x36: return "QL-720NW";
+            case 0x38: return "QL-800";
+            case 0x39: return "QL-810W";
+            case 0x41: return "QL-820NWB";
+            case 0x43: return "QL-1100";
+            case 0x44: return "QL-1110NWB";
+            case 0x45: return "QL-1115NWB";
+            default: return null;
+        }
+    }
+
+    /**
+     * Decodes Error Information 1 (byte 8), 2 (byte 9), Status Type (18), and Notification (22)
+     * into a human-readable English diagnostic string (for logs/CLI tests), or null.
+     * UI code should use {@link #statusIssueCode(byte[])} / {@link DetectedMedia#issueCode}
+     * for language-independent classification.
+     */
     public static String statusErrors(byte[] st) {
         if (!isValidStatus(st)) return null;
         int e1 = st[8] & 0xff;
         int e2 = st[9] & 0xff;
+        int rawMediaType = st[11] & 0xff;
+        int statusType = st[18] & 0xff;
+        int notif = st[22] & 0xff;
         StringBuilder sb = new StringBuilder();
         if ((e1 & 0x01) != 0) appendErr(sb, "No media loaded");
         if ((e1 & 0x02) != 0) appendErr(sb, "End of media");
         if ((e1 & 0x04) != 0) appendErr(sb, "Tape cutter jam");
         if ((e1 & 0x10) != 0) appendErr(sb, "Printer busy");
         if ((e1 & 0x20) != 0) appendErr(sb, "Printer turned off");
+        if ((e1 & 0x40) != 0) appendErr(sb, "High-voltage adapter error");
         if ((e1 & 0x80) != 0) appendErr(sb, "Fan error");
 
-        if ((e2 & 0x01) != 0) appendErr(sb, "Wrong media loaded (replace media)");
-        if ((e2 & 0x02) != 0) appendErr(sb, "Buffer full");
-        if ((e2 & 0x04) != 0) appendErr(sb, "Communication error");
-        if ((e2 & 0x10) != 0) appendErr(sb, "Cover open");
-        if ((e2 & 0x40) != 0) appendErr(sb, "Media cannot be fed");
-        if ((e2 & 0x80) != 0) appendErr(sb, "System error");
+        if ((e2 & 0x01) != 0 || rawMediaType == 0xFF) appendErrUnique(sb, "Wrong media loaded (replace media)");
+        if ((e2 & 0x02) != 0 || (e2 & 0x08) != 0) appendErrUnique(sb, "Buffer full");
+        if ((e2 & 0x04) != 0) appendErrUnique(sb, "Communication error");
+        if ((e2 & 0x10) != 0 || (statusType == 0x05 && notif == 0x01)) appendErrUnique(sb, "Cover open");
+        if ((e2 & 0x20) != 0 || (statusType == 0x05 && notif == 0x03)) appendErrUnique(sb, "Cooling down");
+        if ((e2 & 0x40) != 0) appendErrUnique(sb, "Media cannot be fed");
+        if ((e2 & 0x80) != 0) appendErrUnique(sb, "System / feed error");
+
+        if (sb.length() == 0 && (e1 != 0 || e2 != 0)) {
+            appendErr(sb, String.format(Locale.US, "Printer error (0x%02X/0x%02X)", e1, e2));
+        } else if (sb.length() == 0 && statusType == 0x02) {
+            appendErr(sb, "Printer error");
+        }
         return sb.length() == 0 ? null : sb.toString();
+    }
+
+    /**
+     * Extracts a language-independent {@code ISSUE_*} code directly from a 32-byte Brother QL
+     * status frame (bytes 8, 9, 11, 18, 19, 22), avoiding fragile English string re-parsing.
+     */
+    public static int statusIssueCode(byte[] st) {
+        if (!isValidStatus(st)) return ISSUE_NONE;
+        int e1 = st[8] & 0xff;
+        int e2 = st[9] & 0xff;
+        int rawType = st[11] & 0xff;
+        int statusType = st[18] & 0xff;
+        int phaseType = st[19] & 0xff;
+        int notif = st[22] & 0xff;
+
+        if ((e1 & 0x20) != 0) return ISSUE_OFFLINE;
+        if ((e1 & 0xC0) != 0) return ISSUE_SYSTEM_FAULT;
+        if ((e2 & 0x10) != 0 || (statusType == 0x05 && notif == 0x01)) return ISSUE_COVER_OPEN;
+        if ((e2 & 0x20) != 0 || (statusType == 0x05 && notif == 0x03)) return ISSUE_COOLING;
+        if ((e1 & 0x04) != 0) return ISSUE_CUTTER_JAM;
+        if ((e2 & 0x40) != 0) return ISSUE_FEED_ERROR;
+        if ((e1 & 0x02) != 0) return ISSUE_END_OF_MEDIA;
+        if ((e1 & 0x01) != 0) return ISSUE_NO_MEDIA;
+        if ((e2 & 0x01) != 0 || rawType == 0xFF) return ISSUE_SIZE_MISMATCH;
+        if ((e2 & 0x0E) != 0) return ISSUE_COMM_BUFFER;
+        if ((e2 & 0x80) != 0 || statusType == 0x02 || ((e1 & ~0x10) != 0) || e2 != 0) {
+            return ISSUE_PRINTER_ERROR;
+        }
+        if ((e1 & 0x10) != 0 || phaseType == 0x01 || statusType == 0x01
+                || (statusType == 0x06 && phaseType == 0x01)) {
+            return ISSUE_PRINTING;
+        }
+        if (rawType == 0x00) return ISSUE_NO_MEDIA;
+        return ISSUE_NONE;
     }
 
     private static void appendErr(StringBuilder sb, String msg) {
@@ -456,12 +859,14 @@ public final class BrotherRaster {
         public final String uuid;           // normalized UUID or null
         public final long latencyMs;        // query round-trip ms or -1
         public final boolean twoColor;      // true if DK-22251 62mm Black/Red roll detected
+        public final int issueCode;         // language-independent ISSUE_* code
 
         DetectedMedia(int mediaType, boolean dieCut, int widthMm, int lengthMm,
                       int rollMm, DieCutSpec dieCutSpec, String error,
                       String model, String source) {
             this(mediaType, dieCut, widthMm, lengthMm, rollMm, dieCutSpec, error, model, source,
-                    0, null, -1, null, -1, null, null, -1L, false);
+                    0, null, -1, null, -1, null, null, -1L, false,
+                    classifyIssue(true, error, 0, null, false).code);
         }
 
         DetectedMedia(int mediaType, boolean dieCut, int widthMm, int lengthMm,
@@ -471,7 +876,8 @@ public final class BrotherRaster {
                       String firmware, String uuid, long latencyMs) {
             this(mediaType, dieCut, widthMm, lengthMm, rollMm, dieCutSpec, error, model, source,
                     printerState, stateReasons, queuedJobs, acceptingJobs, upTimeSec,
-                    firmware, uuid, latencyMs, false);
+                    firmware, uuid, latencyMs, false,
+                    classifyIssue(true, error, printerState, stateReasons, false).code);
         }
 
         DetectedMedia(int mediaType, boolean dieCut, int widthMm, int lengthMm,
@@ -479,6 +885,18 @@ public final class BrotherRaster {
                       String model, String source, int printerState, String stateReasons,
                       int queuedJobs, Boolean acceptingJobs, int upTimeSec,
                       String firmware, String uuid, long latencyMs, boolean twoColor) {
+            this(mediaType, dieCut, widthMm, lengthMm, rollMm, dieCutSpec, error, model, source,
+                    printerState, stateReasons, queuedJobs, acceptingJobs, upTimeSec,
+                    firmware, uuid, latencyMs, twoColor,
+                    classifyIssue(true, error, printerState, stateReasons, false).code);
+        }
+
+        DetectedMedia(int mediaType, boolean dieCut, int widthMm, int lengthMm,
+                      int rollMm, DieCutSpec dieCutSpec, String error,
+                      String model, String source, int printerState, String stateReasons,
+                      int queuedJobs, Boolean acceptingJobs, int upTimeSec,
+                      String firmware, String uuid, long latencyMs, boolean twoColor,
+                      int issueCode) {
             this.mediaType = mediaType;
             this.dieCut = dieCut;
             this.widthMm = widthMm;
@@ -497,12 +915,13 @@ public final class BrotherRaster {
             this.uuid = uuid;
             this.latencyMs = latencyMs;
             this.twoColor = twoColor;
+            this.issueCode = issueCode;
         }
 
         public DetectedMedia withLatency(long ms) {
             return new DetectedMedia(mediaType, dieCut, widthMm, lengthMm, rollMm, dieCutSpec,
                     error, model, source, printerState, stateReasons, queuedJobs, acceptingJobs,
-                    upTimeSec, firmware, uuid, ms, twoColor);
+                    upTimeSec, firmware, uuid, ms, twoColor, issueCode);
         }
 
         public boolean isUsable() {
@@ -548,19 +967,263 @@ public final class BrotherRaster {
         }
     }
 
-    /** Parses a 32-byte Brother QL status reply, or returns null if invalid. */
+    /** Parses a 32-byte Brother QL status reply (TCP-9100), or returns null if invalid. */
     public static DetectedMedia parseStatus(byte[] st) {
+        return parseStatus(st, "TCP-9100");
+    }
+
+    /** Parses a 32-byte Brother QL status reply from the given transport source, or null if invalid. */
+    public static DetectedMedia parseStatus(byte[] st, String source) {
         if (!isValidStatus(st)) return null;
         int widthMm = st[10] & 0xff;
-        int mediaType = st[11] & 0xff;
+        int rawType = st[11] & 0xff;
+        // Support both modern (0x0A/0x0B) and legacy QL-500/550/650TD (0x4A 'J' / 0x4B 'K') media codes
+        int mediaType = (rawType == 0x4A) ? 0x0A : ((rawType == 0x4B) ? 0x0B : rawType);
         int lengthMm = st[17] & 0xff;
+        int statusType = st[18] & 0xff;
+        int phaseType = st[19] & 0xff;
         String err = statusErrors(st);
+        String model = decodeModelFromStatus(st);
         boolean dieCut = mediaType == 0x0B;
         int rollMm = (mediaType == 0x0A) ? matchRollWidth(widthMm) : -1;
         DieCutSpec spec = (mediaType == 0x0B) ? matchDieCut(widthMm, lengthMm) : null;
         boolean twoColor = (mediaType == 0x0A && rollMm == 62 && (st[24] & 0xff) == 0x81);
+        int issueCode = statusIssueCode(st);
+        if (issueCode == ISSUE_PRINTING && "Printer busy".equals(err)) {
+            err = null;
+        }
+        int printerState;
+        if (issueCode == ISSUE_PRINTING) {
+            printerState = 4;
+        } else if (statusType == 0x02 || err != null) {
+            printerState = 5;
+        } else if (phaseType == 0x01) {
+            printerState = 4;
+        } else {
+            printerState = 3;
+        }
+        if (issueCode == ISSUE_NONE && ((mediaType == 0x0A && rollMm <= 0)
+                || (mediaType == 0x0B && spec == null))) {
+            issueCode = ISSUE_SIZE_MISMATCH;
+        }
         return new DetectedMedia(mediaType, dieCut, widthMm, lengthMm, rollMm, spec, err,
-                null, "TCP-9100", 0, null, -1, null, -1, null, null, -1L, twoColor);
+                model, source != null ? source : "TCP-9100",
+                printerState, null, -1, null, -1, null, null, -1L, twoColor, issueCode);
+    }
+
+    /** Brother private SNMP OID for the 32-byte ESC/P hardware status packet: 1.3.6.1.4.1.2435.3.3.9.1.6.1.0 */
+    private static final int[] BROTHER_SNMP_STATUS_OID = {1, 3, 6, 1, 4, 1, 2435, 3, 3, 9, 1, 6, 1, 0};
+
+    private static byte[] encodeAsn1Len(int len) {
+        if (len < 128) return new byte[]{(byte) len};
+        ByteArrayOutputStream o = new ByteArrayOutputStream(4);
+        int tmp = len;
+        byte[] rev = new byte[4];
+        int n = 0;
+        while (tmp > 0) {
+            rev[n++] = (byte) (tmp & 0xff);
+            tmp >>>= 8;
+        }
+        o.write(0x80 | n);
+        for (int i = n - 1; i >= 0; i--) o.write(rev[i]);
+        return o.toByteArray();
+    }
+
+    private static byte[] asn1Tlv(int tag, byte[] val) {
+        byte[] len = encodeAsn1Len(val.length);
+        byte[] out = new byte[1 + len.length + val.length];
+        out[0] = (byte) tag;
+        System.arraycopy(len, 0, out, 1, len.length);
+        System.arraycopy(val, 0, out, 1 + len.length, val.length);
+        return out;
+    }
+
+    private static byte[] encodeOid(int[] oid) {
+        ByteArrayOutputStream o = new ByteArrayOutputStream(32);
+        o.write(oid[0] * 40 + oid[1]);
+        for (int i = 2; i < oid.length; i++) {
+            int v = oid[i];
+            if (v == 0) {
+                o.write(0);
+            } else {
+                byte[] parts = new byte[5];
+                int n = 0;
+                while (v > 0) {
+                    parts[n++] = (byte) (v & 0x7f);
+                    v >>>= 7;
+                }
+                for (int j = n - 1; j > 0; j--) o.write(parts[j] | 0x80);
+                o.write(parts[0]);
+            }
+        }
+        return o.toByteArray();
+    }
+
+    private static byte[] concatBytes(byte[]... arrays) {
+        int total = 0;
+        for (byte[] a : arrays) total += a.length;
+        byte[] out = new byte[total];
+        int pos = 0;
+        for (byte[] a : arrays) {
+            System.arraycopy(a, 0, out, pos, a.length);
+            pos += a.length;
+        }
+        return out;
+    }
+
+    /** Builds a zero-dependency SNMPv1 GetRequest packet for Brother QL 32-byte hardware status. */
+    public static byte[] snmpStatusRequestPacket(int requestId) {
+        byte[] oidTlv = asn1Tlv(0x06, encodeOid(BROTHER_SNMP_STATUS_OID));
+        byte[] varBind = asn1Tlv(0x30, concatBytes(oidTlv, new byte[]{0x05, 0x00}));
+        byte[] varBindList = asn1Tlv(0x30, varBind);
+        byte[] reqIdBytes = new byte[]{
+                (byte) ((requestId >> 24) & 0xff),
+                (byte) ((requestId >> 16) & 0xff),
+                (byte) ((requestId >> 8) & 0xff),
+                (byte) (requestId & 0xff)
+        };
+        byte[] pdu = asn1Tlv(0xA0, concatBytes(
+                asn1Tlv(0x02, reqIdBytes),
+                new byte[]{0x02, 0x01, 0x00, 0x02, 0x01, 0x00},
+                varBindList));
+        return asn1Tlv(0x30, concatBytes(
+                new byte[]{0x02, 0x01, 0x00},
+                asn1Tlv(0x04, "public".getBytes(StandardCharsets.US_ASCII)),
+                pdu));
+    }
+
+    /** Parses an ASN.1 BER TLV at {@code pos}; returns {tag, valOffset, valLen, nextPos} or null. */
+    private static int[] readAsn1Tlv(byte[] buf, int pos, int end) {
+        if (buf == null || pos + 2 > end) return null;
+        int tag = buf[pos++] & 0xff;
+        int lenByte = buf[pos++] & 0xff;
+        int len;
+        if ((lenByte & 0x80) == 0) {
+            len = lenByte;
+        } else {
+            int nLen = lenByte & 0x7f;
+            if (nLen == 0 || nLen > 4 || pos + nLen > end) return null;
+            len = 0;
+            for (int i = 0; i < nLen; i++) len = (len << 8) | (buf[pos++] & 0xff);
+        }
+        if (len < 0 || pos + len > end) return null;
+        return new int[]{tag, pos, len, pos + len};
+    }
+
+    /** Parses an SNMPv1 GetResponse packet containing the 32-byte Brother QL status frame, or null. */
+    public static DetectedMedia parseSnmpStatusResponse(byte[] packet) {
+        if (packet == null || packet.length < 32) return null;
+        int[] msg = readAsn1Tlv(packet, 0, packet.length);
+        if (msg == null || msg[0] != 0x30) return null;
+        int end = msg[1] + msg[2];
+        int[] ver = readAsn1Tlv(packet, msg[1], end);
+        if (ver == null || ver[0] != 0x02) return null;
+        int[] comm = readAsn1Tlv(packet, ver[3], end);
+        if (comm == null || comm[0] != 0x04) return null;
+        int[] pdu = readAsn1Tlv(packet, comm[3], end);
+        if (pdu == null || pdu[0] != 0xA2) return null;
+        int pduEnd = pdu[1] + pdu[2];
+        int[] reqId = readAsn1Tlv(packet, pdu[1], pduEnd);
+        if (reqId == null) return null;
+        int[] errStatus = readAsn1Tlv(packet, reqId[3], pduEnd);
+        if (errStatus == null || errStatus[0] != 0x02) return null;
+        for (int i = 0; i < errStatus[2]; i++) {
+            if (packet[errStatus[1] + i] != 0) return null; // non-zero SNMP error
+        }
+        int[] errIndex = readAsn1Tlv(packet, errStatus[3], pduEnd);
+        if (errIndex == null) return null;
+        int[] vbl = readAsn1Tlv(packet, errIndex[3], pduEnd);
+        if (vbl == null || vbl[0] != 0x30) return null;
+        int[] vb = readAsn1Tlv(packet, vbl[1], vbl[1] + vbl[2]);
+        if (vb == null || vb[0] != 0x30) return null;
+        int[] oid = readAsn1Tlv(packet, vb[1], vb[1] + vb[2]);
+        if (oid == null || oid[0] != 0x06) return null;
+        int[] val = readAsn1Tlv(packet, oid[3], vb[1] + vb[2]);
+        if (val == null || val[0] != 0x04 || val[2] < 32) return null;
+        byte[] st = new byte[val[2]];
+        System.arraycopy(packet, val[1], st, 0, val[2]);
+        return parseStatus(st, "SNMP");
+    }
+
+    /** Specificity rank so specific hardware issues always beat generic fallback errors during fusion. */
+    private static int issueSpecificityRank(int code) {
+        if (code == ISSUE_NONE) return 0;
+        if (code == ISSUE_PRINTING || code == ISSUE_SCANNING) return 1;
+        if (code == ISSUE_PRINTER_ERROR) return 2;
+        return 3;
+    }
+
+    /**
+     * Merges IPP metadata ({@code primary}) with authoritative hardware status ({@code hw}, e.g. SNMP/TCP/HTTP)
+     * so rich telemetry (firmware, uptime, queue, UUID) and exact 32-byte error/media flags are both preserved.
+     * Specific issues (e.g. Cover Open, Feed Error) always outrank generic errors (e.g. IPP other-error / HTTP moniError).
+     */
+    public static DetectedMedia mergeDetectedMedia(DetectedMedia primary, DetectedMedia hw) {
+        if (primary == null) return hw;
+        if (hw == null) return primary;
+
+        boolean hwHasMedia = hw.mediaType == 0x0A || hw.mediaType == 0x0B;
+        int mediaType = (hw.mediaType == 0x00 || hwHasMedia) ? hw.mediaType : primary.mediaType;
+        boolean dieCut = hwHasMedia ? hw.dieCut : (hw.mediaType == 0x00 ? false : primary.dieCut);
+        int widthMm = hwHasMedia ? hw.widthMm : (hw.mediaType == 0x00 ? 0 : primary.widthMm);
+        int lengthMm = hwHasMedia ? hw.lengthMm : (hw.mediaType == 0x00 ? 0 : primary.lengthMm);
+        int rollMm = hwHasMedia ? hw.rollMm : (hw.mediaType == 0x00 ? -1 : primary.rollMm);
+        DieCutSpec spec = hwHasMedia ? hw.dieCutSpec : (hw.mediaType == 0x00 ? null : primary.dieCutSpec);
+        boolean twoColor = hw.twoColor || primary.twoColor;
+
+        int rankHw = issueSpecificityRank(hw.issueCode);
+        int rankPri = issueSpecificityRank(primary.issueCode);
+        boolean hwIsRegister = "SNMP".equals(hw.source) || "TCP-9100".equals(hw.source);
+        boolean hwClean = hw.issueCode == ISSUE_NONE || hw.issueCode == ISSUE_PRINTING;
+        boolean priGenericOrUnconfirmedEmpty = primary.issueCode == ISSUE_PRINTER_ERROR
+                || (primary.issueCode == ISSUE_NO_MEDIA && hwHasMedia);
+
+        int issueCode;
+        String err;
+        if (hwIsRegister && hwClean && priGenericOrUnconfirmedEmpty) {
+            // Authoritative 32-byte hardware registers confirm zero errors: ignore generic IPP/HTTP fallback noise
+            issueCode = (hw.issueCode == ISSUE_PRINTING || primary.printerState == 4)
+                    ? ISSUE_PRINTING : ISSUE_NONE;
+            err = null;
+        } else {
+            boolean hwWinsIssue = (rankHw > rankPri) || (rankHw == rankPri && hwIsRegister && rankHw > 0);
+            issueCode = hwWinsIssue ? hw.issueCode : primary.issueCode;
+            err = hwWinsIssue
+                    ? (hw.error != null && !hw.error.isEmpty() ? hw.error : primary.error)
+                    : (primary.error != null && !primary.error.isEmpty() ? primary.error : hw.error);
+            if (issueCode == ISSUE_NONE && (hw.issueCode == ISSUE_PRINTING || primary.issueCode == ISSUE_PRINTING
+                    || hw.printerState == 4 || primary.printerState == 4)) {
+                issueCode = ISSUE_PRINTING;
+                err = null;
+            }
+        }
+
+        if (issueCode == ISSUE_NONE && ((mediaType == 0x0A && rollMm <= 0)
+                || (mediaType == 0x0B && spec == null))) {
+            issueCode = ISSUE_SIZE_MISMATCH;
+        }
+
+        int state;
+        if (issueCode != ISSUE_NONE && issueCode != ISSUE_PRINTING) {
+            state = 5;
+        } else if (hw.printerState == 4 || primary.printerState == 4 || issueCode == ISSUE_PRINTING) {
+            state = 4;
+        } else if (primary.printerState != 0) {
+            state = primary.printerState;
+        } else {
+            state = hw.printerState;
+        }
+
+        String model = primary.model != null ? primary.model : hw.model;
+        String src = primary.source != null && hw.source != null && !primary.source.equals(hw.source)
+                ? (primary.source + "+" + hw.source)
+                : (primary.source != null ? primary.source : hw.source);
+        long latency = primary.latencyMs >= 0 ? primary.latencyMs : hw.latencyMs;
+
+        return new DetectedMedia(mediaType, dieCut, widthMm, lengthMm, rollMm, spec, err,
+                model, src, state, primary.stateReasons, primary.queuedJobs,
+                primary.acceptingJobs, primary.upTimeSec, primary.firmware, primary.uuid,
+                latency, twoColor, issueCode);
     }
 
     /** Builds an IPP 1.1 Get-Printer-Attributes request for loaded media and printer state. */
@@ -574,7 +1237,7 @@ public final class BrotherRaster {
         writeIppAttr(o, 0x48, "attributes-natural-language", "en");
         writeIppAttr(o, 0x45, "printer-uri", printerUri);
         String[] reqAttrs = {
-                "media-ready", "media-col-ready",
+                "media-ready", "media-col-ready", "printer-input-tray",
                 "printer-state", "printer-state-reasons", "printer-make-and-model",
                 "queued-job-count", "printer-up-time",
                 "printer-firmware-string-version", "printer-is-accepting-jobs",
@@ -617,6 +1280,7 @@ public final class BrotherRaster {
         String model = null;
         String mediaReady = null;
         String ippMediaType = null;
+        String inputTray = null;
         int xDimMm = 0;
         int yDimMm = 0;
         boolean yIsRange = false;
@@ -732,6 +1396,10 @@ public final class BrotherRaster {
                 if (mediaReady == null) {
                     mediaReady = new String(ipp, voff, vlen, StandardCharsets.UTF_8);
                 }
+            } else if ("printer-input-tray".equals(curAttr) && tag == 0x30 && vlen > 0) {
+                if (inputTray == null) {
+                    inputTray = new String(ipp, voff, vlen, StandardCharsets.UTF_8);
+                }
             } else if ("printer-state-reasons".equals(curAttr) && tag == 0x44 && vlen > 0) {
                 String rawReason = new String(ipp, voff, vlen, StandardCharsets.UTF_8);
                 appendErrUnique(reasonsSb, rawReason);
@@ -742,26 +1410,63 @@ public final class BrotherRaster {
                         || "connecting-to-device".equals(reason)) {
                     continue;
                 }
-                if (reason.contains("media-empty") || reason.contains("media-needed")) {
+                if (reason.contains("media-empty") || reason.contains("media-needed")
+                        || reason.contains("input-tray-missing")) {
                     mediaEmpty = true;
                     appendErrUnique(errSb, "No media loaded");
-                } else if (reason.contains("cover-open") || reason.contains("door-open")) {
+                } else if (reason.contains("cover-open") || reason.contains("door-open")
+                        || reason.contains("interlock-open")) {
                     appendErrUnique(errSb, "Cover open");
+                } else if (reason.contains("cutter")) {
+                    appendErrUnique(errSb, "Tape cutter jam");
                 } else if (reason.contains("jam")) {
                     appendErrUnique(errSb, "Media / cutter jam");
+                } else if (reason.contains("wrong-media") || reason.contains("media-type")
+                        || reason.contains("media-size") || reason.contains("media-change")) {
+                    appendErrUnique(errSb, "Wrong media loaded");
+                } else if (reason.contains("cool") || reason.contains("over-temp")
+                        || reason.contains("overheat") || reason.contains("thermistor")) {
+                    appendErrUnique(errSb, "Cooling down");
+                } else if (reason.contains("spool-area-full") || reason.contains("buffer")) {
+                    appendErrUnique(errSb, "Buffer full");
                 } else if (reason.contains("offline") || reason.contains("shutdown")) {
                     appendErrUnique(errSb, "Printer offline");
+                } else if (reason.contains("error")) {
+                    appendErrUnique(errSb, "Printer error");
                 }
             }
         }
 
         if (!hasAnyAttr) return null;
+        if (xDimMm <= 0 && inputTray != null) {
+            Matcher mx = Pattern.compile("mediaxfeed=(\\d+)", Pattern.CASE_INSENSITIVE).matcher(inputTray);
+            if (mx.find()) {
+                int rawX = Integer.parseInt(mx.group(1));
+                if (rawX > 0) xDimMm = rawX >= 1000 ? Math.round(rawX / 100.0f) : rawX;
+            }
+            Matcher my = Pattern.compile("mediafeed=(\\d+)", Pattern.CASE_INSENSITIVE).matcher(inputTray);
+            if (my.find()) {
+                int rawY = Integer.parseInt(my.group(1));
+                if (rawY > 0) yDimMm = rawY >= 1000 ? Math.round(rawY / 100.0f) : rawY;
+            }
+        }
         String err = errSb.length() == 0 ? null : errSb.toString();
         String reasons = reasonsSb.length() == 0 ? null : reasonsSb.toString();
+        // Brother QL IPP temporarily sets printer-state=5 (stopped) with reasons="none" while
+        // Raw TCP :9100 owns the print engine; genuine IPP errors always include an error reason token.
+        if (printerState == 5 && err == null) {
+            String rl = reasons != null ? reasons.toLowerCase(Locale.US) : "";
+            printerState = (rl.isEmpty() || "none".equals(rl) || rl.contains("moving-to-paused")) ? 4 : 3;
+        }
+        int ippIssue = classifyIssue(true, err, printerState, reasons, false).code;
 
         if (mediaEmpty || (xDimMm <= 0 && (mediaReady == null || mediaReady.isEmpty()))) {
+            int emptyIssue = (printerState == 4 && !mediaEmpty && err == null)
+                    ? ISSUE_PRINTING
+                    : (ippIssue != ISSUE_NONE ? ippIssue : ISSUE_NO_MEDIA);
             return new DetectedMedia(0x00, false, 0, 0, -1, null, err, model, "IPP",
-                    printerState, reasons, queuedJobs, acceptingJobs, upTimeSec, firmware, uuid, -1L);
+                    printerState, reasons, queuedJobs, acceptingJobs, upTimeSec, firmware, uuid, -1L,
+                    false, emptyIssue);
         }
 
         boolean isContinuous = "roll".equalsIgnoreCase(ippMediaType)
@@ -810,6 +1515,7 @@ public final class BrotherRaster {
 
         StringBuilder errSb = new StringBuilder();
         boolean mediaEmpty = false;
+        boolean httpPrinting = false;
         String mediaTypeText = null;
 
         Matcher dm = Pattern.compile("<dt[^>]*>(.*?)</dt>\\s*<dd[^>]*>(.*?)</dd>",
@@ -818,10 +1524,27 @@ public final class BrotherRaster {
             String k = cleanHtmlText(dm.group(1)).toLowerCase(Locale.US);
             String v = cleanHtmlText(dm.group(2));
             String vl = v.toLowerCase(Locale.US);
-            if (k.contains("device status")) {
-                if (vl.contains("cover")) appendErrUnique(errSb, "Cover open");
-                else if (vl.contains("jam")) appendErrUnique(errSb, "Media / cutter jam");
-                else if (vl.contains("error")) appendErrUnique(errSb, "Printer error: " + v);
+            if (k.contains("device status") || k.contains("gerätestatus") || k.contains("estado")) {
+                if (vl.contains("cover") || vl.contains("abdeckung") || vl.contains("tapa")) {
+                    appendErrUnique(errSb, "Cover open");
+                } else if (vl.contains("cool") || vl.contains("kühl") || vl.contains("overheat")) {
+                    appendErrUnique(errSb, "Cooling down");
+                } else if (vl.contains("cutter") || vl.contains("messer")) {
+                    appendErrUnique(errSb, "Tape cutter jam");
+                } else if (vl.contains("jam") || vl.contains("stau") || vl.contains("atasco")) {
+                    appendErrUnique(errSb, "Media / cutter jam");
+                } else if (vl.contains("feed")) {
+                    appendErrUnique(errSb, "Media cannot be fed");
+                } else if (vl.contains("wrong") || vl.contains("replace")) {
+                    appendErrUnique(errSb, "Wrong media loaded");
+                } else if (vl.contains("error") || vl.contains("fehler") || vl.contains("ошибк")) {
+                    appendErrUnique(errSb, "Printer error");
+                } else if (vl.contains("printing") || vl.contains("receiving") || vl.contains("busy")
+                        || vl.contains("processing") || vl.contains("druckt")
+                        || vl.contains("imprimiendo") || vl.contains("drukowanie")
+                        || vl.contains("печать")) {
+                    httpPrinting = true;
+                }
             } else if (k.contains("media status")) {
                 if (vl.contains("empty") && !vl.contains("not empty")) {
                     mediaEmpty = true;
@@ -831,10 +1554,16 @@ public final class BrotherRaster {
                 mediaTypeText = v;
             }
         }
+        // Language-independent Brother EWS CSS status class fallback
+        if (errSb.length() == 0 && html.contains("moniError")) {
+            appendErrUnique(errSb, "Printer error");
+        }
 
         String err = errSb.length() == 0 ? null : errSb.toString();
+        int httpState = err != null ? 5 : (httpPrinting ? 4 : 3);
         if (mediaEmpty) {
-            return new DetectedMedia(0x00, false, 0, 0, -1, null, err, model, "HTTP");
+            return new DetectedMedia(0x00, false, 0, 0, -1, null, err, model, "HTTP",
+                    httpState, null, -1, null, -1, null, null, -1L, false);
         }
         if (mediaTypeText != null) {
             Matcher dc = Pattern.compile("(\\d+)\\s*mm\\s*[xX\u00d7]\\s*(\\d+)\\s*mm",
@@ -846,7 +1575,8 @@ public final class BrotherRaster {
                 return new DetectedMedia(0x0B, true,
                         spec != null ? spec.tapeMm : w,
                         spec != null ? spec.lenMm : h,
-                        -1, spec, err, model, "HTTP");
+                        -1, spec, err, model, "HTTP",
+                        httpState, null, -1, null, -1, null, null, -1L, false);
             }
             Matcher rc = Pattern.compile("(\\d+)\\s*mm", Pattern.CASE_INSENSITIVE)
                     .matcher(mediaTypeText);
@@ -855,10 +1585,11 @@ public final class BrotherRaster {
                 int rollMm = matchRollWidth(w);
                 boolean twoColor = rollMm == 62 && containsRedHint(mediaTypeText);
                 return new DetectedMedia(0x0A, false, w, 0, rollMm, null, err, model, "HTTP",
-                        0, null, -1, null, -1, null, null, -1L, twoColor);
+                        httpState, null, -1, null, -1, null, null, -1L, twoColor);
             }
         }
-        return err != null ? new DetectedMedia(0x00, false, 0, 0, -1, null, err, model, "HTTP") : null;
+        return err != null ? new DetectedMedia(0x00, false, 0, 0, -1, null, err, model, "HTTP",
+                httpState, null, -1, null, -1, null, null, -1L, false) : null;
     }
 
     private static String cleanHtmlText(String s) {
@@ -877,6 +1608,177 @@ public final class BrotherRaster {
         if (s == null || s.isEmpty()) return false;
         String l = s.toLowerCase(Locale.US);
         return l.contains("red") || l.contains("2-color") || l.contains("two-color") || l.contains("dk-22251");
+    }
+
+    // ------------------------------------------------------------------ //
+    // Canonical Brother QL Hardware LED & Issue Classifier (pure Java)
+    // ------------------------------------------------------------------ //
+
+    public static final int LED_GREEN = 0;
+    public static final int LED_ORANGE = 1;
+    public static final int LED_RED = 2;
+    public static final int LED_BLUE = 3;
+
+    public static final int BLINK_STEADY = 0;
+    public static final int BLINK_SLOW = 1; // ~1000 ms smooth pulse (size mismatch / feed / cooling / printing)
+    public static final int BLINK_FAST = 2; // ~300 ms rapid blink (fan / hardware fault)
+
+    public static final int ISSUE_NONE = 0;
+    public static final int ISSUE_PRINTING = 1;
+    public static final int ISSUE_SCANNING = 2;
+    public static final int ISSUE_COVER_OPEN = 3;
+    public static final int ISSUE_COOLING = 4;
+    public static final int ISSUE_OFFLINE = 5;
+    public static final int ISSUE_SIZE_MISMATCH = 6;
+    public static final int ISSUE_NO_MEDIA = 7;
+    public static final int ISSUE_END_OF_MEDIA = 8;
+    public static final int ISSUE_FEED_ERROR = 9;
+    public static final int ISSUE_CUTTER_JAM = 10;
+    public static final int ISSUE_PAPER_JAM = 11;
+    public static final int ISSUE_COMM_BUFFER = 12;
+    public static final int ISSUE_PRINTER_ERROR = 13;
+    public static final int ISSUE_SYSTEM_FAULT = 14;
+
+    /** Maps a printer state / error to its physical Brother QL LED color, blink cadence, and issue code. */
+    public static final class IssueInfo {
+        public final int code;
+        public final int ledColor;
+        public final int blinkMode;
+
+        public IssueInfo(int code, int ledColor, int blinkMode) {
+            this.code = code;
+            this.ledColor = ledColor;
+            this.blinkMode = blinkMode;
+        }
+
+        public boolean isErrorOrWarning() {
+            return code != ISSUE_NONE && code != ISSUE_PRINTING && code != ISSUE_SCANNING;
+        }
+    }
+
+    /** Maps a typed {@code ISSUE_*} code directly to its physical Brother QL LED color and blink cadence. */
+    public static IssueInfo issueForCode(int code) {
+        switch (code) {
+            case ISSUE_PRINTING: return new IssueInfo(ISSUE_PRINTING, LED_GREEN, BLINK_SLOW);
+            case ISSUE_SCANNING: return new IssueInfo(ISSUE_SCANNING, LED_BLUE, BLINK_SLOW);
+            case ISSUE_COVER_OPEN: return new IssueInfo(ISSUE_COVER_OPEN, LED_ORANGE, BLINK_STEADY);
+            case ISSUE_COOLING: return new IssueInfo(ISSUE_COOLING, LED_ORANGE, BLINK_SLOW);
+            case ISSUE_OFFLINE: return new IssueInfo(ISSUE_OFFLINE, LED_ORANGE, BLINK_STEADY);
+            case ISSUE_SIZE_MISMATCH: return new IssueInfo(ISSUE_SIZE_MISMATCH, LED_RED, BLINK_SLOW);
+            case ISSUE_NO_MEDIA: return new IssueInfo(ISSUE_NO_MEDIA, LED_RED, BLINK_SLOW);
+            case ISSUE_END_OF_MEDIA: return new IssueInfo(ISSUE_END_OF_MEDIA, LED_RED, BLINK_SLOW);
+            case ISSUE_FEED_ERROR: return new IssueInfo(ISSUE_FEED_ERROR, LED_RED, BLINK_SLOW);
+            case ISSUE_CUTTER_JAM: return new IssueInfo(ISSUE_CUTTER_JAM, LED_RED, BLINK_SLOW);
+            case ISSUE_PAPER_JAM: return new IssueInfo(ISSUE_PAPER_JAM, LED_RED, BLINK_SLOW);
+            case ISSUE_COMM_BUFFER: return new IssueInfo(ISSUE_COMM_BUFFER, LED_RED, BLINK_SLOW);
+            case ISSUE_SYSTEM_FAULT: return new IssueInfo(ISSUE_SYSTEM_FAULT, LED_RED, BLINK_FAST);
+            case ISSUE_PRINTER_ERROR: return new IssueInfo(ISSUE_PRINTER_ERROR, LED_RED, BLINK_SLOW);
+            case ISSUE_NONE:
+            default: return new IssueInfo(ISSUE_NONE, LED_GREEN, BLINK_STEADY);
+        }
+    }
+
+    /** Classifies live printer telemetry using typed {@code issueCode} first, with raw string fallback. */
+    public static IssueInfo classifyIssue(boolean online, int issueCode, String rawErr,
+                                          int printerState, String stateReasons,
+                                          boolean mediaMismatch) {
+        if (!online) return issueForCode(ISSUE_OFFLINE);
+        if (issueCode != ISSUE_NONE && issueCode != ISSUE_PRINTING) {
+            return issueForCode(issueCode);
+        }
+        if (mediaMismatch) return issueForCode(ISSUE_SIZE_MISMATCH);
+        if (issueCode == ISSUE_PRINTING) return issueForCode(ISSUE_PRINTING);
+        return classifyIssue(true, rawErr, printerState, stateReasons, false);
+    }
+
+    /** Classifies live printer telemetry into the matching physical Brother QL LED indicator and issue code. */
+    public static IssueInfo classifyIssue(boolean online, String rawErr, int printerState,
+                                          String stateReasons, boolean mediaMismatch) {
+        String errL = rawErr != null ? rawErr.toLowerCase(Locale.US) : "";
+        String rsnL = stateReasons != null ? stateReasons.toLowerCase(Locale.US) : "";
+
+        if (!online || errL.contains("offline") || errL.contains("unreachable")
+                || errL.contains("turned off")) {
+            return new IssueInfo(ISSUE_OFFLINE, LED_ORANGE, BLINK_STEADY);
+        }
+        if (errL.contains("cover") || rsnL.contains("cover-open") || rsnL.contains("door-open")) {
+            return new IssueInfo(ISSUE_COVER_OPEN, LED_ORANGE, BLINK_STEADY);
+        }
+        if (errL.contains("cool") || errL.contains("overheat") || errL.contains("too hot")
+                || rsnL.contains("cool") || rsnL.contains("over-temp")) {
+            return new IssueInfo(ISSUE_COOLING, LED_ORANGE, BLINK_SLOW);
+        }
+        if (errL.contains("fan error") || errL.contains("high-voltage")) {
+            return new IssueInfo(ISSUE_SYSTEM_FAULT, LED_RED, BLINK_FAST);
+        }
+        if (errL.contains("cutter") || rsnL.contains("cutter")) {
+            return new IssueInfo(ISSUE_CUTTER_JAM, LED_RED, BLINK_SLOW);
+        }
+        if (errL.contains("jam") || rsnL.contains("jam")) {
+            return new IssueInfo(ISSUE_PAPER_JAM, LED_RED, BLINK_SLOW);
+        }
+        if (errL.contains("cannot be fed") || errL.contains("cannot feed") || errL.contains("feed error")) {
+            return new IssueInfo(ISSUE_FEED_ERROR, LED_RED, BLINK_SLOW);
+        }
+        if (errL.contains("end of media")) {
+            return new IssueInfo(ISSUE_END_OF_MEDIA, LED_RED, BLINK_SLOW);
+        }
+        if (errL.contains("no media") || errL.contains("empty")
+                || rsnL.contains("media-empty") || rsnL.contains("media-needed")) {
+            return new IssueInfo(ISSUE_NO_MEDIA, LED_RED, BLINK_SLOW);
+        }
+        if (mediaMismatch || errL.contains("wrong media") || errL.contains("replace media")
+                || errL.contains("unsupported") || rsnL.contains("wrong-media")) {
+            return new IssueInfo(ISSUE_SIZE_MISMATCH, LED_RED, BLINK_SLOW);
+        }
+        if (errL.contains("buffer") || errL.contains("communication") || errL.contains("transmission")
+                || rsnL.contains("spool-area-full")) {
+            return new IssueInfo(ISSUE_COMM_BUFFER, LED_RED, BLINK_SLOW);
+        }
+        if (errL.equals("printer busy") || (errL.isEmpty() && printerState == 4)) {
+            return new IssueInfo(ISSUE_PRINTING, LED_GREEN, BLINK_SLOW);
+        }
+        if (!errL.isEmpty() || printerState == 5 || rsnL.contains("error")) {
+            return new IssueInfo(ISSUE_PRINTER_ERROR, LED_RED, BLINK_SLOW);
+        }
+        return new IssueInfo(ISSUE_NONE, LED_GREEN, BLINK_STEADY);
+    }
+
+    /** Resolved 300-dpi print head and printable-area geometry for a model + media combination. */
+    public static final class TargetGeometry {
+        public final int devicePx;
+        public final int printablePx;
+        public final int rightMargin;
+        public final int fixedRows;
+        public final boolean dieCut;
+        public final int rollMm;
+        public final DieCutSpec spec;
+
+        TargetGeometry(int devicePx, int printablePx, int rightMargin, int fixedRows,
+                       boolean dieCut, int rollMm, DieCutSpec spec) {
+            this.devicePx = devicePx;
+            this.printablePx = printablePx;
+            this.rightMargin = rightMargin;
+            this.fixedRows = fixedRows;
+            this.dieCut = dieCut;
+            this.rollMm = rollMm;
+            this.spec = spec;
+        }
+    }
+
+    /** Resolves device width, printable pixels, right margin, and fixed rows in one place. */
+    public static TargetGeometry resolveGeometry(String model, boolean dieCut,
+                                                 DieCutSpec spec, int rollMm) {
+        int[] mp = modelParams(model);
+        int devicePx = mp[0] * 8;
+        int[] roll = rollParams(rollMm);
+        DieCutSpec effSpec = dieCut ? (spec != null ? spec : lookupDieCut(null)) : null;
+        int printablePx = dieCut ? effSpec.printablePx : roll[1];
+        int rightMargin = dieCut ? effSpec.rightMargin(mp[1]) : (roll[2] + mp[1]);
+        printablePx = Math.min(printablePx, Math.max(8, devicePx - rightMargin));
+        int fixedRows = dieCut ? effSpec.rows : 0;
+        return new TargetGeometry(devicePx, printablePx, rightMargin, fixedRows,
+                dieCut, rollMm, effSpec);
     }
 
     // ------------------------------------------------------------------ //
@@ -1250,23 +2152,42 @@ public final class BrotherRaster {
         return detectOptimalHalftone(lum, w, h) == HALFTONE_SHARP;
     }
 
-    /** Thermal dot-gain compensation LUT (gamma = 1.55) to prevent 300-dpi heated dots from crushing mid-tones. */
-    private static final int[] PHOTO_GAMMA_LUT = new int[256];
-    static {
-        for (int i = 0; i < 256; i++) {
-            PHOTO_GAMMA_LUT[i] = Math.min(255, Math.max(0,
-                    (int) Math.round(255.0 * Math.pow(i / 255.0, 1.0 / 1.55))));
+    /** Immutable, thread-safe photo dithering tuning parameters (gamma, sharpening, auto-contrast). */
+    public static final class HalftoneTuning {
+        public static final double DEFAULT_GAMMA = 1.55;
+        public static final int DEFAULT_SHARPEN_PCT = 25;
+        public static final boolean DEFAULT_AUTO_CONTRAST = true;
+        public static final HalftoneTuning DEFAULT =
+                new HalftoneTuning(DEFAULT_GAMMA, DEFAULT_SHARPEN_PCT, DEFAULT_AUTO_CONTRAST);
+
+        public final double gamma;
+        public final int sharpenPct;
+        public final boolean autoContrast;
+        final int[] gammaLut;
+
+        public HalftoneTuning(double gamma, int sharpenPct, boolean autoContrast) {
+            this.gamma = Math.max(0.80, Math.min(2.40, gamma));
+            this.sharpenPct = Math.max(0, Math.min(100, sharpenPct));
+            this.autoContrast = autoContrast;
+            this.gammaLut = new int[256];
+            double inv = 1.0 / this.gamma;
+            for (int i = 0; i < 256; i++) {
+                this.gammaLut[i] = Math.min(255, Math.max(0,
+                        (int) Math.round(255.0 * Math.pow(i / 255.0, inv))));
+            }
         }
     }
 
     /**
      * Enhances photo dynamic range for direct thermal printing:
-     *   1. Percentile auto-contrast stretch (p01..p99 -> 0..255) on low-contrast / dim photos
-     *   2. Subtle 4-neighbor unsharp micro-contrast so 300-dpi details stay crisp
-     *   3. Thermal dot-gain gamma lift (1.55) + gentle user darkness adjustment
+     *   1. Optional percentile auto-contrast stretch (p01..p99 -> 0..255) on low-contrast / dim photos
+     *   2. Configurable 4-neighbor unsharp micro-contrast so 300-dpi details stay crisp
+     *   3. Configurable thermal dot-gain gamma lift (default 1.55) + gentle user darkness adjustment
      * Only touches photo pixels (all pixels when tileClass == null, else TILE_PHOTO tiles).
      */
-    private static void enhancePhotoTone(int[] work, byte[] tileClass, int w, int h, int thresholdByte) {
+    private static void enhancePhotoTone(int[] work, byte[] tileClass, int w, int h,
+                                         int thresholdByte, HalftoneTuning tuning) {
+        HalftoneTuning cfg = tuning != null ? tuning : HalftoneTuning.DEFAULT;
         int tw = (w + 15) >> 4;
         int[] hist = new int[256];
         long photoCount = 0;
@@ -1288,7 +2209,7 @@ public final class BrotherRaster {
         int p02 = percentileFromHist(hist, photoCount, 2);
         int p98 = percentileFromHist(hist, photoCount, 98);
         int p99 = percentileFromHist(hist, photoCount, 99);
-        boolean doStretch = (p98 - p02) >= 24 && (p02 > 10 || p98 < 245);
+        boolean doStretch = cfg.autoContrast && (p98 - p02) >= 24 && (p02 > 10 || p98 < 245);
         int blackPt = doStretch ? Math.max(0, p01) : 0;
         int whitePt = doStretch ? Math.min(255, p99) : 255;
         int span = Math.max(1, whitePt - blackPt);
@@ -1311,19 +2232,21 @@ public final class BrotherRaster {
             }
         }
 
-        // Step 2 & 3: subtle micro-contrast + thermal dot-gain gamma LUT + gentle user darkness offset
+        // Step 2 & 3: configurable micro-contrast + thermal dot-gain gamma LUT + gentle user darkness offset
         // Default threshold=70% -> thresholdByte=76 -> darknessBias=0
         int darknessBias = (thresholdByte - 76) / 4;
         if (darknessBias < -16) darknessBias = -16;
         else if (darknessBias > 16) darknessBias = 16;
 
+        int sharpPct = cfg.sharpenPct;
+        int[] lut = cfg.gammaLut;
         for (int y = 0; y < h; y++) {
             int rowOff = y * w;
             int tyRow = (y >> 4) * tw;
             for (int x = 0; x < w; x++) {
                 if (tileClass != null && tileClass[tyRow + (x >> 4)] != TILE_PHOTO) continue;
                 int v = stretched[rowOff + x];
-                if (x > 0 && x + 1 < w && y > 0 && y + 1 < h) {
+                if (sharpPct > 0 && x > 0 && x + 1 < w && y > 0 && y + 1 < h) {
                     boolean allPhoto = tileClass == null
                             || (tileClass[tyRow + ((x - 1) >> 4)] == TILE_PHOTO
                             && tileClass[tyRow + ((x + 1) >> 4)] == TILE_PHOTO
@@ -1332,12 +2255,12 @@ public final class BrotherRaster {
                     if (allPhoto) {
                         int avg4 = (stretched[rowOff + x - 1] + stretched[rowOff + x + 1]
                                 + stretched[rowOff - w + x] + stretched[rowOff + w + x]) >> 2;
-                        v = v + ((v - avg4) >> 2);
+                        v = v + ((v - avg4) * sharpPct) / 100;
                         if (v < 0) v = 0;
                         else if (v > 255) v = 255;
                     }
                 }
-                int mapped = PHOTO_GAMMA_LUT[v];
+                int mapped = lut[v];
                 if (mapped > 0 && mapped < 255 && darknessBias != 0) {
                     mapped += darknessBias;
                     if (mapped < 1) mapped = 1;
@@ -1405,17 +2328,28 @@ public final class BrotherRaster {
         }
     }
 
-    /** Full-image high-dynamic-range thermal photo dithering (auto-contrast + gamma 1.55 + serpentine FS). */
+    /** Full-image high-dynamic-range thermal photo dithering with default tuning (gamma 1.55). */
     public static byte[] packPhotoDither(int[] lum, int w, int h, int thresholdByte) {
+        return packPhotoDither(lum, w, h, thresholdByte, HalftoneTuning.DEFAULT);
+    }
+
+    /** Full-image high-dynamic-range thermal photo dithering with custom {@link HalftoneTuning}. */
+    public static byte[] packPhotoDither(int[] lum, int w, int h, int thresholdByte,
+                                         HalftoneTuning tuning) {
         if (lum == null || w <= 0 || h <= 0 || (w & 7) != 0 || lum.length < w * h) {
             throw new IllegalArgumentException("Invalid luminance buffer dimensions");
         }
         int[] work = new int[w * h];
         System.arraycopy(lum, 0, work, 0, w * h);
-        enhancePhotoTone(work, null, w, h, thresholdByte);
+        enhancePhotoTone(work, null, w, h, thresholdByte, tuning);
         byte[] out = new byte[h * (w / 8)];
         ditherPhotoSerpentine(work, null, w, h, out);
         return out;
+    }
+
+    /** Region-adaptive mixed-content thermal halftoning with default tuning. */
+    public static byte[] packAdaptive(int[] lum, int w, int h, int thresholdByte) {
+        return packAdaptive(lum, w, h, thresholdByte, HalftoneTuning.DEFAULT);
     }
 
     /**
@@ -1426,13 +2360,14 @@ public final class BrotherRaster {
      *   - Enhances Photo tiles (auto-contrast + thermal dot-gain gamma) and quantizes with
      *     masked serpentine Floyd-Steinberg error diffusion (full dynamic range, zero cross-bleed)
      */
-    public static byte[] packAdaptive(int[] lum, int w, int h, int thresholdByte) {
+    public static byte[] packAdaptive(int[] lum, int w, int h, int thresholdByte,
+                                      HalftoneTuning tuning) {
         if (lum == null || w <= 0 || h <= 0 || (w & 7) != 0 || lum.length < w * h) {
             throw new IllegalArgumentException("Invalid luminance buffer dimensions");
         }
         int detected = detectOptimalHalftone(lum, w, h);
         if (detected == HALFTONE_DITHER) {
-            return packPhotoDither(lum, w, h, thresholdByte);
+            return packPhotoDither(lum, w, h, thresholdByte, tuning);
         }
         int[] work = autoLevelPaper(lum, w, h);
         if (detected == HALFTONE_SHARP) {
@@ -1459,18 +2394,24 @@ public final class BrotherRaster {
         }
 
         // Pass 2: high-dynamic-range tone enhancement + masked serpentine Floyd-Steinberg on TILE_PHOTO
-        enhancePhotoTone(work, tileClass, w, h, thresholdByte);
+        enhancePhotoTone(work, tileClass, w, h, thresholdByte, tuning);
         ditherPhotoSerpentine(work, tileClass, w, h, out);
         return out;
     }
 
     /** Packs grayscale luminance using {@link #HALFTONE_AUTO}, {@link #HALFTONE_SHARP}, or {@link #HALFTONE_DITHER}. */
     public static byte[] packHalftone(int[] lum, int w, int h, int thresholdByte, int halftoneMode) {
+        return packHalftone(lum, w, h, thresholdByte, halftoneMode, HalftoneTuning.DEFAULT);
+    }
+
+    /** Packs grayscale luminance with custom {@link HalftoneTuning}. */
+    public static byte[] packHalftone(int[] lum, int w, int h, int thresholdByte,
+                                      int halftoneMode, HalftoneTuning tuning) {
         if (halftoneMode == HALFTONE_SHARP) {
             return packLuminance(autoLevelPaper(lum, w, h), w, h, thresholdByte, false);
         }
-        if (halftoneMode == HALFTONE_DITHER) return packPhotoDither(lum, w, h, thresholdByte);
-        return packAdaptive(lum, w, h, thresholdByte);
+        if (halftoneMode == HALFTONE_DITHER) return packPhotoDither(lum, w, h, thresholdByte, tuning);
+        return packAdaptive(lum, w, h, thresholdByte, tuning);
     }
 
     /** Describes the detected regions for user feedback in preview/logs. */
@@ -1493,6 +2434,12 @@ public final class BrotherRaster {
      */
     public static byte[][] packTwoColor(int[] argb, int w, int h,
                                         int thresholdByte, int halftoneMode) {
+        return packTwoColor(argb, w, h, thresholdByte, halftoneMode, HalftoneTuning.DEFAULT);
+    }
+
+    public static byte[][] packTwoColor(int[] argb, int w, int h,
+                                        int thresholdByte, int halftoneMode,
+                                        HalftoneTuning tuning) {
         if (argb == null || w <= 0 || h <= 0 || (w & 7) != 0 || argb.length < w * h) {
             throw new IllegalArgumentException("Invalid ARGB buffer dimensions");
         }
@@ -1516,7 +2463,7 @@ public final class BrotherRaster {
                 }
             }
         }
-        byte[] blackOut = packHalftone(blackLum, w, h, thresholdByte, halftoneMode);
+        byte[] blackOut = packHalftone(blackLum, w, h, thresholdByte, halftoneMode, tuning);
         return new byte[][]{blackOut, redOut};
     }
 
@@ -1649,11 +2596,21 @@ public final class BrotherRaster {
         return argb;
     }
 
+    /** Returns the shrunk percentage (1..64) when wide content is heavily shrunk on a narrow roll, or 0. */
+    public static int computeShrinkPercent(float contentW, float contentH, float scale,
+                                           int rollMm, boolean dieCut) {
+        if (!dieCut && rollMm <= 62 && Math.min(contentW, contentH) >= 900f && scale < 0.65f) {
+            return Math.max(1, Math.round(scale * 100f));
+        }
+        return 0;
+    }
+
     /** Warns when wide content (e.g. 4x6 shipping label) is heavily shrunk onto a narrow roll. */
     public static String checkShrinkWarning(float contentW, float contentH, float scale,
                                             int rollMm, boolean dieCut) {
-        if (!dieCut && rollMm <= 62 && Math.min(contentW, contentH) >= 900f && scale < 0.65f) {
-            return "Scaled to " + Math.round(scale * 100f) + "% on " + rollMm
+        int pct = computeShrinkPercent(contentW, contentH, scale, rollMm, dieCut);
+        if (pct > 0) {
+            return "Scaled to " + pct + "% on " + rollMm
                     + " mm roll \u2014 small barcodes may be hard to scan";
         }
         return null;
@@ -1735,7 +2692,7 @@ public final class BrotherRaster {
             }
         }
         return encodeCore(pages, null, rows, model, 0x0B, spec.tapeMm, spec.lenMm,
-                0, cutMode, hq, spec.rows);
+                spec.feedMargin, cutMode, hq, spec.rows);
     }
 
     /**

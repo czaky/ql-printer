@@ -3,17 +3,21 @@ package org.qlprint;
 import android.app.Activity;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.graphics.Typeface;
 import android.os.Bundle;
 import android.print.PrintJobInfo;
 import android.print.PrinterInfo;
 import android.printservice.PrintService;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.AdapterView;
 import android.widget.CompoundButton;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.Spinner;
 import android.widget.TextView;
+
+import java.util.Locale;
 
 /**
  * Native Android Print Sheet "More options" activity
@@ -28,7 +32,12 @@ public class PrintOptionsActivity extends Activity {
     private boolean optAutoCrop;
     private boolean optAutoLength;
     private boolean optSplitMulti;
+    private int optThresholdPct;
+    private int optGammaX100;
     private Spinner halftoneSpin;
+    private LinearLayout gammaBox;
+    private TextView gammaValText;
+    private TextView darknessValText;
     private Spinner cutSpin;
     private Spinner rotSpin;
     private Spinner fitSpin;
@@ -52,6 +61,8 @@ public class PrintOptionsActivity extends Activity {
         int cutMode = QlPrintService.readDefaultCutMode(p);
         int rotMode = Rasterizer.ROTATE_AUTO;
         int fitMode = BrotherRaster.FIT_BOTH;
+        optThresholdPct = PrinterStore.readThresholdPct(p);
+        optGammaX100 = PrinterStore.readPhotoGammaX100(p);
 
         if (incomingJob != null) {
             if (incomingJob.hasAdvancedOption(QlPrintService.OPT_AUTO_CROP)) {
@@ -65,9 +76,6 @@ public class PrintOptionsActivity extends Activity {
             }
             if (incomingJob.hasAdvancedOption(QlPrintService.OPT_HALFTONE)) {
                 halftoneMode = incomingJob.getAdvancedIntOption(QlPrintService.OPT_HALFTONE);
-            } else if (incomingJob.hasAdvancedOption(QlPrintService.OPT_DITHER)) {
-                halftoneMode = incomingJob.getAdvancedIntOption(QlPrintService.OPT_DITHER) != 0
-                        ? BrotherRaster.HALFTONE_DITHER : BrotherRaster.HALFTONE_SHARP;
             }
             if (incomingJob.hasAdvancedOption(QlPrintService.OPT_CUT_MODE)) {
                 cutMode = incomingJob.getAdvancedIntOption(QlPrintService.OPT_CUT_MODE);
@@ -77,6 +85,14 @@ public class PrintOptionsActivity extends Activity {
             }
             if (incomingJob.hasAdvancedOption(QlPrintService.OPT_FIT_MODE)) {
                 fitMode = incomingJob.getAdvancedIntOption(QlPrintService.OPT_FIT_MODE);
+            }
+            if (incomingJob.hasAdvancedOption(QlPrintService.OPT_THRESHOLD)) {
+                optThresholdPct = Math.max(10, Math.min(95,
+                        incomingJob.getAdvancedIntOption(QlPrintService.OPT_THRESHOLD)));
+            }
+            if (incomingJob.hasAdvancedOption(QlPrintService.OPT_GAMMA_X100)) {
+                optGammaX100 = Math.max(80, Math.min(240,
+                        incomingJob.getAdvancedIntOption(QlPrintService.OPT_GAMMA_X100)));
             }
         }
 
@@ -100,13 +116,31 @@ public class PrintOptionsActivity extends Activity {
             if (entry != null) {
                 isDieCut = entry.effectiveIsDieCut();
                 LinearLayout mediaCard = UiHelper.card(this);
-                mediaCard.addView(UiHelper.sectionTitle(this, getString(R.string.target_printer_media_section)));
-                mediaCard.addView(UiHelper.bodyText(this,
-                        entry.displayTitle() + " \u2022 " + entry.effectiveMediaSummary(this), false));
-                if (entry.lastError != null && !entry.lastError.isEmpty()) {
-                    mediaCard.addView(UiHelper.pill(this,
-                            "\u25B2 " + UiHelper.localizeError(this, entry.lastError, false),
-                            R.drawable.bg_pill_warn, R.color.status_warn_fg));
+                BrotherRaster.IssueInfo issue = entry.classifyIssue();
+                TextView statusPill = UiHelper.pill(this, "", R.drawable.bg_pill_ok, R.color.status_ok_fg);
+                UiHelper.applyStatusPill(this, statusPill, issue, null);
+                TextView mTitle = UiHelper.sectionTitle(this, getString(R.string.target_printer_media_section));
+                mTitle.setPadding(0, 0, 0, 0);
+                mediaCard.addView(UiHelper.headerWithAction(this, mTitle, statusPill));
+                TextView subTv = UiHelper.bodyText(this,
+                        entry.displayTitle() + " \u2022 " + entry.effectiveMediaSummary(this), false);
+                subTv.setPadding(0, UiHelper.dp(this, 4), 0, 0);
+                mediaCard.addView(subTv);
+                if (issue.isErrorOrWarning()) {
+                    TextView banner = new TextView(this);
+                    banner.setText(UiHelper.formatIssue(this, issue, true));
+                    banner.setTextSize(12);
+                    banner.setTypeface(null, Typeface.BOLD);
+                    banner.setTextColor(UiHelper.color(this, UiHelper.ledFgColorRes(issue.ledColor)));
+                    banner.setBackgroundResource(issue.ledColor == BrotherRaster.LED_RED
+                            ? R.drawable.bg_banner_err : R.drawable.bg_banner_warn);
+                    int bpH = UiHelper.dp(this, 10);
+                    int bpV = UiHelper.dp(this, 7);
+                    banner.setPadding(bpH, bpV, bpH, bpV);
+                    LinearLayout.LayoutParams blp2 = new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                    blp2.topMargin = UiHelper.dp(this, 6);
+                    mediaCard.addView(banner, blp2);
                 }
                 root.addView(mediaCard);
             }
@@ -147,6 +181,67 @@ public class PrintOptionsActivity extends Activity {
         halftoneSpin = UiHelper.addLabeledSpinner(this, optCard,
                 getString(R.string.lbl_graphics_mode),
                 getResources().getStringArray(R.array.halftone_modes), halftoneMode);
+
+        gammaBox = new LinearLayout(this);
+        gammaBox.setOrientation(LinearLayout.VERTICAL);
+        TextView[] gammaOut = new TextView[1];
+        gammaBox.addView(UiHelper.stepperRow(this, getString(R.string.lbl_photo_gamma_short),
+                String.format(Locale.US, "%.2f", optGammaX100 / 100.0),
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        if (optGammaX100 > 80) {
+                            optGammaX100 = Math.max(80, optGammaX100 - 5);
+                            gammaValText.setText(String.format(Locale.US, "%.2f", optGammaX100 / 100.0));
+                        }
+                    }
+                },
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        if (optGammaX100 < 240) {
+                            optGammaX100 = Math.min(240, optGammaX100 + 5);
+                            gammaValText.setText(String.format(Locale.US, "%.2f", optGammaX100 / 100.0));
+                        }
+                    }
+                }, gammaOut));
+        gammaValText = gammaOut[0];
+        gammaBox.setVisibility(halftoneMode == BrotherRaster.HALFTONE_SHARP ? View.GONE : View.VISIBLE);
+        optCard.addView(gammaBox);
+
+        halftoneSpin.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            @Override
+            public void onItemSelected(AdapterView<?> parent, View view, int pos, long id) {
+                gammaBox.setVisibility(pos == BrotherRaster.HALFTONE_SHARP ? View.GONE : View.VISIBLE);
+            }
+            @Override public void onNothingSelected(AdapterView<?> parent) {}
+        });
+
+        TextView[] darkOut = new TextView[1];
+        optCard.addView(UiHelper.stepperRow(this, getString(R.string.lbl_darkness_short),
+                optThresholdPct + "%",
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        if (optThresholdPct > 10) {
+                            optThresholdPct = Math.max(10, optThresholdPct - 5);
+                            darknessValText.setText(optThresholdPct + "%");
+                        }
+                    }
+                },
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        if (optThresholdPct < 95) {
+                            optThresholdPct = Math.min(95, optThresholdPct + 5);
+                            darknessValText.setText(optThresholdPct + "%");
+                        }
+                    }
+                }, darkOut));
+        darknessValText = darkOut[0];
+
+        optCard.addView(UiHelper.divider(this));
+
         if (isDieCut) {
             fitSpin = UiHelper.addLabeledSpinner(this, optCard,
                     getString(R.string.lbl_fit_mode),
@@ -190,6 +285,8 @@ public class PrintOptionsActivity extends Activity {
         b.putAdvancedOption(QlPrintService.OPT_HALFTONE, halftoneSpin.getSelectedItemPosition());
         b.putAdvancedOption(QlPrintService.OPT_CUT_MODE, cutSpin.getSelectedItemPosition());
         b.putAdvancedOption(QlPrintService.OPT_ROTATE, rotSpin.getSelectedItemPosition());
+        b.putAdvancedOption(QlPrintService.OPT_THRESHOLD, optThresholdPct);
+        b.putAdvancedOption(QlPrintService.OPT_GAMMA_X100, optGammaX100);
         if (fitSpin != null) {
             b.putAdvancedOption(QlPrintService.OPT_FIT_MODE, fitSpin.getSelectedItemPosition());
         }

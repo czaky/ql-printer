@@ -43,21 +43,18 @@ public final class Rasterizer {
         public final int rows;
         public final String info;
         public final String warning;
+        public final int shrinkPct;
+        public final boolean autoUnstretched;
 
-        PageRaster(byte[] data, int rows, String info) {
-            this(data, null, rows, info, null);
-        }
-
-        PageRaster(byte[] data, int rows, String info, String warning) {
-            this(data, null, rows, info, warning);
-        }
-
-        PageRaster(byte[] data, byte[] redData, int rows, String info, String warning) {
+        PageRaster(byte[] data, byte[] redData, int rows, String info, String warning,
+                   int shrinkPct, boolean autoUnstretched) {
             this.data = data;
             this.redData = redData;
             this.rows = rows;
             this.info = info;
             this.warning = warning;
+            this.shrinkPct = shrinkPct;
+            this.autoUnstretched = autoUnstretched;
         }
     }
 
@@ -70,6 +67,12 @@ public final class Rasterizer {
     private static final int CROP_GAP_PX = 150;
     private static final int CROP_MARGIN_PX = 24;
     private static final int CROP_MIN_INK = 5;
+
+    /** Converts a crop margin in millimeters (0..10 mm) to 300-dpi pixels (2 mm = 24 px). */
+    public static int cropMarginMmToPx(int marginMm) {
+        int clamped = Math.max(0, Math.min(10, marginMm));
+        return Math.round(clamped * 300f / 25.4f);
+    }
 
     private static final float RENDER_SCALE = 300f / 72f;
 
@@ -109,26 +112,37 @@ public final class Rasterizer {
         return (maxX < 0) ? null : new int[]{minX, maxX};
     }
 
-    private static int[] cropRectForRows(Bitmap bmp, int y0, int y1, boolean rejectFullPage) {
+    private static int[] cropRectForRows(Bitmap bmp, int y0, int y1, boolean rejectFullPage, int marginPx) {
         int[] xe = xExtent(bmp, y0, y1);
         if (xe == null) return null;
         int w = bmp.getWidth();
         int h = bmp.getHeight();
-        int cx0 = Math.max(0, xe[0] - CROP_MARGIN_PX);
-        int cx1 = Math.min(w - 1, xe[1] + CROP_MARGIN_PX);
-        int cy0 = Math.max(0, y0 - CROP_MARGIN_PX);
-        int cy1 = Math.min(h - 1, y1 + CROP_MARGIN_PX);
+        int m = Math.max(0, marginPx);
+        int cx0 = Math.max(0, xe[0] - m);
+        int cx1 = Math.min(w - 1, xe[1] + m);
+        int cy0 = Math.max(0, y0 - m);
+        int cy1 = Math.min(h - 1, y1 + m);
         if (rejectFullPage && cx0 == 0 && cy0 == 0 && cx1 >= w - 1 && cy1 >= h - 1) return null;
         return new int[]{cx0, cy0, cx1, cy1};
     }
 
-    /** Determines automatic crop bounds: densest content block plus margin, or null. */
+    /** Determines automatic crop bounds: densest content block plus default 2 mm margin, or null. */
     public static int[] detectCrop(Bitmap page300) {
+        return detectCrop(page300, CROP_MARGIN_PX);
+    }
+
+    /** Determines automatic crop bounds with an explicit pixel margin. */
+    public static int[] detectCrop(Bitmap page300, int marginPx) {
         long[] rowInk = rowInkProfile(page300);
         int[] blocks = BrotherRaster.computeBlocks(rowInk, CROP_GAP_PX);
         if (blocks.length == 0) return null;
         int bi = BrotherRaster.densestBlock(rowInk, blocks);
-        return bi < 0 ? null : cropRectForRows(page300, blocks[2 * bi], blocks[2 * bi + 1], true);
+        return bi < 0 ? null : cropRectForRows(page300, blocks[2 * bi], blocks[2 * bi + 1], true, marginPx);
+    }
+
+    /** Detects multiple substantial label blocks stacked vertically with default 2 mm margin. */
+    public static List<int[]> detectMultiCrops(Bitmap page300) {
+        return detectMultiCrops(page300, CROP_MARGIN_PX);
     }
 
     /**
@@ -136,7 +150,7 @@ public final class Rasterizer {
      * (e.g. 2-up / 4-up A4 shipping or FBA label sheets).
      * Reuses the single rowInk pass when falling back to the densest single block.
      */
-    public static List<int[]> detectMultiCrops(Bitmap page300) {
+    public static List<int[]> detectMultiCrops(Bitmap page300, int marginPx) {
         List<int[]> crops = new ArrayList<>();
         long[] rowInk = rowInkProfile(page300);
         int[] blocks = BrotherRaster.computeBlocks(rowInk, CROP_GAP_PX);
@@ -144,7 +158,7 @@ public final class Rasterizer {
         int[] sig = BrotherRaster.significantBlocks(rowInk, blocks, 180, 0.20);
         if (sig.length >= 4) {
             for (int i = 0; 2 * i + 1 < sig.length; i++) {
-                int[] rect = cropRectForRows(page300, sig[2 * i], sig[2 * i + 1], false);
+                int[] rect = cropRectForRows(page300, sig[2 * i], sig[2 * i + 1], false, marginPx);
                 if (rect != null) crops.add(rect);
             }
             if (crops.size() >= 2) return crops;
@@ -152,7 +166,7 @@ public final class Rasterizer {
         }
         int bi = BrotherRaster.densestBlock(rowInk, blocks);
         if (bi >= 0) {
-            int[] single = cropRectForRows(page300, blocks[2 * bi], blocks[2 * bi + 1], true);
+            int[] single = cropRectForRows(page300, blocks[2 * bi], blocks[2 * bi + 1], true, marginPx);
             if (single != null) crops.add(single);
         }
         return crops;
@@ -168,20 +182,6 @@ public final class Rasterizer {
         m.setScale(RENDER_SCALE, RENDER_SCALE);
         page.render(bmp, null, m, PdfRenderer.Page.RENDER_MODE_FOR_PRINT);
         return bmp;
-    }
-
-    /**
-     * Generalized renderer for any source bitmap (PDF page or shared image).
-     * Does NOT recycle {@code src}; caller retains ownership.
-     */
-    public static PageRaster renderBitmap(Bitmap src, int devicePx, int printablePx,
-                                          int rightMargin, int targetRows, int fixedRows,
-                                          boolean dieCut, int thresholdByte,
-                                          boolean autoLength, boolean autoCrop,
-                                          boolean dither, int rotationMode, int rollMm) {
-        int mode = dither ? BrotherRaster.HALFTONE_DITHER : BrotherRaster.HALFTONE_SHARP;
-        return renderBitmap(src, devicePx, printablePx, rightMargin, targetRows, fixedRows,
-                dieCut, thresholdByte, autoLength, autoCrop, mode, rotationMode, rollMm, false);
     }
 
     /**
@@ -205,10 +205,22 @@ public final class Rasterizer {
                                           boolean autoLength, boolean autoCrop,
                                           int halftoneMode, int rotationMode, int rollMm,
                                           boolean twoColor, int fitMode) {
-        int[] crop = autoCrop ? detectCrop(src) : null;
+        return renderBitmap(src, devicePx, printablePx, rightMargin, targetRows, fixedRows,
+                dieCut, thresholdByte, autoLength, autoCrop, halftoneMode, rotationMode,
+                rollMm, twoColor, fitMode, CROP_MARGIN_PX, BrotherRaster.HalftoneTuning.DEFAULT);
+    }
+
+    public static PageRaster renderBitmap(Bitmap src, int devicePx, int printablePx,
+                                          int rightMargin, int targetRows, int fixedRows,
+                                          boolean dieCut, int thresholdByte,
+                                          boolean autoLength, boolean autoCrop,
+                                          int halftoneMode, int rotationMode, int rollMm,
+                                          boolean twoColor, int fitMode, int cropMarginPx,
+                                          BrotherRaster.HalftoneTuning tuning) {
+        int[] crop = autoCrop ? detectCrop(src, cropMarginPx) : null;
         return renderBitmapWithCrop(src, crop, devicePx, printablePx, rightMargin, targetRows,
                 fixedRows, dieCut, thresholdByte, autoLength, halftoneMode, rotationMode,
-                rollMm, twoColor, fitMode);
+                rollMm, twoColor, fitMode, tuning);
     }
 
     /**
@@ -224,7 +236,8 @@ public final class Rasterizer {
                                                      boolean twoColor) {
         return renderBitmapMulti(src, devicePx, printablePx, rightMargin, targetRows, fixedRows,
                 dieCut, thresholdByte, autoLength, autoCrop, splitMulti, halftoneMode,
-                rotationMode, rollMm, twoColor, BrotherRaster.FIT_BOTH);
+                rotationMode, rollMm, twoColor, BrotherRaster.FIT_BOTH,
+                CROP_MARGIN_PX, BrotherRaster.HalftoneTuning.DEFAULT);
     }
 
     public static List<PageRaster> renderBitmapMulti(Bitmap src, int devicePx, int printablePx,
@@ -234,26 +247,41 @@ public final class Rasterizer {
                                                      boolean splitMulti, int halftoneMode,
                                                      int rotationMode, int rollMm,
                                                      boolean twoColor, int fitMode) {
+        return renderBitmapMulti(src, devicePx, printablePx, rightMargin, targetRows, fixedRows,
+                dieCut, thresholdByte, autoLength, autoCrop, splitMulti, halftoneMode,
+                rotationMode, rollMm, twoColor, fitMode,
+                CROP_MARGIN_PX, BrotherRaster.HalftoneTuning.DEFAULT);
+    }
+
+    public static List<PageRaster> renderBitmapMulti(Bitmap src, int devicePx, int printablePx,
+                                                     int rightMargin, int targetRows, int fixedRows,
+                                                     boolean dieCut, int thresholdByte,
+                                                     boolean autoLength, boolean autoCrop,
+                                                     boolean splitMulti, int halftoneMode,
+                                                     int rotationMode, int rollMm,
+                                                     boolean twoColor, int fitMode,
+                                                     int cropMarginPx,
+                                                     BrotherRaster.HalftoneTuning tuning) {
         List<PageRaster> out = new ArrayList<>();
         if (autoCrop && splitMulti) {
-            List<int[]> crops = detectMultiCrops(src);
+            List<int[]> crops = detectMultiCrops(src, cropMarginPx);
             if (crops.size() >= 2) {
                 for (int[] crop : crops) {
                     out.add(renderBitmapWithCrop(src, crop, devicePx, printablePx, rightMargin,
                             targetRows, fixedRows, dieCut, thresholdByte, autoLength,
-                            halftoneMode, rotationMode, rollMm, twoColor, fitMode));
+                            halftoneMode, rotationMode, rollMm, twoColor, fitMode, tuning));
                 }
                 return out;
             }
             int[] single = crops.isEmpty() ? null : crops.get(0);
             out.add(renderBitmapWithCrop(src, single, devicePx, printablePx, rightMargin,
                     targetRows, fixedRows, dieCut, thresholdByte, autoLength,
-                    halftoneMode, rotationMode, rollMm, twoColor, fitMode));
+                    halftoneMode, rotationMode, rollMm, twoColor, fitMode, tuning));
             return out;
         }
         out.add(renderBitmap(src, devicePx, printablePx, rightMargin, targetRows, fixedRows,
                 dieCut, thresholdByte, autoLength, autoCrop, halftoneMode, rotationMode,
-                rollMm, twoColor, fitMode));
+                rollMm, twoColor, fitMode, cropMarginPx, tuning));
         return out;
     }
 
@@ -263,11 +291,14 @@ public final class Rasterizer {
                                                    boolean dieCut, int thresholdByte,
                                                    boolean autoLength, int halftoneMode,
                                                    int rotationMode, int rollMm,
-                                                   boolean twoColor, int fitMode) {
+                                                   boolean twoColor, int fitMode,
+                                                   BrotherRaster.HalftoneTuning tuning) {
         float cw = (crop != null) ? crop[2] - crop[0] + 1 : src.getWidth();
         float ch = (crop != null) ? crop[3] - crop[1] + 1 : src.getHeight();
 
         int rotDeg;
+        int effFitMode = fitMode;
+        boolean autoUnstretched = false;
         if (rotationMode == ROTATE_PORTRAIT) {
             rotDeg = 0;
         } else if (rotationMode == ROTATE_LANDSCAPE) {
@@ -279,6 +310,19 @@ public final class Rasterizer {
         } else {
             float areaH = dieCut ? fixedRows : (autoLength ? MAX_ROWS : targetRows);
             rotDeg = BrotherRaster.shouldRotateToFill(cw, ch, printablePx, areaH) ? 90 : 0;
+            if (fitMode == BrotherRaster.FIT_BOTH) {
+                int[] cDims = new int[2];
+                int[] cropLum = subsampleCropLuminance(src, crop, 900, cDims);
+                int probeTargetRows = dieCut ? fixedRows
+                        : (autoLength ? Math.round(printablePx * 1.5f) : targetRows);
+                BrotherRaster.AutoLayoutTransform tf = BrotherRaster.detectRotatedStretchedLabel(
+                        cropLum, cDims[0], cDims[1], printablePx, probeTargetRows, dieCut);
+                if (tf.detectedRotatedStretch) {
+                    rotDeg = tf.rotDeg;
+                    effFitMode = BrotherRaster.FIT_STRETCH;
+                    autoUnstretched = true;
+                }
+            }
         }
         boolean swapAxes = (rotDeg == 90 || rotDeg == 270);
         float wDim = swapAxes ? ch : cw;
@@ -288,17 +332,25 @@ public final class Rasterizer {
         float scaleY;
         int rows;
         if (dieCut) {
-            float[] sc = BrotherRaster.computeFixedFitScales(wDim, hDim, printablePx, fixedRows, fitMode);
+            float[] sc = BrotherRaster.computeFixedFitScales(wDim, hDim, printablePx, fixedRows, effFitMode);
             scaleX = sc[0];
             scaleY = sc[1];
             rows = fixedRows;
         } else if (autoLength) {
-            scaleX = printablePx / wDim;
-            scaleY = scaleX;
-            rows = Math.max(MIN_ROWS, Math.round(hDim * scaleX));
+            if (autoUnstretched) {
+                scaleX = printablePx / wDim;
+                float aspect = Math.max(cw, ch) / Math.max(1f, Math.min(cw, ch));
+                rows = Math.max(MIN_ROWS, Math.min(MAX_ROWS, Math.round(printablePx * aspect)));
+                scaleY = rows / hDim;
+            } else {
+                scaleX = printablePx / wDim;
+                scaleY = scaleX;
+                rows = Math.max(MIN_ROWS, Math.round(hDim * scaleX));
+            }
         } else {
             rows = Math.max(MIN_ROWS, Math.min(targetRows, MAX_ROWS));
-            float[] sc = BrotherRaster.computeFixedFitScales(wDim, hDim, printablePx, rows, BrotherRaster.FIT_BOTH);
+            float[] sc = BrotherRaster.computeFixedFitScales(wDim, hDim, printablePx, rows,
+                    autoUnstretched ? BrotherRaster.FIT_STRETCH : BrotherRaster.FIT_BOTH);
             scaleX = sc[0];
             scaleY = sc[1];
         }
@@ -306,18 +358,21 @@ public final class Rasterizer {
             throw new IllegalArgumentException("Label longer than 3 m");
         }
 
+        int shrinkPct = BrotherRaster.computeShrinkPercent(cw, ch, Math.min(scaleX, scaleY), rollMm, dieCut);
         String warning = BrotherRaster.checkShrinkWarning(cw, ch, Math.min(scaleX, scaleY), rollMm, dieCut);
         Bitmap dst = placeOnCanvas(src, crop, rotDeg, scaleX, scaleY, devicePx, printablePx,
                 rightMargin, rows);
         try {
             if (twoColor) {
-                byte[][] layers = packTwoColor(dst, thresholdByte, halftoneMode);
+                byte[][] layers = packTwoColor(dst, thresholdByte, halftoneMode, tuning);
                 return new PageRaster(layers[0], layers[1], rows,
-                        describe(crop, rotDeg, halftoneMode, true), warning);
+                        describe(crop, rotDeg, halftoneMode, true, autoUnstretched),
+                        warning, shrinkPct, autoUnstretched);
             }
-            byte[] data = packHalftone(dst, thresholdByte, halftoneMode);
+            byte[] data = packHalftone(dst, thresholdByte, halftoneMode, tuning);
             return new PageRaster(data, null, rows,
-                    describe(crop, rotDeg, halftoneMode, false), warning);
+                    describe(crop, rotDeg, halftoneMode, false, autoUnstretched),
+                    warning, shrinkPct, autoUnstretched);
         } finally {
             dst.recycle();
         }
@@ -345,54 +400,27 @@ public final class Rasterizer {
                                                    boolean splitMulti, int halftoneMode,
                                                    int rotationMode, int rollMm,
                                                    boolean twoColor, int fitMode) {
+        return renderPageMulti(page, devicePx, printablePx, rightMargin, targetRows, fixedRows,
+                dieCut, thresholdByte, autoLength, autoCrop, splitMulti, halftoneMode,
+                rotationMode, rollMm, twoColor, fitMode,
+                CROP_MARGIN_PX, BrotherRaster.HalftoneTuning.DEFAULT);
+    }
+
+    public static List<PageRaster> renderPageMulti(PdfRenderer.Page page, int devicePx,
+                                                   int printablePx, int rightMargin,
+                                                   int targetRows, int fixedRows,
+                                                   boolean dieCut, int thresholdByte,
+                                                   boolean autoLength, boolean autoCrop,
+                                                   boolean splitMulti, int halftoneMode,
+                                                   int rotationMode, int rollMm,
+                                                   boolean twoColor, int fitMode,
+                                                   int cropMarginPx,
+                                                   BrotherRaster.HalftoneTuning tuning) {
         Bitmap src = render300(page);
         try {
             return renderBitmapMulti(src, devicePx, printablePx, rightMargin, targetRows,
                     fixedRows, dieCut, thresholdByte, autoLength, autoCrop, splitMulti,
-                    halftoneMode, rotationMode, rollMm, twoColor, fitMode);
-        } finally {
-            src.recycle();
-        }
-    }
-
-    /** Renders a PDF page onto a continuous roll (default: sharp threshold, auto rotation). */
-    public static PageRaster renderPage(PdfRenderer.Page page, int devicePx, int printablePx,
-                                        int rightMargin, int targetRows, int thresholdByte,
-                                        boolean autoLength, boolean autoCrop) {
-        return renderPage(page, devicePx, printablePx, rightMargin, targetRows,
-                thresholdByte, autoLength, autoCrop, false, ROTATE_AUTO, 62);
-    }
-
-    /** Renders a PDF page onto a continuous roll with dithering, rotation, and shrink-check options. */
-    public static PageRaster renderPage(PdfRenderer.Page page, int devicePx, int printablePx,
-                                        int rightMargin, int targetRows, int thresholdByte,
-                                        boolean autoLength, boolean autoCrop,
-                                        boolean dither, int rotationMode, int rollMm) {
-        Bitmap src = render300(page);
-        try {
-            return renderBitmap(src, devicePx, printablePx, rightMargin, targetRows, 0,
-                    false, thresholdByte, autoLength, autoCrop, dither, rotationMode, rollMm);
-        } finally {
-            src.recycle();
-        }
-    }
-
-    /** Renders a PDF page onto a fixed die-cut label (default: sharp threshold, auto rotation). */
-    public static PageRaster renderFixed(PdfRenderer.Page page, int devicePx, int printablePx,
-                                         int printableRows, int rightMargin, int thresholdByte,
-                                         boolean autoCrop) {
-        return renderFixed(page, devicePx, printablePx, printableRows, rightMargin,
-                thresholdByte, autoCrop, false, ROTATE_AUTO);
-    }
-
-    /** Renders a PDF page onto a fixed die-cut label with dithering and rotation options. */
-    public static PageRaster renderFixed(PdfRenderer.Page page, int devicePx, int printablePx,
-                                         int printableRows, int rightMargin, int thresholdByte,
-                                         boolean autoCrop, boolean dither, int rotationMode) {
-        Bitmap src = render300(page);
-        try {
-            return renderBitmap(src, devicePx, printablePx, rightMargin, printableRows,
-                    printableRows, true, thresholdByte, false, autoCrop, dither, rotationMode, 0);
+                    halftoneMode, rotationMode, rollMm, twoColor, fitMode, cropMarginPx, tuning);
         } finally {
             src.recycle();
         }
@@ -429,7 +457,8 @@ public final class Rasterizer {
         return out;
     }
 
-    private static String describe(int[] crop, int rotDeg, int halftoneMode, boolean twoColor) {
+    private static String describe(int[] crop, int rotDeg, int halftoneMode,
+                                   boolean twoColor, boolean autoUnstretched) {
         StringBuilder sb = new StringBuilder();
         if (crop != null) {
             float w = (crop[2] - crop[0] + 1) / 300f * 25.4f;
@@ -440,6 +469,7 @@ public final class Rasterizer {
             sb.append("no crop");
         }
         if (rotDeg != 0) sb.append(", rotated ").append(rotDeg).append("\u00b0");
+        if (autoUnstretched) sb.append(", auto-unrotated + aspect-restored");
         if (halftoneMode == BrotherRaster.HALFTONE_AUTO) sb.append(", smart region B/W+dither");
         else if (halftoneMode == BrotherRaster.HALFTONE_DITHER) sb.append(", Atkinson dither");
         else sb.append(", sharp B/W");
@@ -489,6 +519,12 @@ public final class Rasterizer {
 
     /** Packs a full device-width bitmap using {@link BrotherRaster#HALFTONE_AUTO}, SHARP, or DITHER. */
     public static byte[] packHalftone(Bitmap bmp, int thresholdByte, int halftoneMode) {
+        return packHalftone(bmp, thresholdByte, halftoneMode, BrotherRaster.HalftoneTuning.DEFAULT);
+    }
+
+    /** Packs a full device-width bitmap with custom {@link BrotherRaster.HalftoneTuning}. */
+    public static byte[] packHalftone(Bitmap bmp, int thresholdByte, int halftoneMode,
+                                      BrotherRaster.HalftoneTuning tuning) {
         int w = bmp.getWidth(), h = bmp.getHeight();
         int[] lum = new int[w * h];
         int[] line = new int[w];
@@ -499,15 +535,46 @@ public final class Rasterizer {
                 lum[base + x] = lum(line[x]);
             }
         }
-        return BrotherRaster.packHalftone(lum, w, h, thresholdByte, halftoneMode);
+        return BrotherRaster.packHalftone(lum, w, h, thresholdByte, halftoneMode, tuning);
     }
 
     /** Packs a full device-width bitmap into [blackPacked, redPacked] layers for DK-22251. */
     public static byte[][] packTwoColor(Bitmap bmp, int thresholdByte, int halftoneMode) {
+        return packTwoColor(bmp, thresholdByte, halftoneMode, BrotherRaster.HalftoneTuning.DEFAULT);
+    }
+
+    /** Packs a full device-width bitmap into [blackPacked, redPacked] layers with custom tuning. */
+    public static byte[][] packTwoColor(Bitmap bmp, int thresholdByte, int halftoneMode,
+                                        BrotherRaster.HalftoneTuning tuning) {
         int w = bmp.getWidth(), h = bmp.getHeight();
         int[] argb = new int[w * h];
         bmp.getPixels(argb, 0, w, 0, 0, w, h);
-        return BrotherRaster.packTwoColor(argb, w, h, thresholdByte, halftoneMode);
+        return BrotherRaster.packTwoColor(argb, w, h, thresholdByte, halftoneMode, tuning);
+    }
+
+    private static int[] subsampleCropLuminance(Bitmap bmp, int[] crop, int maxDim, int[] outDims) {
+        int x0 = (crop != null) ? Math.max(0, crop[0]) : 0;
+        int y0 = (crop != null) ? Math.max(0, crop[1]) : 0;
+        int x1 = (crop != null) ? Math.min(bmp.getWidth() - 1, crop[2]) : bmp.getWidth() - 1;
+        int y1 = (crop != null) ? Math.min(bmp.getHeight() - 1, crop[3]) : bmp.getHeight() - 1;
+        int cw = Math.max(1, x1 - x0 + 1);
+        int ch = Math.max(1, y1 - y0 + 1);
+        int step = Math.max(1, (Math.max(cw, ch) + maxDim - 1) / maxDim);
+        int sw = Math.max(1, cw / step);
+        int sh = Math.max(1, ch / step);
+        int[] lum = new int[sw * sh];
+        int[] line = new int[cw];
+        for (int y = 0; y < sh; y++) {
+            int sy = Math.min(y1, y0 + y * step);
+            bmp.getPixels(line, 0, cw, x0, sy, cw, 1);
+            int base = y * sw;
+            for (int x = 0; x < sw; x++) {
+                lum[base + x] = lum(line[Math.min(cw - 1, x * step)]);
+            }
+        }
+        outDims[0] = sw;
+        outDims[1] = sh;
+        return lum;
     }
 
     private static int[] subsampleLuminance(Bitmap bmp, int[] outDims) {
@@ -530,28 +597,12 @@ public final class Rasterizer {
         return lum;
     }
 
-    /** Describes the detected regions (mixed / photo / sharp B/W) for a source bitmap. */
-    public static String describeHalftoneRegions(Bitmap bmp) {
-        if (bmp == null || bmp.isRecycled()) return "sharp B/W";
-        int[] dims = new int[2];
-        int[] lum = subsampleLuminance(bmp, dims);
-        return BrotherRaster.describeHalftoneRegions(lum, dims[0], dims[1]);
-    }
-
     /** Detects the optimal graphics mode: HALFTONE_SHARP, HALFTONE_DITHER, or HALFTONE_AUTO (mixed). */
     public static int detectOptimalHalftone(Bitmap bmp) {
         if (bmp == null || bmp.isRecycled()) return BrotherRaster.HALFTONE_SHARP;
         int[] dims = new int[2];
         int[] lum = subsampleLuminance(bmp, dims);
         return BrotherRaster.detectOptimalHalftone(lum, dims[0], dims[1]);
-    }
-
-    /** Recommends Atkinson dithering for photos/shaded graphics vs sharp threshold for barcodes/text. */
-    public static boolean recommendDither(Bitmap bmp) {
-        if (bmp == null || bmp.isRecycled()) return false;
-        int[] dims = new int[2];
-        int[] lum = subsampleLuminance(bmp, dims);
-        return BrotherRaster.recommendDither(lum, dims[0], dims[1]);
     }
 
     /**
@@ -584,18 +635,25 @@ public final class Rasterizer {
         if (dieCut) {
             return BrotherRaster.encodeDieCut(blackPages, rows, model, spec, cutMode, hq);
         }
+        int hwMaxRows = BrotherRaster.modelMaxRows(model);
         int limitRows = Math.round(maxLenMm / 25.4f * 300f);
         if (!allowLong) {
             for (int i = 0; i < rows.length; i++) {
                 if (rows[i] > limitRows) {
                     throw new IOException("Label " + (i + 1) + " would be "
                             + BrotherRaster.dotsToMm(rows[i]) + " mm long \u2013 limit: "
-                            + maxLenMm + " mm. Enable \"Allow long labels\" in Settings "
-                            + "(max 3 m) or raise the limit.");
+                            + maxLenMm + " mm. Enable \"Allow long labels\" in Settings or raise the limit.");
                 }
             }
         }
-        int hardCapRows = allowLong ? MAX_ROWS : Math.min(limitRows, MAX_ROWS);
+        int hardCapRows = allowLong ? hwMaxRows : Math.min(limitRows, hwMaxRows);
+        for (int i = 0; i < rows.length; i++) {
+            if (rows[i] > hwMaxRows) {
+                throw new IOException("Label " + (i + 1) + " (" + BrotherRaster.dotsToMm(rows[i])
+                        + " mm) exceeds " + model + " hardware maximum ("
+                        + BrotherRaster.dotsToMm(hwMaxRows) + " mm).");
+            }
+        }
         if (twoColor && BrotherRaster.supportsTwoColor(model)) {
             return BrotherRaster.encodeTwoColor(blackPages, redPages, rows, model,
                     cutMode, hq, hardCapRows);

@@ -3,14 +3,17 @@ package org.qlprint;
 import android.app.Activity;
 import android.content.Context;
 import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
 import android.net.wifi.WifiManager;
 import android.os.Build;
+import android.os.SystemClock;
 import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.ArrayAdapter;
 import android.widget.CompoundButton;
+import android.widget.EditText;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.Spinner;
@@ -165,10 +168,208 @@ public final class UiHelper {
         t.setText(text);
         t.setTextSize(12);
         t.setTypeface(null, Typeface.BOLD);
+        t.setGravity(Gravity.CENTER_VERTICAL);
         t.setTextColor(color(c, fgColorRes));
         t.setBackgroundResource(bgRes);
         t.setPadding(dp(c, 10), dp(c, 4), dp(c, 10), dp(c, 4));
         return t;
+    }
+
+    /**
+     * Leak-free LED dot animator attached to a status pill {@link TextView}.
+     * Animates ONLY the 8dp vector circle left compound drawable while attached to a window,
+     * keeping the pill text crisp and steady with zero layout churn.
+     */
+    private static final class LedBlinkController implements View.OnAttachStateChangeListener, Runnable {
+        private final TextView pill;
+        private final GradientDrawable dot;
+        private int blinkMode = BrotherRaster.BLINK_STEADY;
+        private boolean attached = false;
+        private boolean running = false;
+        private boolean fastPhase = true;
+
+        LedBlinkController(TextView pill, GradientDrawable dot) {
+            this.pill = pill;
+            this.dot = dot;
+            this.attached = pill.isAttachedToWindow();
+            pill.addOnAttachStateChangeListener(this);
+        }
+
+        void configure(int dotColor, int mode) {
+            dot.setColor(dotColor);
+            this.blinkMode = mode;
+            stop();
+            if (mode == BrotherRaster.BLINK_STEADY) {
+                dot.setAlpha(255);
+                dot.invalidateSelf();
+            } else if (attached) {
+                start();
+            }
+        }
+
+        private void start() {
+            if (running || blinkMode == BrotherRaster.BLINK_STEADY) return;
+            running = true;
+            pill.post(this);
+        }
+
+        private void stop() {
+            running = false;
+            pill.removeCallbacks(this);
+        }
+
+        @Override
+        public void onViewAttachedToWindow(View v) {
+            attached = true;
+            if (blinkMode != BrotherRaster.BLINK_STEADY) start();
+        }
+
+        @Override
+        public void onViewDetachedFromWindow(View v) {
+            attached = false;
+            stop();
+        }
+
+        @Override
+        public void run() {
+            if (!running || !attached) return;
+            if (blinkMode == BrotherRaster.BLINK_FAST) {
+                fastPhase = !fastPhase;
+                dot.setAlpha(fastPhase ? 255 : 35);
+                dot.invalidateSelf();
+                pill.postDelayed(this, 150L);
+            } else {
+                // Smooth 1000 ms cosine pulse matching Brother QL's 1s slow pulsing LED
+                double phase = (SystemClock.uptimeMillis() % 1000L) / 1000.0;
+                double wave = 0.5 - 0.5 * Math.cos(phase * 2.0 * Math.PI);
+                int alpha = 35 + (int) Math.round(220.0 * wave);
+                dot.setAlpha(alpha);
+                dot.invalidateSelf();
+                pill.postDelayed(this, 80L);
+            }
+        }
+    }
+
+    /** Returns the foreground color resource for a Brother QL LED color constant. */
+    public static int ledFgColorRes(int ledColor) {
+        switch (ledColor) {
+            case BrotherRaster.LED_RED: return R.color.status_err_fg;
+            case BrotherRaster.LED_ORANGE: return R.color.status_warn_fg;
+            case BrotherRaster.LED_BLUE: return R.color.status_info_fg;
+            case BrotherRaster.LED_GREEN:
+            default: return R.color.status_ok_fg;
+        }
+    }
+
+    /** Returns the outlined pill drawable resource for a Brother QL LED color constant. */
+    public static int ledPillBgRes(int ledColor) {
+        switch (ledColor) {
+            case BrotherRaster.LED_RED: return R.drawable.bg_pill_err;
+            case BrotherRaster.LED_ORANGE: return R.drawable.bg_pill_warn;
+            case BrotherRaster.LED_BLUE: return R.drawable.bg_pill_info;
+            case BrotherRaster.LED_GREEN:
+            default: return R.drawable.bg_pill_ok;
+        }
+    }
+
+    /** Returns the short uppercase badge label for an {@link BrotherRaster.IssueInfo} code. */
+    public static String issuePillLabel(Context c, BrotherRaster.IssueInfo issue) {
+        if (issue == null) return c.getString(R.string.pill_ready);
+        switch (issue.code) {
+            case BrotherRaster.ISSUE_PRINTING: return c.getString(R.string.pill_printing);
+            case BrotherRaster.ISSUE_SCANNING: return c.getString(R.string.pill_scanning);
+            case BrotherRaster.ISSUE_COVER_OPEN: return c.getString(R.string.pill_cover);
+            case BrotherRaster.ISSUE_COOLING: return c.getString(R.string.pill_cooling);
+            case BrotherRaster.ISSUE_OFFLINE: return c.getString(R.string.pill_offline);
+            case BrotherRaster.ISSUE_SIZE_MISMATCH: return c.getString(R.string.pill_size);
+            case BrotherRaster.ISSUE_NO_MEDIA: return c.getString(R.string.pill_no_roll);
+            case BrotherRaster.ISSUE_END_OF_MEDIA: return c.getString(R.string.pill_empty);
+            case BrotherRaster.ISSUE_FEED_ERROR: return c.getString(R.string.pill_feed);
+            case BrotherRaster.ISSUE_CUTTER_JAM: return c.getString(R.string.pill_cutter);
+            case BrotherRaster.ISSUE_PAPER_JAM: return c.getString(R.string.pill_jam);
+            case BrotherRaster.ISSUE_COMM_BUFFER: return c.getString(R.string.pill_comm);
+            case BrotherRaster.ISSUE_SYSTEM_FAULT: return c.getString(R.string.pill_system);
+            case BrotherRaster.ISSUE_PRINTER_ERROR: return c.getString(R.string.pill_error);
+            case BrotherRaster.ISSUE_NONE:
+            default: return c.getString(R.string.pill_ready);
+        }
+    }
+
+    /**
+     * Styles a status pill with the exact Brother QL LED color (background, outline, text)
+     * and an animated 8dp vector LED dot (steady, 1s slow pulse, or 0.3s rapid blink).
+     */
+    public static void applyStatusPill(Context c, TextView pill, BrotherRaster.IssueInfo issue,
+                                       String customReadyLabel) {
+        BrotherRaster.IssueInfo info = issue != null
+                ? issue : new BrotherRaster.IssueInfo(
+                        BrotherRaster.ISSUE_NONE, BrotherRaster.LED_GREEN, BrotherRaster.BLINK_STEADY);
+        String label = (info.code == BrotherRaster.ISSUE_NONE && customReadyLabel != null)
+                ? customReadyLabel : issuePillLabel(c, info);
+        applyLedStyle(c, pill, label, info.ledColor, info.blinkMode);
+    }
+
+    /** Styles a pill with explicit label, LED color, and blink cadence. */
+    public static void applyLedStyle(Context c, TextView pill, String label,
+                                     int ledColor, int blinkMode) {
+        int fg = color(c, ledFgColorRes(ledColor));
+        pill.setText(label);
+        pill.setTextColor(fg);
+        pill.setBackgroundResource(ledPillBgRes(ledColor));
+        pill.setGravity(Gravity.CENTER_VERTICAL);
+
+        LedBlinkController ctrl = (pill.getTag() instanceof LedBlinkController)
+                ? (LedBlinkController) pill.getTag() : null;
+        if (ctrl == null) {
+            GradientDrawable dot = new GradientDrawable();
+            dot.setShape(GradientDrawable.OVAL);
+            int sz = dp(c, 8);
+            dot.setSize(sz, sz);
+            dot.setBounds(0, 0, sz, sz);
+            pill.setCompoundDrawables(dot, null, null, null);
+            pill.setCompoundDrawablePadding(dp(c, 6));
+            ctrl = new LedBlinkController(pill, dot);
+            pill.setTag(ctrl);
+        }
+        ctrl.configure(fg, blinkMode);
+    }
+
+    /** Builds a clean inline stepper row: Label on the left, [−] value [+] on the right. */
+    public static LinearLayout stepperRow(Context c, String label, String initialValue,
+                                          View.OnClickListener onMinus, View.OnClickListener onPlus,
+                                          TextView[] outValueView) {
+        LinearLayout row = new LinearLayout(c);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(0, dp(c, 6), 0, dp(c, 6));
+
+        TextView lbl = bodyText(c, label, true);
+        LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        llp.rightMargin = dp(c, 8);
+        row.addView(lbl, llp);
+
+        TextView minus = chipButton(c, "\u2212", onMinus);
+        minus.setMinWidth(dp(c, 42));
+        minus.setMinHeight(dp(c, 38));
+        minus.setPadding(dp(c, 10), dp(c, 4), dp(c, 10), dp(c, 4));
+        row.addView(minus);
+
+        TextView val = bodyText(c, initialValue, false);
+        val.setTypeface(null, Typeface.BOLD);
+        val.setGravity(Gravity.CENTER);
+        val.setMinWidth(dp(c, 52));
+        val.setPadding(dp(c, 8), 0, dp(c, 8), 0);
+        row.addView(val);
+        if (outValueView != null && outValueView.length > 0) outValueView[0] = val;
+
+        TextView plus = chipButton(c, "+", onPlus);
+        plus.setMinWidth(dp(c, 42));
+        plus.setMinHeight(dp(c, 38));
+        plus.setPadding(dp(c, 10), dp(c, 4), dp(c, 10), dp(c, 4));
+        row.addView(plus);
+
+        return row;
     }
 
     public static TextView chipButton(Context c, String text, View.OnClickListener onClick) {
@@ -347,16 +548,29 @@ public final class UiHelper {
         return row;
     }
 
+    /** Creates a cohesive rounded interactive text input matching Day/Night cards & chips. */
+    public static EditText styledInput(Context c, String hint, int inputType) {
+        EditText et = new EditText(c);
+        if (hint != null) et.setHint(hint);
+        et.setInputType(inputType);
+        et.setTextSize(14);
+        et.setTextColor(color(c, R.color.text_primary));
+        et.setHintTextColor(color(c, R.color.text_secondary));
+        et.setBackgroundResource(R.drawable.bg_input);
+        int ph = dp(c, 12);
+        int pv = dp(c, 10);
+        et.setPadding(ph, pv, ph, pv);
+        et.setMinHeight(dp(c, 44));
+        return et;
+    }
+
     /**
-     * Adds a secondary label + accessible wrapping Spinner to {@code parent}.
-     * Supports multi-line text in both the selected view and dropdown items for large fonts.
+     * Styles any {@link Spinner} with consistent rounded outlined surface, wrapping text,
+     * and Day/Night dropdown rows so all selectors match across every screen.
      */
-    public static Spinner addLabeledSpinner(final Context c, LinearLayout parent, String label,
-                                            final String[] items, int selectedIdx) {
-        TextView lbl = bodyText(c, label, true);
-        lbl.setPadding(0, dp(c, 4), 0, dp(c, 2));
-        parent.addView(lbl);
-        Spinner sp = new Spinner(c);
+    public static void styleSpinner(final Context c, Spinner sp, final String[] items, int selectedIdx) {
+        sp.setBackgroundResource(R.drawable.bg_input);
+        sp.setPadding(dp(c, 6), 0, dp(c, 6), 0);
         sp.setAdapter(new ArrayAdapter<String>(c, android.R.layout.simple_spinner_item, items) {
             @Override
             public View getView(int position, View convertView, ViewGroup p) {
@@ -390,42 +604,108 @@ public final class UiHelper {
                 return tv;
             }
         });
-        sp.setSelection(Math.max(0, Math.min(items.length - 1, selectedIdx)));
+        if (items.length > 0) {
+            sp.setSelection(Math.max(0, Math.min(items.length - 1, selectedIdx)));
+        }
+    }
+
+    /**
+     * Adds a secondary label + accessible wrapping Spinner to {@code parent}.
+     * Supports multi-line text in both the selected view and dropdown items for large fonts.
+     */
+    public static Spinner addLabeledSpinner(final Context c, LinearLayout parent, String label,
+                                            final String[] items, int selectedIdx) {
+        TextView lbl = bodyText(c, label, true);
+        lbl.setPadding(0, dp(c, 6), 0, dp(c, 4));
+        parent.addView(lbl);
+        Spinner sp = new Spinner(c);
+        styleSpinner(c, sp, items, selectedIdx);
         parent.addView(sp);
         return sp;
+    }
+
+    /** Formats a localized error title + optional actionable troubleshooting hint for an issue. */
+    public static String formatIssue(Context c, BrotherRaster.IssueInfo issue, boolean withHint) {
+        if (issue == null || issue.code == BrotherRaster.ISSUE_NONE) {
+            return c.getString(R.string.no_active_errors);
+        }
+        String base;
+        String hint = "";
+        switch (issue.code) {
+            case BrotherRaster.ISSUE_COVER_OPEN:
+                base = c.getString(R.string.err_cover_open);
+                hint = c.getString(R.string.hint_cover_open);
+                break;
+            case BrotherRaster.ISSUE_COOLING:
+                base = c.getString(R.string.err_cooling);
+                hint = c.getString(R.string.hint_cooling);
+                break;
+            case BrotherRaster.ISSUE_OFFLINE:
+                base = c.getString(R.string.err_offline);
+                hint = c.getString(R.string.hint_offline);
+                break;
+            case BrotherRaster.ISSUE_SIZE_MISMATCH:
+                base = c.getString(R.string.err_wrong_media);
+                hint = c.getString(R.string.hint_wrong_media);
+                break;
+            case BrotherRaster.ISSUE_NO_MEDIA:
+                base = c.getString(R.string.err_no_media);
+                hint = c.getString(R.string.hint_no_media);
+                break;
+            case BrotherRaster.ISSUE_END_OF_MEDIA:
+                base = c.getString(R.string.err_end_media);
+                hint = c.getString(R.string.hint_end_media);
+                break;
+            case BrotherRaster.ISSUE_FEED_ERROR:
+                base = c.getString(R.string.err_feed);
+                hint = c.getString(R.string.hint_feed);
+                break;
+            case BrotherRaster.ISSUE_CUTTER_JAM:
+                base = c.getString(R.string.err_cutter);
+                hint = c.getString(R.string.hint_cutter);
+                break;
+            case BrotherRaster.ISSUE_PAPER_JAM:
+                base = c.getString(R.string.err_jam);
+                hint = c.getString(R.string.hint_jam);
+                break;
+            case BrotherRaster.ISSUE_COMM_BUFFER:
+                base = c.getString(R.string.err_comm);
+                hint = c.getString(R.string.hint_comm);
+                break;
+            case BrotherRaster.ISSUE_SYSTEM_FAULT:
+                base = c.getString(R.string.err_system);
+                hint = c.getString(R.string.hint_system);
+                break;
+            case BrotherRaster.ISSUE_PRINTING:
+                base = c.getString(R.string.state_printing);
+                break;
+            case BrotherRaster.ISSUE_PRINTER_ERROR:
+            default:
+                base = c.getString(R.string.err_printer_gen);
+                hint = c.getString(R.string.hint_printer_gen);
+                break;
+        }
+        return (withHint && !hint.isEmpty()) ? (base + " \u2014 " + hint) : base;
     }
 
     /** Translates common pure-Java printer hardware errors + optional troubleshooting hint. */
     public static String localizeError(Context c, String rawErr, boolean withHint) {
         if (rawErr == null || rawErr.isEmpty()) return "";
-        String l = rawErr.toLowerCase(Locale.US);
-        String base = rawErr;
-        String hint = "";
-        if (l.contains("cover")) {
-            base = c.getString(R.string.err_cover_open);
-            hint = c.getString(R.string.hint_cover_open);
-        } else if (l.contains("no media") || l.contains("empty")) {
-            base = c.getString(R.string.err_no_media);
-            hint = c.getString(R.string.hint_no_media);
-        } else if (l.contains("jam")) {
-            base = c.getString(R.string.err_jam);
-            hint = c.getString(R.string.hint_jam);
-        } else if (l.contains("wrong media")) {
-            base = c.getString(R.string.err_wrong_media);
-            hint = c.getString(R.string.hint_wrong_media);
-        } else if (l.contains("offline") || l.contains("unreachable")) {
-            base = c.getString(R.string.err_offline);
-            hint = c.getString(R.string.hint_offline);
+        BrotherRaster.IssueInfo issue = BrotherRaster.classifyIssue(true, rawErr, 0, null, false);
+        if (issue.code == BrotherRaster.ISSUE_PRINTER_ERROR
+                && !rawErr.toLowerCase(Locale.US).contains("printer error")
+                && !rawErr.toLowerCase(Locale.US).contains("system")
+                && !rawErr.toLowerCase(Locale.US).contains("other-error")) {
+            return rawErr;
         }
-        return (withHint && !hint.isEmpty()) ? (base + " \u2014 " + hint) : base;
+        return formatIssue(c, issue, withHint);
     }
 
-    /** Localizes region-adaptive halftone summary strings returned by pure-Java BrotherRaster. */
-    public static String localizeRegions(Context c, String rawRegions) {
-        if (rawRegions == null) return c.getString(R.string.region_sharp);
-        if (rawRegions.contains("mixed")) return c.getString(R.string.region_mixed);
-        if (rawRegions.contains("photo")) return c.getString(R.string.region_photo);
-        return c.getString(R.string.region_sharp);
+    /** Localizes a detected {@code HALFTONE_*} mode directly without English string round-trips. */
+    public static String localizeHalftoneMode(Context c, int halftoneMode) {
+        if (halftoneMode == BrotherRaster.HALFTONE_DITHER) return c.getString(R.string.region_photo);
+        if (halftoneMode == BrotherRaster.HALFTONE_SHARP) return c.getString(R.string.region_sharp);
+        return c.getString(R.string.region_mixed);
     }
 
     /** Acquires a temporary non-reference-counted MulticastLock for mDNS discovery. */

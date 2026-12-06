@@ -17,12 +17,23 @@
 
     <!-- Status & Medien -->
     <string name="pill_checking">PRÜFE</string>
-    <string name="pill_scanning">● SUCHE</string>
-    <string name="pill_not_found">NICHT GEF.</string>
-    <string name="pill_offline">✖ OFFLINE</string>
-    <string name="pill_attention">▲ HINWEIS</string>
-    <string name="pill_printing">● DRUCKT</string>
-    <string name="pill_ready">● BEREIT</string>
+    <string name="pill_scanning">SUCHE</string>
+    <string name="pill_not_found">FEHLT</string>
+    <string name="pill_offline">OFFLINE</string>
+    <string name="pill_attention">HINWEIS</string>
+    <string name="pill_printing">DRUCKT</string>
+    <string name="pill_ready">BEREIT</string>
+    <string name="pill_cover">DECKEL</string>
+    <string name="pill_cooling">KÜHLT</string>
+    <string name="pill_size">FORMAT</string>
+    <string name="pill_no_roll">KEINE ROL.</string>
+    <string name="pill_empty">LEER</string>
+    <string name="pill_feed">EINZUG</string>
+    <string name="pill_cutter">MESSER</string>
+    <string name="pill_jam">STAU</string>
+    <string name="pill_comm">DATENFEHL.</string>
+    <string name="pill_error">FEHLER</string>
+    <string name="pill_system">SYSTEM</string>
 
     <string name="searching_wifi">WLAN-Suche…</string>
     <string name="searching_wifi_placeholder">WLAN-Suche…</string>
@@ -72,13 +83,27 @@
 
     <!-- Hardware-Fehler & Hinweise -->
     <string name="err_cover_open">Deckel offen</string>
-    <string name="hint_cover_open">Deckel schließen</string>
-    <string name="err_no_media">Keine Rolle</string>
-    <string name="hint_no_media">DK-Rolle einlegen</string>
-    <string name="err_jam">Stau / Messer</string>
-    <string name="hint_jam">Papierweg prüfen</string>
-    <string name="err_wrong_media">Falsche Rolle</string>
-    <string name="hint_wrong_media">Neu laden</string>
+    <string name="hint_cover_open">Deckel fest schließen</string>
+    <string name="err_cooling">Druckkopf kühlt ab</string>
+    <string name="hint_cooling">Kurz warten, druckt weiter</string>
+    <string name="err_no_media">Keine Rolle eingelegt</string>
+    <string name="hint_no_media">DK-Rolle einlegen &amp; Einzug drücken</string>
+    <string name="err_end_media">Rolle leer</string>
+    <string name="hint_end_media">Neue DK-Rolle einlegen</string>
+    <string name="err_feed">Einzugsfehler</string>
+    <string name="hint_feed">Rolle neu ausrichten &amp; Einzug drücken</string>
+    <string name="err_cutter">Messer blockiert</string>
+    <string name="hint_cutter">Deckel öffnen, Stau lösen &amp; neu starten</string>
+    <string name="err_jam">Etikettenstau</string>
+    <string name="hint_jam">Deckel öffnen &amp; Papierweg prüfen</string>
+    <string name="err_wrong_media">Falsche Rollengröße</string>
+    <string name="hint_wrong_media">Passende Rolle einlegen oder Prüfen tippen</string>
+    <string name="err_comm">Daten- / Pufferfehler</string>
+    <string name="hint_comm">Einzug/Power drücken &amp; erneut senden</string>
+    <string name="err_printer_gen">Einzugs- oder Druckerfehler</string>
+    <string name="hint_printer_gen">Rolle neu einlegen &amp; Einzug drücken oder neu starten</string>
+    <string name="err_system">Hardwarefehler</string>
+    <string name="hint_system">10 Sek. ausschalten, dann neu starten</string>
     <string name="err_offline">Offline</string>
     <string name="hint_offline">Strom &amp; WLAN prüfen</string>
 
@@ -148,16 +173,27 @@
     <string name="sw_hq">Hohe Qualität</string>
     <string name="sw_hq_sub">Höherer Kontrast</string>
     <string name="lbl_graphics_mode">Grafik</string>
+    <string name="lbl_photo_gamma_short">Foto-Gamma</string>
+    <string name="lbl_darkness_short">Schwärzung</string>
     <string name="lbl_fit_mode">Skalierung</string>
     <string name="lbl_cutter_mode">Schnitt</string>
     <string name="lbl_orientation">Ausrichtung</string>
 
     <!-- Erweitert & Diagnose -->
     <string name="advanced_section">Erweitert</string>
-    <string name="lbl_threshold">Schwärzung % (Std. 70)</string>
+    <string name="lbl_threshold">Schwärzung % (10–95, Std. 70)</string>
+    <string name="lbl_photo_gamma">Foto-Gamma (0.80–2.40, Std. 1.55)</string>
+    <string name="lbl_photo_sharpen">Foto-Schärfe % (0–100, Std. 25)</string>
+    <string name="sw_photo_contrast">Auto-Kontrast (Fotos)</string>
+    <string name="sw_photo_contrast_sub">Vollen Dynamikumfang nutzen</string>
+    <string name="lbl_crop_margin">Zuschnitt-Rand (mm, 0–10, Std. 2)</string>
     <string name="lbl_max_len">Max. Länge (mm, Std. 250)</string>
     <string name="sw_allow_long">Lange Etiketten (bis 3 m)</string>
     <string name="sw_allow_long_sub">Längenlimit aufheben</string>
+    <string name="lbl_poll_interval">Status-Intervall (Sek., 2–60, Std. 5)</string>
+    <string name="lbl_net_timeout">Netzwerk-Timeout (ms, Std. 1500)</string>
+    <string name="btn_reset_adv">Standardwerte</string>
+    <string name="fb_defaults_reset">Standardwerte wiederhergestellt.</string>
     <string name="no_log_entries">Keine Einträge.</string>
     <string name="log_cleared">Log geleert.</string>
     <string name="share_log_title">Log teilen</string>
@@ -208,6 +244,7 @@
     <string name="preview_img_of_fmt">1/%1$d Bilder • </string>
     <string name="preview_page_of_fmt">1/%1$d S. • </string>
     <string name="preview_error">Fehler: %1$s</string>
+    <string name="warn_shrink_fmt">Auf %1$d%% skaliert (%2$s) — kleine Barcodes evtl. schwer lesbar</string>
     <string name="sent_to_printer">Gesendet an %1$s</string>
     <string name="print_failed">Fehler: %1$s</string>
 

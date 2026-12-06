@@ -17,12 +17,23 @@
 
     <!-- Статусы и носители -->
     <string name="pill_checking">ПРОВЕРКА</string>
-    <string name="pill_scanning">● ПОИСК</string>
+    <string name="pill_scanning">ПОИСК</string>
     <string name="pill_not_found">НЕ НАЙДЕН</string>
-    <string name="pill_offline">✖ ОФЛАЙН</string>
-    <string name="pill_attention">▲ ОШИБКА</string>
-    <string name="pill_printing">● ПЕЧАТЬ</string>
-    <string name="pill_ready">● ГОТОВ</string>
+    <string name="pill_offline">ОФЛАЙН</string>
+    <string name="pill_attention">ВНИМАНИЕ</string>
+    <string name="pill_printing">ПЕЧАТЬ</string>
+    <string name="pill_ready">ГОТОВ</string>
+    <string name="pill_cover">КРЫШКА</string>
+    <string name="pill_cooling">ОХЛАЖД.</string>
+    <string name="pill_size">РАЗМЕР</string>
+    <string name="pill_no_roll">НЕТ ЛЕНТЫ</string>
+    <string name="pill_empty">ПУСТО</string>
+    <string name="pill_feed">ПОДАЧА</string>
+    <string name="pill_cutter">НОЖ</string>
+    <string name="pill_jam">ЗАМЯТИЕ</string>
+    <string name="pill_comm">СБОЙ ДАН.</string>
+    <string name="pill_error">ОШИБКА</string>
+    <string name="pill_system">СИСТЕМА</string>
 
     <string name="searching_wifi">Поиск Wi-Fi…</string>
     <string name="searching_wifi_placeholder">Поиск Wi-Fi…</string>
@@ -72,13 +83,27 @@
 
     <!-- Аппаратные ошибки и подсказки -->
     <string name="err_cover_open">Крышка открыта</string>
-    <string name="hint_cover_open">Закройте крышку</string>
+    <string name="hint_cover_open">Плотно закройте крышку</string>
+    <string name="err_cooling">Охлаждение головки</string>
+    <string name="hint_cooling">Подождите, печать продолжится</string>
     <string name="err_no_media">Нет ленты</string>
-    <string name="hint_no_media">Установите рулон DK</string>
+    <string name="hint_no_media">Установите рулон DK и нажмите Подача</string>
+    <string name="err_end_media">Рулон закончился</string>
+    <string name="hint_end_media">Установите новый рулон DK</string>
+    <string name="err_feed">Ошибка подачи</string>
+    <string name="hint_feed">Поправьте рулон и нажмите Подача</string>
+    <string name="err_cutter">Замятие ножа</string>
+    <string name="hint_cutter">Откройте крышку, очистите и перезапустите</string>
     <string name="err_jam">Замятие ленты</string>
-    <string name="hint_jam">Очистите тракт</string>
-    <string name="err_wrong_media">Неверная лента</string>
-    <string name="hint_wrong_media">Обновите</string>
+    <string name="hint_jam">Откройте крышку и очистите тракт</string>
+    <string name="err_wrong_media">Неверный размер</string>
+    <string name="hint_wrong_media">Вставьте нужный рулон или Обновите</string>
+    <string name="err_comm">Ошибка передачи</string>
+    <string name="hint_comm">Нажмите Подача/Питание и повторите</string>
+    <string name="err_printer_gen">Ошибка подачи или принтера</string>
+    <string name="hint_printer_gen">Поправьте рулон и нажмите Подача или перезапустите</string>
+    <string name="err_system">Сбой оборудования</string>
+    <string name="hint_system">Выключите на 10 с, затем включите</string>
     <string name="err_offline">Офлайн</string>
     <string name="hint_offline">Проверьте питание и Wi-Fi</string>
 
@@ -148,16 +173,27 @@
     <string name="sw_hq">Выс. качество</string>
     <string name="sw_hq_sub">Выше контраст</string>
     <string name="lbl_graphics_mode">Графика</string>
+    <string name="lbl_photo_gamma_short">Гамма фото</string>
+    <string name="lbl_darkness_short">Плотность</string>
     <string name="lbl_fit_mode">Масштаб</string>
     <string name="lbl_cutter_mode">Отрезка</string>
     <string name="lbl_orientation">Ориентация</string>
 
     <!-- Дополнительно -->
     <string name="advanced_section">Ещё</string>
-    <string name="lbl_threshold">Яркость % (умолч. 70)</string>
+    <string name="lbl_threshold">Плотность % (10–95, умолч. 70)</string>
+    <string name="lbl_photo_gamma">Гамма фото (0.80–2.40, умолч. 1.55)</string>
+    <string name="lbl_photo_sharpen">Резкость фото % (0–100, умолч. 25)</string>
+    <string name="sw_photo_contrast">Автоконтраст (фото)</string>
+    <string name="sw_photo_contrast_sub">Полный динамический диапазон</string>
+    <string name="lbl_crop_margin">Поле обрезки (мм, 0–10, умолч. 2)</string>
     <string name="lbl_max_len">Макс. длина (мм, 250)</string>
     <string name="sw_allow_long">Длинные (до 3 м)</string>
     <string name="sw_allow_long_sub">Снять лимит длины</string>
+    <string name="lbl_poll_interval">Опрос статуса (сек, 2–60, умолч. 5)</string>
+    <string name="lbl_net_timeout">Таймаут сети (мс, умолч. 1500)</string>
+    <string name="btn_reset_adv">Сбросить</string>
+    <string name="fb_defaults_reset">Настройки по умолчанию восстановлены.</string>
     <string name="no_log_entries">Журнал пуст.</string>
     <string name="log_cleared">Очищено.</string>
     <string name="share_log_title">Отправить журнал</string>
@@ -208,6 +244,7 @@
     <string name="preview_img_of_fmt">1/%1$d фото • </string>
     <string name="preview_page_of_fmt">1/%1$d стр. • </string>
     <string name="preview_error">Ошибка: %1$s</string>
+    <string name="warn_shrink_fmt">Масштаб %1$d%% на %2$s — мелкие штрихкоды могут плохо читаться</string>
     <string name="sent_to_printer">Отправлено на %1$s</string>
     <string name="print_failed">Ошибка: %1$s</string>
 

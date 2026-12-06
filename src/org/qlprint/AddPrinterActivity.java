@@ -67,11 +67,12 @@ public class AddPrinterActivity extends Activity {
         manCard.addView(UiHelper.bodyText(this,
                 getString(R.string.add_manual_hint), true));
 
-        ipEdit = new EditText(this);
-        ipEdit.setHint(getString(R.string.hint_printer_ip));
-        ipEdit.setInputType(InputType.TYPE_CLASS_TEXT);
-        ipEdit.setTextColor(UiHelper.color(this, R.color.text_primary));
-        manCard.addView(ipEdit);
+        ipEdit = UiHelper.styledInput(this, getString(R.string.hint_printer_ip),
+                InputType.TYPE_CLASS_TEXT);
+        LinearLayout.LayoutParams ipLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        ipLp.topMargin = UiHelper.dp(this, 8);
+        manCard.addView(ipEdit, ipLp);
 
         LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -110,11 +111,20 @@ public class AddPrinterActivity extends Activity {
                         for (final PrinterStore.PrinterEntry e : found) {
                             LinearLayout item = UiHelper.subPanel(AddPrinterActivity.this);
                             item.setClickable(true);
-                            item.addView(UiHelper.bodyText(AddPrinterActivity.this,
-                                    e.displayTitle() + " \u2022 " + e.effectiveMediaSummary(AddPrinterActivity.this), false));
-                            item.addView(UiHelper.bodyText(AddPrinterActivity.this,
-                                    e.ip + (e.hostname != null && !e.hostname.isEmpty()
-                                            ? " (" + e.hostname + ")" : ""), true));
+                            BrotherRaster.IssueInfo issue = e.classifyIssue();
+                            TextView pill = UiHelper.pill(AddPrinterActivity.this, "",
+                                    R.drawable.bg_pill_ok, R.color.status_ok_fg);
+                            pill.setTextSize(11);
+                            UiHelper.applyStatusPill(AddPrinterActivity.this, pill, issue, null);
+                            TextView titleTv = UiHelper.bodyText(AddPrinterActivity.this,
+                                    e.displayTitle() + " \u2022 " + e.effectiveMediaSummary(AddPrinterActivity.this), false);
+                            titleTv.setTypeface(null, android.graphics.Typeface.BOLD);
+                            item.addView(UiHelper.headerWithAction(AddPrinterActivity.this, titleTv, pill));
+                            String sub = e.ip + (e.hostname != null && !e.hostname.isEmpty()
+                                    ? " (" + e.hostname + ")" : "")
+                                    + (issue.isErrorOrWarning()
+                                            ? " \u2022 " + UiHelper.formatIssue(AddPrinterActivity.this, issue, false) : "");
+                            item.addView(UiHelper.bodyText(AddPrinterActivity.this, sub, true));
                             item.setOnClickListener(new View.OnClickListener() {
                                 @Override
                                 public void onClick(View v) {

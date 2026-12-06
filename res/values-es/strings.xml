@@ -17,12 +17,23 @@
 
     <!-- Status Pills & Media -->
     <string name="pill_checking">COMPROB.</string>
-    <string name="pill_scanning">● BUSCANDO</string>
-    <string name="pill_not_found">NO HALLADA</string>
-    <string name="pill_offline">✖ SIN RED</string>
-    <string name="pill_attention">▲ ALERTA</string>
-    <string name="pill_printing">● IMPRIM.</string>
-    <string name="pill_ready">● LISTA</string>
+    <string name="pill_scanning">BUSCANDO</string>
+    <string name="pill_not_found">SIN RED</string>
+    <string name="pill_offline">OFFLINE</string>
+    <string name="pill_attention">ALERTA</string>
+    <string name="pill_printing">IMPRIM.</string>
+    <string name="pill_ready">LISTA</string>
+    <string name="pill_cover">TAPA</string>
+    <string name="pill_cooling">ENFRIANDO</string>
+    <string name="pill_size">TAMAÑO</string>
+    <string name="pill_no_roll">SIN ROLLO</string>
+    <string name="pill_empty">VACÍO</string>
+    <string name="pill_feed">AVANCE</string>
+    <string name="pill_cutter">CUCHILLA</string>
+    <string name="pill_jam">ATASCO</string>
+    <string name="pill_comm">ERR DATOS</string>
+    <string name="pill_error">ERROR</string>
+    <string name="pill_system">SISTEMA</string>
 
     <string name="searching_wifi">Buscando Wi-Fi…</string>
     <string name="searching_wifi_placeholder">Buscando Wi-Fi…</string>
@@ -72,13 +83,27 @@
 
     <!-- Hardware Errors & Hints -->
     <string name="err_cover_open">Tapa abierta</string>
-    <string name="hint_cover_open">Cierra la tapa</string>
-    <string name="err_no_media">Sin papel</string>
-    <string name="hint_no_media">Carga rollo DK</string>
+    <string name="hint_cover_open">Cierra bien la tapa</string>
+    <string name="err_cooling">Cabezal enfriando</string>
+    <string name="hint_cooling">Espera un momento</string>
+    <string name="err_no_media">Sin rollo</string>
+    <string name="hint_no_media">Carga rollo DK y pulsa Avance</string>
+    <string name="err_end_media">Rollo agotado</string>
+    <string name="hint_end_media">Inserta un nuevo rollo DK</string>
+    <string name="err_feed">Error de avance</string>
+    <string name="hint_feed">Recoloca el rollo y pulsa Avance</string>
+    <string name="err_cutter">Cuchilla atascada</string>
+    <string name="hint_cutter">Abre tapa, libera y reinicia</string>
     <string name="err_jam">Atasco de papel</string>
-    <string name="hint_jam">Despeja el papel</string>
-    <string name="err_wrong_media">Papel erróneo</string>
-    <string name="hint_wrong_media">Toca Actualizar</string>
+    <string name="hint_jam">Abre la tapa y despeja el papel</string>
+    <string name="err_wrong_media">Tamaño incorrecto</string>
+    <string name="hint_wrong_media">Carga el rollo correcto o toca Actualizar</string>
+    <string name="err_comm">Error de datos</string>
+    <string name="hint_comm">Pulsa Avance/Encendido y reintenta</string>
+    <string name="err_printer_gen">Error de avance o impresora</string>
+    <string name="hint_printer_gen">Recoloca rollo y pulsa Avance, o reinicia</string>
+    <string name="err_system">Fallo de hardware</string>
+    <string name="hint_system">Apaga 10 s y vuelve a encender</string>
     <string name="err_offline">Sin conexión</string>
     <string name="hint_offline">Revisa energía y Wi-Fi</string>
 
@@ -148,16 +173,27 @@
     <string name="sw_hq">Alta calidad</string>
     <string name="sw_hq_sub">Mayor contraste</string>
     <string name="lbl_graphics_mode">Gráficos</string>
+    <string name="lbl_photo_gamma_short">Gamma foto</string>
+    <string name="lbl_darkness_short">Oscuridad</string>
     <string name="lbl_fit_mode">Escala</string>
     <string name="lbl_cutter_mode">Cuchilla</string>
     <string name="lbl_orientation">Orientación</string>
 
     <!-- Advanced & Diagnostics -->
     <string name="advanced_section">Avanzado</string>
-    <string name="lbl_threshold">Oscuridad % (predet. 70)</string>
+    <string name="lbl_threshold">Oscuridad % (10–95, predet. 70)</string>
+    <string name="lbl_photo_gamma">Gamma foto (0.80–2.40, predet. 1.55)</string>
+    <string name="lbl_photo_sharpen">Nitidez foto % (0–100, predet. 25)</string>
+    <string name="sw_photo_contrast">Contraste auto (fotos)</string>
+    <string name="sw_photo_contrast_sub">Ampliar rango dinámico</string>
+    <string name="lbl_crop_margin">Margen recorte (mm, 0–10, predet. 2)</string>
     <string name="lbl_max_len">Largo máx. rollo (mm, predet. 250)</string>
     <string name="sw_allow_long">Etiquetas largas (hasta 3 m)</string>
     <string name="sw_allow_long_sub">Ignorar límite de largo</string>
+    <string name="lbl_poll_interval">Refresco estado (s, 2–60, predet. 5)</string>
+    <string name="lbl_net_timeout">Tiempo espera red (ms, predet. 1500)</string>
+    <string name="btn_reset_adv">Restablecer</string>
+    <string name="fb_defaults_reset">Valores avanzados restablecidos.</string>
     <string name="no_log_entries">Sin registros.</string>
     <string name="log_cleared">Registro borrado.</string>
     <string name="share_log_title">Compartir registro</string>
@@ -208,6 +244,7 @@
     <string name="preview_img_of_fmt">1/%1$d imgs • </string>
     <string name="preview_page_of_fmt">1/%1$d págs • </string>
     <string name="preview_error">Error: %1$s</string>
+    <string name="warn_shrink_fmt">Escalado al %1$d%% en %2$s — códigos pequeños pueden costar leer</string>
     <string name="sent_to_printer">Enviado a %1$s</string>
     <string name="print_failed">Error: %1$s</string>
 

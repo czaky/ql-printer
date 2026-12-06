@@ -279,6 +279,41 @@ public final class LanDiscovery {
         }
     }
 
+    /** Result of pre-flight status verification + automatic DHCP IP self-healing. */
+    public static final class PreflightResult {
+        public final PrinterStore.PrinterEntry entry;
+        public final BrotherRaster.DetectedMedia media;
+        public final boolean reachable;
+
+        public PreflightResult(PrinterStore.PrinterEntry entry,
+                               BrotherRaster.DetectedMedia media, boolean reachable) {
+            this.entry = entry;
+            this.media = media;
+            this.reachable = reachable;
+        }
+    }
+
+    /**
+     * Queries live printer status before printing, automatically self-healing DHCP IP changes
+     * if the printer is unreachable, and persists updated sensor telemetry to {@link PrinterStore}.
+     */
+    public static PreflightResult preflightAndHeal(Context c, PrinterStore.PrinterEntry initial,
+                                                   int timeoutMs) {
+        PrinterStore.PrinterEntry cur = initial;
+        int tMs = Math.max(500, timeoutMs);
+        BrotherRaster.DetectedMedia det = QlNet.detectMedia(cur.ip, cur.port, cur.model, tMs, tMs);
+        if (det == null && !QlNet.probe(cur.ip, cur.port, Math.min(700, tMs))) {
+            PrinterStore.PrinterEntry healed = healPrinter(c, cur.id);
+            if (healed != null && healed.ip != null && !healed.ip.trim().isEmpty()) {
+                cur = healed;
+                det = QlNet.detectMedia(cur.ip, cur.port, cur.model, tMs, tMs);
+            }
+        }
+        boolean reachable = det != null || QlNet.probe(cur.ip, cur.port, Math.min(700, tMs));
+        PrinterStore.PrinterEntry updated = PrinterStore.updateSensor(c, cur.id, det, reachable);
+        return new PreflightResult(updated != null ? updated : cur, det, reachable);
+    }
+
     /**
      * Self-heals a printer whose IP may have changed via DHCP by running a full LAN sweep
      * and returning the updated {@link PrinterStore.PrinterEntry} matched by UUID.

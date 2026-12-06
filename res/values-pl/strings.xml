@@ -16,13 +16,24 @@
     <string name="btn_open_print_settings">Ustawienia druku</string>
 
     <!-- Statusy i nośniki -->
-    <string name="pill_checking">SPRAWDZAM</string>
-    <string name="pill_scanning">● SZUKAM</string>
+    <string name="pill_checking">SPRAWDZ.</string>
+    <string name="pill_scanning">SZUKAM</string>
     <string name="pill_not_found">BRAK</string>
-    <string name="pill_offline">✖ OFFLINE</string>
-    <string name="pill_attention">▲ UWAGA</string>
-    <string name="pill_printing">● DRUKUJE</string>
-    <string name="pill_ready">● GOTOWA</string>
+    <string name="pill_offline">OFFLINE</string>
+    <string name="pill_attention">UWAGA</string>
+    <string name="pill_printing">DRUKUJE</string>
+    <string name="pill_ready">GOTOWA</string>
+    <string name="pill_cover">POKRYWA</string>
+    <string name="pill_cooling">CHŁODZI</string>
+    <string name="pill_size">ROZMIAR</string>
+    <string name="pill_no_roll">BRAK ROL.</string>
+    <string name="pill_empty">PUSTA</string>
+    <string name="pill_feed">PODAJNIK</string>
+    <string name="pill_cutter">NÓŻ</string>
+    <string name="pill_jam">ZACIĘCIE</string>
+    <string name="pill_comm">BŁĄD DAN.</string>
+    <string name="pill_error">BŁĄD</string>
+    <string name="pill_system">SYSTEM</string>
 
     <string name="searching_wifi">Szukam w Wi-Fi…</string>
     <string name="searching_wifi_placeholder">Szukam w Wi-Fi…</string>
@@ -72,13 +83,27 @@
 
     <!-- Błędy sprzętowe i wskazówki -->
     <string name="err_cover_open">Pokrywa otwarta</string>
-    <string name="hint_cover_open">Zamknij pokrywę</string>
-    <string name="err_no_media">Brak etykiet</string>
-    <string name="hint_no_media">Załóż rolkę DK</string>
-    <string name="err_jam">Zacięcie papieru</string>
-    <string name="hint_jam">Oczyść tor papieru</string>
-    <string name="err_wrong_media">Zły nośnik</string>
-    <string name="hint_wrong_media">Odśwież</string>
+    <string name="hint_cover_open">Zamknij dokładnie pokrywę</string>
+    <string name="err_cooling">Chłodzenie głowicy</string>
+    <string name="hint_cooling">Zaczekaj chwilę</string>
+    <string name="err_no_media">Brak rolki</string>
+    <string name="hint_no_media">Załóż rolkę DK i naciśnij Podaj</string>
+    <string name="err_end_media">Koniec rolki</string>
+    <string name="hint_end_media">Załóż nową rolkę DK</string>
+    <string name="err_feed">Błąd podawania</string>
+    <string name="hint_feed">Popraw rolkę i naciśnij Podaj</string>
+    <string name="err_cutter">Zacięcie noża</string>
+    <string name="hint_cutter">Otwórz pokrywę, usuń zacięcie i zrestartuj</string>
+    <string name="err_jam">Zacięcie etykiet</string>
+    <string name="hint_jam">Otwórz pokrywę i oczyść tor papieru</string>
+    <string name="err_wrong_media">Niezgodny rozmiar</string>
+    <string name="hint_wrong_media">Załóż właściwą rolkę lub Odśwież</string>
+    <string name="err_comm">Błąd transmisji</string>
+    <string name="hint_comm">Naciśnij Podaj/Zasilanie i ponów</string>
+    <string name="err_printer_gen">Błąd podawania lub drukarki</string>
+    <string name="hint_printer_gen">Popraw rolkę i naciśnij Podaj lub zrestartuj</string>
+    <string name="err_system">Awaria sprzętowa</string>
+    <string name="hint_system">Wyłącz na 10 s i uruchom ponownie</string>
     <string name="err_offline">Offline</string>
     <string name="hint_offline">Sprawdź zasilanie i Wi-Fi</string>
 
@@ -148,16 +173,27 @@
     <string name="sw_hq">Wysoka jakość</string>
     <string name="sw_hq_sub">Wyższy kontrast</string>
     <string name="lbl_graphics_mode">Grafika</string>
+    <string name="lbl_photo_gamma_short">Gamma foto</string>
+    <string name="lbl_darkness_short">Czerń</string>
     <string name="lbl_fit_mode">Skalowanie</string>
     <string name="lbl_cutter_mode">Odcinanie</string>
     <string name="lbl_orientation">Orientacja</string>
 
     <!-- Zaawansowane i diagnostyka -->
     <string name="advanced_section">Zaawans.</string>
-    <string name="lbl_threshold">Czerń % (dom. 70)</string>
+    <string name="lbl_threshold">Czerń % (10–95, dom. 70)</string>
+    <string name="lbl_photo_gamma">Gamma foto (0.80–2.40, dom. 1.55)</string>
+    <string name="lbl_photo_sharpen">Ostrość foto % (0–100, dom. 25)</string>
+    <string name="sw_photo_contrast">Auto-kontrast (foto)</string>
+    <string name="sw_photo_contrast_sub">Pełny zakres tonalny</string>
+    <string name="lbl_crop_margin">Margines kadru (mm, 0–10, dom. 2)</string>
     <string name="lbl_max_len">Maks. dł. (mm, dom. 250)</string>
     <string name="sw_allow_long">Długie etykiety (do 3 m)</string>
     <string name="sw_allow_long_sub">Pomiń limit długości</string>
+    <string name="lbl_poll_interval">Odświeżanie (s, 2–60, dom. 5)</string>
+    <string name="lbl_net_timeout">Limit czasu sieci (ms, dom. 1500)</string>
+    <string name="btn_reset_adv">Domyślne</string>
+    <string name="fb_defaults_reset">Przywrócono ustawienia domyślne.</string>
     <string name="no_log_entries">Brak logów.</string>
     <string name="log_cleared">Log wyczyszczony.</string>
     <string name="share_log_title">Wyślij log</string>
@@ -208,6 +244,7 @@
     <string name="preview_img_of_fmt">1/%1$d obr. • </string>
     <string name="preview_page_of_fmt">1/%1$d str. • </string>
     <string name="preview_error">Błąd: %1$s</string>
+    <string name="warn_shrink_fmt">Skala %1$d%% na %2$s — małe kody mogą być trudne do odczytu</string>
     <string name="sent_to_printer">Wysłano do %1$s</string>
     <string name="print_failed">Błąd: %1$s</string>
 
