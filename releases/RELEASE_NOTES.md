@@ -5,6 +5,10 @@ Archived APKs are stored under `releases/QL-Printer_v<Version>_code<Build>.apk`.
 
 ---
 
+## v2.7.5 (Build 33) — 2026-12-06
+- **Fix Framed-Label Tear-Line Overhang (`BrotherRaster.detectFramedLabels` / `findVerticalBorderWall`):** Enforced top/bottom corner reach (`<= max(16, bh/28)`), strict interior gap bounds on both solid and dashed/dotted walls, uniform 6-slice coverage across all 4 walls, and an intermediate horizontal-line overhang density guard so a dotted scissors tear line below a shipping label (e.g. below `"Return Authorization Slip"`) can never extend the cropped box past the label's true bottom border
+- **Diagnostic Printed Label Preview:** `QlPrintService` now writes the unpacked WYSIWYG PNG of Label 1 to the app's external cache (`last_printed_label.png`) for exact raster verification
+
 ## v2.7.4 (Build 32) — 2026-12-06
 - **Return Authorization Slip & Pre-Block Browser Header/Footer Stripping:** Added `BrotherRaster.clearRunningHeadersFooters(...)` before coarse block merging so thin browser URL headers (`~55–110 px` above Page 2 slips) and `"2 of 2"` footers are cleanly stripped before cropping, isolating the RMA Return Authorization Slip and auto-rotating it `+90°` CW into standard QL portrait orientation
 - **1-Page Combined Return Sheet RMA Slip Detection:** Added `BrotherRaster.hasBarcode1D(...)` and `findTrailingBarcodeSlip(...)` so single-page A4/Letter return PDFs containing both a framed shipping label and a trailing RMA barcode slip automatically split into Label 1 + Label 2 (while ignoring plain-text instructions or orphaned headings without barcodes)

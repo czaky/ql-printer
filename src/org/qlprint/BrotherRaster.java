@@ -619,11 +619,28 @@ public final class BrotherRaster {
                 }
                 int span = lx - fx + 1;
                 if (span < minSpan) continue;
-                boolean isSolid = (dark * 100 >= span * 75);
+                boolean isSolid = (dark * 100 >= span * 75 && maxWhite <= Math.max(14, span / 25));
                 boolean isDashed = (dark * 100 >= span * 14 && dark * 100 < span * 75
-                        && runs >= 8 && maxWhite <= Math.max(42, span / 7));
+                        && runs >= 8 && maxWhite <= Math.max(32, span / 12));
                 if (isSolid || isDashed) {
-                    rawLines.add(new int[]{y, fx, lx});
+                    // Verify uniform coverage across all 6 horizontal slices of [fx..lx]
+                    boolean uniformH = true;
+                    for (int s = 0; s < 6; s++) {
+                        int sx0 = fx + (s * span) / 6;
+                        int sx1 = fx + ((s + 1) * span) / 6 - 1;
+                        int sLen = Math.max(1, sx1 - sx0 + 1);
+                        int sDark = 0;
+                        for (int sx = sx0; sx <= sx1; sx++) {
+                            if (Math.min(lum[row0 + sx], lum[row1 + sx]) < thrBorder) sDark++;
+                        }
+                        if (sDark * 100 < sLen * 10) {
+                            uniformH = false;
+                            break;
+                        }
+                    }
+                    if (uniformH) {
+                        rawLines.add(new int[]{y, fx, lx});
+                    }
                 }
             }
         }
@@ -680,6 +697,24 @@ public final class BrotherRaster {
                 if (leftWallX < 0) continue;
                 int rightWallX = findVerticalBorderWall(lum, w, h, bx1 - 6, bx1 + 4, by0, by1, thrBorder);
                 if (rightWallX < 0) continue;
+
+                // Reject boxes that overshoot past a real bottom/top border into a wall-free overhang
+                // (e.g. a dotted horizontal scissors tear-line below a shipping label).
+                boolean overhang = false;
+                for (int k = i + 1; k < j; k++) {
+                    int[] mid = hLines.get(k);
+                    if (mid[0] <= by0 + 24 || mid[0] >= by1 - 24) continue;
+                    if (Math.abs(mid[1] - bx0) <= xTol && Math.abs(mid[2] - bx1) <= xTol) {
+                        if (verticalWallDensityPct(lum, w, leftWallX, by0, mid[0], thrBorder) < 12
+                                || verticalWallDensityPct(lum, w, rightWallX, by0, mid[0], thrBorder) < 12
+                                || verticalWallDensityPct(lum, w, leftWallX, mid[0], by1, thrBorder) < 12
+                                || verticalWallDensityPct(lum, w, rightWallX, mid[0], by1, thrBorder) < 12) {
+                            overhang = true;
+                            break;
+                        }
+                    }
+                }
+                if (overhang) continue;
 
                 // Verify non-empty label interior (3%..72% ink)
                 int ix0 = Math.min(rightWallX - 1, leftWallX + 12);
@@ -738,25 +773,46 @@ public final class BrotherRaster {
         return result;
     }
 
+    private static int verticalWallDensityPct(int[] lum, int w, int cx, int y0, int y1, int thr) {
+        int len = y1 - y0 + 1;
+        if (len <= 0) return 0;
+        int dark = 0;
+        for (int y = y0; y <= y1; y++) {
+            int off = y * w + cx;
+            if (lum[off - 1] < thr || lum[off] < thr || lum[off + 1] < thr) dark++;
+        }
+        return (dark * 100) / len;
+    }
+
     private static int findVerticalBorderWall(int[] lum, int w, int h,
                                               int xFrom, int xTo, int y0, int y1, int thr) {
         int bh = y1 - y0 + 1;
         if (bh < 20) return -1;
         int xs = Math.max(1, xFrom);
         int xe = Math.min(w - 2, xTo);
+        int maxCornerGap = Math.max(16, bh / 28);
         int bestX = -1;
         int bestDark = -1;
+        int[] segDark = new int[6];
         for (int cx = xs; cx <= xe; cx++) {
             int vDark = 0;
             int vRuns = 0;
             int curW = 0;
             int maxW = 0;
+            int firstDarkY = -1;
+            int lastDarkY = -1;
             boolean inD = false;
+            java.util.Arrays.fill(segDark, 0);
             for (int y = y0; y <= y1; y++) {
                 int off = y * w + cx;
                 boolean isD = lum[off - 1] < thr || lum[off] < thr || lum[off + 1] < thr;
                 if (isD) {
                     vDark++;
+                    if (firstDarkY < 0) firstDarkY = y;
+                    lastDarkY = y;
+                    int seg = ((y - y0) * 6) / bh;
+                    if (seg >= 6) seg = 5;
+                    segDark[seg]++;
                     if (!inD) {
                         vRuns++;
                         inD = true;
@@ -769,10 +825,24 @@ public final class BrotherRaster {
                 }
             }
             if (curW > maxW) maxW = curW;
-            boolean isSolid = vDark * 100 >= bh * 72;
+            if (firstDarkY < 0 || (firstDarkY - y0) > maxCornerGap || (y1 - lastDarkY) > maxCornerGap) {
+                continue;
+            }
+            boolean isSolid = vDark * 100 >= bh * 75 && maxW <= Math.max(14, bh / 25);
             boolean isDashed = vDark * 100 >= bh * 14 && vRuns >= 6
-                    && maxW <= Math.max(42, bh / 6);
-            if ((isSolid || isDashed) && vDark > bestDark) {
+                    && maxW <= Math.max(32, bh / 14);
+            if (!isSolid && !isDashed) continue;
+
+            // Verify wall is present in every 1/6th vertical slice of [y0..y1]
+            int sliceLen = Math.max(1, bh / 6);
+            boolean uniformV = true;
+            for (int s = 0; s < 6; s++) {
+                if (segDark[s] * 100 < sliceLen * 10) {
+                    uniformV = false;
+                    break;
+                }
+            }
+            if (uniformV && vDark > bestDark) {
                 bestDark = vDark;
                 bestX = cx;
             }

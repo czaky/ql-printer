@@ -77,6 +77,11 @@ public class TestBlocks {
         for (int y = 580; y < 1160; y += 12) g.fillRect(580, y, 140, 5);
         g.drawString("SHIP TO: AMAZON RETURNS", 100, 900);
         g.drawString("Return Authorization Slip", 70, 1265);
+        g.drawString("Place this barcode and item description inside your return package.", 70, 1300);
+        // Full-width fine dotted horizontal scissors tear-line 134 px below the dashed box (must NOT extend box!)
+        g.setStroke(new BasicStroke(2f, BasicStroke.CAP_BUTT, BasicStroke.JOIN_MITER,
+                10f, new float[]{2f, 9f}, 0f));
+        g.drawLine(64, 1337, 1023, 1337);
         g.drawString("1 of 2", 20, 1730);
         g.dispose();
 
@@ -103,6 +108,10 @@ public class TestBlocks {
         gs.setFont(new Font("SansSerif", Font.BOLD, 30));
         gs.drawString("USPS PRIORITY MAIL", 140, 220);
         gs.drawString("Instructions below label", 100, 700);
+        // Dotted tear-off line 110 px below solid box (must NOT extend solid box downward!)
+        gs.setStroke(new BasicStroke(2f, BasicStroke.CAP_BUTT, BasicStroke.JOIN_MITER,
+                10f, new float[]{3f, 8f}, 0f));
+        gs.drawLine(100, 730, 860, 730);
         gs.dispose();
 
         List<int[]> solidBoxes = BrotherRaster.detectFramedLabels(toLum(solidSheet), 1000, 1400);

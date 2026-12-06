@@ -654,6 +654,27 @@ public class QlPrintService extends PrintService {
                         pg.close();
                     }
                 }
+                // Save unpacked WYSIWYG preview of Label 1 in app external cache for diagnostics
+                if (!rendered.isEmpty()) {
+                    File extCache = getExternalCacheDir();
+                    if (extCache != null) {
+                        android.graphics.Bitmap prevBmp = null;
+                        try {
+                            prevBmp = Rasterizer.previewBitmap(rendered.get(0),
+                                    geom.devicePx, geom.printablePx, geom.rightMargin);
+                            File outPng = new File(extCache, "last_printed_label.png");
+                            FileOutputStream fos = new FileOutputStream(outPng);
+                            try {
+                                prevBmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, fos);
+                            } finally {
+                                fos.close();
+                            }
+                        } catch (Throwable ignored) {
+                        } finally {
+                            if (prevBmp != null && !prevBmp.isRecycled()) prevBmp.recycle();
+                        }
+                    }
+                }
             } finally {
                 renderer.close();
             }
