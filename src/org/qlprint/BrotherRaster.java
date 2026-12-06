@@ -1777,14 +1777,16 @@ public final class BrotherRaster {
         int cx1 = Math.max(cx0 + 1, Math.min(w - 1, px1));
         int cy1 = Math.max(cy0 + 1, Math.min(h - 1, py1));
 
-        // 1a. Snap to pixel-exact 4-wall framed label if IoU >= 0.45 (ignore full-bleed >= 82% outer dark frames)
+        // 1a. Snap to pixel-exact 4-wall framed label if IoU >= 0.68 and frame doesn't shrink box < 70%
         List<int[]> framed = detectFramedLabels(lum, w, h);
         int[] bestFrame = null;
-        float bestIou = 0.45f;
+        float bestIou = 0.68f;
         long pageArea = (long) w * h;
+        long cArea = (long) (cx1 - cx0 + 1) * (cy1 - cy0 + 1);
         for (int[] f : framed) {
             long fArea = (long) (f[2] - f[0] + 1) * (f[3] - f[1] + 1);
             if (fArea * 100L >= pageArea * 82L) continue;
+            if (fArea * 100L < cArea * 70L) continue;
             float iou = boxIou(cx0, cy0, cx1, cy1, f[0], f[1], f[2], f[3]);
             if (iou >= bestIou) {
                 bestIou = iou;
@@ -1824,21 +1826,21 @@ public final class BrotherRaster {
                         if (v >= 0 && v < 256) { inHist[v]++; inTot++; }
                     }
                 }
-                int p85 = 0, acc = 0, tgt85 = Math.max(1, inTot * 85 / 100);
+                int p92 = 0, acc = 0, tgt92 = Math.max(1, inTot * 92 / 100);
                 for (int i = 0; i < 256; i++) {
                     acc += inHist[i];
-                    if (acc >= tgt85) { p85 = i; break; }
+                    if (acc >= tgt92) { p92 = i; break; }
                 }
-                if (p85 >= 190 && p85 - borderMed >= 40) {
-                    int paperThr = borderMed + (p85 - borderMed) * 60 / 100;
+                if (p92 >= 182 && p92 - borderMed >= 38) {
+                    int paperThr = borderMed + (p92 - borderMed) * 58 / 100;
                     int padX = Math.max(10, (cx1 - cx0) / 16);
                     int padY = Math.max(10, (cy1 - cy0) / 16);
                     int sx0 = Math.max(0, cx0 - padX);
                     int sy0 = Math.max(0, cy0 - padY);
                     int sx1 = Math.min(w - 1, cx1 + padX);
                     int sy1 = Math.min(h - 1, cy1 + padY);
-                    int minRowBright = Math.max(12, (sx1 - sx0 + 1) / 5);
-                    int minColBright = Math.max(12, (sy1 - sy0 + 1) / 5);
+                    int minRowBright = Math.max(8, (sx1 - sx0 + 1) / 12);
+                    int minColBright = Math.max(8, (sy1 - sy0 + 1) / 12);
                     int bt0 = sy1, bt1 = sy0, bl0 = sx1, bl1 = sx0;
                     for (int y = sy0; y <= sy1; y++) {
                         int rOff = y * w, cnt = 0;
@@ -1858,7 +1860,7 @@ public final class BrotherRaster {
                             }
                         }
                         if (bl1 > bl0 + 24) {
-                            return new int[]{bl0, bt0, bl1, bt1};
+                            return enforceBarcodeQuietZoneUnion(lum, w, h, new int[]{bl0, bt0, bl1, bt1});
                         }
                     }
                 }

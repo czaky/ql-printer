@@ -5,6 +5,10 @@ Archived APKs are stored under `releases/QL-Printer_v<Version>_code<Build>.apk`.
 
 ---
 
+## v2.8.4 (Build 38) — 2026-12-06
+- **10× Scaled `QLN3` On-Device Neural Label & Skew Detector (`QlLabelNet`, `391,785` params / `391.5 KB`, `96×96×6 → 24×24×9`):** Scaled the embedded pure-Java Mixed `INT8-H` detector (`res/raw/ql_label_net.bin`) ~10× from 7 layers (`40.8 KB`) to 10 layers (`391.5 KB`), adding 6-channel paper-leveled + raw parcel brightness/contrast features, higher-resolution `24×24` FCOS grid, and a 9th continuous fine-skew angle head (`angleDeg ∈ [-25°..+25°]`) distilled on CUDA from a `3.41M`-param FP32 Teacher (`meanIoU` `0.895 → 0.927`, `Precision` `0.940 → 0.967`, `Recall` `0.971 → 0.977`, `F1` `0.956 → 0.972`, `RotAcc` `95.7% → 96.8%`, `NegFP` `4.3% → 2.3%`, zero native `.so` libraries)
+- **Hardened Neural Box Snapping on Multi-Box Waybills & Dark Cardboard (`BrotherRaster.refinePredictedLabelBox`):** Tightened 4-wall frame snapping (`IoU ≥ 0.68`, `area ≥ 70%`) to stop inner address sub-tables from truncating full-label detections, and upgraded dark-background white-sticker snapping (`p92`, `1/12` bright-row coverage, mandatory `enforceBarcodeQuietZoneUnion`) to isolate small skewed stickers off brown cardboard boxes cleanly
+
 ## v2.8.3 (Build 37) — 2026-12-06
 - **Use Non-Restricted 1-Tap Notification Permission for Preview (`UiHelper` / `SettingsActivity` / `PrintOptionsActivity`):** Fixed `openPreviewPermissionSetup` colliding `POST_NOTIFICATIONS` with Android 15–17's ECM-restricted *"Display over other apps"* screen (`EnhancedConfirmationDialogActivity` → *"App was denied access"* on sideloaded APKs / during calls). Tapping **`Allow preview notifications`** now opens the standard 1-tap system notification prompt (never blocked by ECM) and hides the setup banner as soon as Notifications are granted
 

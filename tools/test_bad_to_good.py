@@ -54,6 +54,9 @@ public class BadToGoodRunner {
         QlLabelNet net = QlLabelNet.load(new FileInputStream("res/raw/ql_label_net.bin"));
         List<String> lines = Files.readAllLines(Paths.get(args[0]), StandardCharsets.UTF_8);
         StringBuilder report = new StringBuilder();
+        long sumPredictNs = 0L;
+        int timedCount = 0;
+        int idxCase = 0;
         for (String ln : lines) {
             String[] p = ln.split("\t");
             if (p.length < 2) continue;
@@ -64,12 +67,21 @@ public class BadToGoodRunner {
             int w = src.getWidth(), h = src.getHeight();
             int[] lum = toLum(src);
 
+            long t0 = System.nanoTime();
             List<QlLabelNet.Detection> dets = net.predict(lum, w, h, 0.38f);
+            long dt = System.nanoTime() - t0;
+            if (idxCase >= 2) {
+                sumPredictNs += dt;
+                timedCount++;
+            }
+            idxCase++;
             int[] box;
             float conf = 0f;
+            float netAngle = 0f;
             if (!dets.isEmpty()) {
                 QlLabelNet.Detection d = dets.get(0);
                 conf = d.confidence;
+                netAngle = d.angleDeg;
                 box = BrotherRaster.refinePredictedLabelBox(lum, w, h, d.x0, d.y0, d.x1, d.y1);
             } else {
                 List<int[]> framed = BrotherRaster.detectFramedLabels(lum, w, h);
@@ -89,6 +101,9 @@ public class BadToGoodRunner {
                     cLum, cw, ch, 1200, 1800, true);
             float fineSkew = tf.autoStretch ? 0f
                     : BrotherRaster.estimateFineSkewDeg(cLum, cw, ch, 0, 0, cw - 1, ch - 1);
+            if (!tf.autoStretch && fineSkew == 0f && Math.abs(netAngle) >= 2.5f) {
+                fineSkew = netAngle;
+            }
             float totalDeg = tf.rotDeg + fineSkew;
 
             boolean swap = (tf.rotDeg == 90 || tf.rotDeg == 270);
@@ -125,6 +140,10 @@ public class BadToGoodRunner {
                     inFile.getName(), box[0], box[1], box[2], box[3], conf, tf.rotDeg, fineSkew, tf.autoStretch));
         }
         Files.write(Paths.get(args[1]), report.toString().getBytes(StandardCharsets.UTF_8));
+        if (timedCount > 0) {
+            System.out.printf(Locale.US, "Java QlLabelNet.predict avg latency (%d warmed images): %.1f ms%n",
+                    timedCount, (sumPredictNs / 1e6) / timedCount);
+        }
     }
 }
 """
