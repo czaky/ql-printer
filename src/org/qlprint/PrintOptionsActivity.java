@@ -38,6 +38,7 @@ public class PrintOptionsActivity extends Activity {
     private Spinner cropSpin;
     private Spinner printScopeSpin;
     private LinearLayout cropSwitchesBox;
+    private LinearLayout previewPermBanner;
     private LinearLayout gammaBox;
     private TextView gammaValText;
     private TextView darknessValText;
@@ -118,6 +119,16 @@ public class PrintOptionsActivity extends Activity {
         setContentView(buildUi(pInfo, halftoneMode, cropMode, printScope, cutMode, rotMode, fitMode));
     }
 
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (previewPermBanner != null) {
+            SharedPreferences p = getSharedPreferences("ql", MODE_PRIVATE);
+            previewPermBanner.setVisibility(
+                    UiHelper.needsPreviewPermissionBanner(this, p) ? View.VISIBLE : View.GONE);
+        }
+    }
+
     private View buildUi(PrinterInfo pInfo, int halftoneMode, int cropMode, int printScope, int cutMode, int rotMode, int fitMode) {
         ScrollView scroll = new ScrollView(this);
         LinearLayout root = new LinearLayout(this);
@@ -167,6 +178,12 @@ public class PrintOptionsActivity extends Activity {
 
         LinearLayout optCard = UiHelper.card(this);
         optCard.addView(UiHelper.sectionTitle(this, getString(R.string.this_print_job_section)));
+
+        SharedPreferences p = getSharedPreferences("ql", MODE_PRIVATE);
+        previewPermBanner = UiHelper.buildPreviewPermBanner(this);
+        previewPermBanner.setVisibility(
+                UiHelper.needsPreviewPermissionBanner(this, p) ? View.VISIBLE : View.GONE);
+        optCard.addView(previewPermBanner);
 
         printScopeSpin = UiHelper.addLabeledSpinner(this, optCard,
                 getString(R.string.lbl_print_scope),

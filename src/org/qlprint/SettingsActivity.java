@@ -128,6 +128,7 @@ public class SettingsActivity extends Activity {
     private Switch autoContrastSw, allowLongSw;
     private boolean suppressAdvWatchers = false;
     private TextView diagLogOut;
+    private LinearLayout previewPermBanner;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -148,6 +149,10 @@ public class SettingsActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        if (previewPermBanner != null) {
+            previewPermBanner.setVisibility(
+                    UiHelper.needsPreviewPermissionBanner(this, prefs) ? View.VISIBLE : View.GONE);
+        }
         refreshAllUi();
         PrinterStore.PrinterEntry cur = activePrinter();
         if (!scanning && (cur == null || !cur.online)) {
@@ -363,8 +368,18 @@ public class SettingsActivity extends Activity {
                     @Override
                     public void onCheckedChanged(CompoundButton b, boolean checked) {
                         prefs.edit().putBoolean("preview_print_service", checked).apply();
+                        if (previewPermBanner != null) {
+                            previewPermBanner.setVisibility(
+                                    UiHelper.needsPreviewPermissionBanner(SettingsActivity.this, prefs)
+                                            ? View.VISIBLE : View.GONE);
+                        }
                     }
                 }));
+
+        previewPermBanner = UiHelper.buildPreviewPermBanner(this);
+        previewPermBanner.setVisibility(
+                UiHelper.needsPreviewPermissionBanner(this, prefs) ? View.VISIBLE : View.GONE);
+        defCard.addView(previewPermBanner);
 
         defCard.addView(UiHelper.switchRow(this, getString(R.string.sw_auto_crop),
                 getString(R.string.sw_auto_crop_sub),

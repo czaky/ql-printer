@@ -778,4 +778,55 @@ public final class UiHelper {
         } catch (Throwable ignored) {
         }
     }
+
+    /**
+     * Opens official Android permission setup for Android Print WYSIWYG Preview:
+     * requests POST_NOTIFICATIONS on Android 13+ (for Heads-Up Preview banners) and opens
+     * "Display over other apps" (SYSTEM_ALERT_WINDOW) for instant zero-tap pop-up previews.
+     */
+    public static void openPreviewPermissionSetup(Activity act) {
+        if (act == null) return;
+        if (Build.VERSION.SDK_INT >= 33
+                && act.checkSelfPermission("android.permission.POST_NOTIFICATIONS")
+                != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            try {
+                act.requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 101);
+            } catch (Throwable ignored) {
+            }
+        }
+        if (Build.VERSION.SDK_INT >= 23 && !android.provider.Settings.canDrawOverlays(act)) {
+            try {
+                android.content.Intent i = new android.content.Intent(
+                        android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                        android.net.Uri.parse("package:" + act.getPackageName()));
+                act.startActivity(i);
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    /** Returns true when Preview before printing needs overlay/notification permission on Android 10+. */
+    public static boolean needsPreviewPermissionBanner(Context c, android.content.SharedPreferences p) {
+        return Build.VERSION.SDK_INT >= 29
+                && PrinterStore.readPreviewPrintService(p)
+                && !QlPrintService.canOverlayPopup(c);
+    }
+
+    /** Compact info panel + 1-tap "Allow pop-up preview" button shown when overlay permission is off. */
+    public static LinearLayout buildPreviewPermBanner(final Activity act) {
+        LinearLayout panel = subPanel(act);
+        TextView msg = bodyText(act, act.getString(R.string.banner_popup_perm), true);
+        msg.setTextSize(12);
+        msg.setPadding(0, 0, 0, dp(act, 8));
+        panel.addView(msg);
+        TextView btn = chipButton(act, act.getString(R.string.btn_allow_popup), new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                openPreviewPermissionSetup(act);
+            }
+        });
+        panel.addView(btn, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        return panel;
+    }
 }

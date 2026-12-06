@@ -252,6 +252,7 @@ public class SharePrintActivity extends Activity {
         if (tok == null) return;
         QlPrintService.PendingServiceJob pj = QlPrintService.peekPendingJob(tok);
         if (pj == null) return;
+        QlPrintService.markPreviewOpened(tok);
         psJobToken = tok;
         inputMode = MODE_PDF;
         tempPdf = pj.pdfFile;

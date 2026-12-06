@@ -328,4 +328,8 @@
     <string name="sw_preview_print">Vista previa al imprimir</string>
     <string name="sw_preview_print_sub">Mostrar recorte y opciones al imprimir</string>
     <string name="share_sub_print_svc">Vista previa Android</string>
+    <string name="btn_allow_popup">Permitir vista emergente</string>
+    <string name="banner_popup_perm">Active «Mostrar sobre otras apps» (o notificaciones) para abrir la vista previa al pulsar Imprimir; si no, se imprimirá directamente.</string>
+    <string name="notif_preview_title">Etiqueta lista para revisar</string>
+    <string name="notif_preview_body">Toque para ver recorte, Página o QR</string>
 </resources>

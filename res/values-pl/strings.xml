@@ -328,4 +328,8 @@
     <string name="sw_preview_print">Podgląd przed drukiem</string>
     <string name="sw_preview_print_sub">Pokaż kadr i opcje po kliknięciu Drukuj</string>
     <string name="share_sub_print_svc">Podgląd druku Android</string>
+    <string name="btn_allow_popup">Zezwól na podgląd pop-up</string>
+    <string name="banner_popup_perm">Włącz „Wyświetlaj nad innymi aplikacjami” (lub powiadomienia), aby otwierać podgląd po kliknięciu Drukuj — inaczej druk ruszy od razu.</string>
+    <string name="notif_preview_title">Etykieta gotowa do podglądu</string>
+    <string name="notif_preview_body">Dotknij: kadr, Cała strona lub QR</string>
 </resources>

@@ -1,13 +1,19 @@
 package org.qlprint;
 
+import android.app.ActivityOptions;
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
 import android.graphics.pdf.PdfRenderer;
 import android.net.wifi.WifiManager;
 import android.os.Build;
+import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.ParcelFileDescriptor;
@@ -94,29 +100,104 @@ public class QlPrintService extends PrintService {
         final JobOptions opts;
         final boolean explicitScope;
         final long createdAtMs;
+        final int notifId;
+        volatile boolean openedInUi = false;
 
         PendingServiceJob(String token, PrintJob printJob, File pdfFile, JobOptions opts,
-                          boolean explicitScope, long createdAtMs) {
+                          boolean explicitScope, long createdAtMs, int notifId) {
             this.token = token;
             this.printJob = printJob;
             this.pdfFile = pdfFile;
             this.opts = opts;
             this.explicitScope = explicitScope;
             this.createdAtMs = createdAtMs;
+            this.notifId = notifId;
         }
     }
 
+    private static final String CHANNEL_PREVIEW = "ql_preview";
     private static final ConcurrentHashMap<String, PendingServiceJob> PENDING_JOBS =
             new ConcurrentHashMap<>();
+    private static volatile QlPrintService activeInstance = null;
+
+    static boolean canOverlayPopup(Context c) {
+        if (c == null) return false;
+        return Build.VERSION.SDK_INT < 23 || Settings.canDrawOverlays(c);
+    }
+
+    static boolean canPostNotifications(Context c) {
+        if (c == null) return false;
+        if (Build.VERSION.SDK_INT >= 33) {
+            if (c.checkSelfPermission("android.permission.POST_NOTIFICATIONS")
+                    != PackageManager.PERMISSION_GRANTED) {
+                return false;
+            }
+        }
+        if (Build.VERSION.SDK_INT >= 24) {
+            NotificationManager nm = (NotificationManager) c.getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm != null && !nm.areNotificationsEnabled()) return false;
+        }
+        return true;
+    }
+
+    private static Bundle allowBalBundle() {
+        if (Build.VERSION.SDK_INT >= 34) {
+            return ActivityOptions.makeBasic()
+                    .setPendingIntentCreatorBackgroundActivityStartMode(
+                            ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED)
+                    .toBundle();
+        }
+        return null;
+    }
+
+    private static void dismissNotification(Context c, int notifId) {
+        if (c == null || notifId == 0) return;
+        try {
+            NotificationManager nm = (NotificationManager) c.getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm != null) nm.cancel(notifId);
+        } catch (Throwable ignored) {
+        }
+    }
 
     static PendingServiceJob peekPendingJob(String token) {
         return token != null ? PENDING_JOBS.get(token) : null;
+    }
+
+    static void markPreviewOpened(String token) {
+        if (token == null) return;
+        PendingServiceJob pj = PENDING_JOBS.get(token);
+        if (pj != null) {
+            pj.openedInUi = true;
+            QlPrintService svc = activeInstance;
+            if (svc != null) dismissNotification(svc, pj.notifId);
+        }
+    }
+
+    static void executePendingJobInBackground(Context ctx, String token) {
+        if (token == null) return;
+        final PendingServiceJob pj = PENDING_JOBS.remove(token);
+        if (pj == null) return;
+        dismissNotification(ctx, pj.notifId);
+        final QlPrintService svc = activeInstance;
+        if (svc != null && svc.executor != null && !svc.executor.isShutdown()) {
+            svc.executor.execute(new Runnable() {
+                @Override
+                public void run() {
+                    svc.processJobWithFile(pj.printJob, pj.pdfFile, pj.opts);
+                }
+            });
+        } else {
+            if (pj.pdfFile != null) pj.pdfFile.delete();
+            cancelPendingPrintJobHandle(pj.printJob);
+        }
     }
 
     static void completePendingJob(String token, final String errorOrNull) {
         if (token == null) return;
         final PendingServiceJob pj = PENDING_JOBS.remove(token);
         if (pj == null) return;
+        QlPrintService svc = activeInstance;
+        if (svc != null) dismissNotification(svc, pj.notifId);
         if (pj.pdfFile != null) pj.pdfFile.delete();
         new Handler(Looper.getMainLooper()).post(new Runnable() {
             @Override
@@ -137,13 +218,20 @@ public class QlPrintService extends PrintService {
         if (token == null) return;
         final PendingServiceJob pj = PENDING_JOBS.remove(token);
         if (pj == null) return;
+        QlPrintService svc = activeInstance;
+        if (svc != null) dismissNotification(svc, pj.notifId);
         if (pj.pdfFile != null) pj.pdfFile.delete();
+        cancelPendingPrintJobHandle(pj.printJob);
+    }
+
+    private static void cancelPendingPrintJobHandle(final PrintJob printJob) {
+        if (printJob == null) return;
         new Handler(Looper.getMainLooper()).post(new Runnable() {
             @Override
             public void run() {
                 try {
-                    if (!pj.printJob.isCompleted() && !pj.printJob.isFailed() && !pj.printJob.isCancelled()) {
-                        pj.printJob.cancel();
+                    if (!printJob.isCompleted() && !printJob.isFailed() && !printJob.isCancelled()) {
+                        printJob.cancel();
                     }
                 } catch (Throwable ignored) {
                 }
@@ -172,6 +260,7 @@ public class QlPrintService extends PrintService {
     @Override
     public void onCreate() {
         super.onCreate();
+        activeInstance = this;
         CrashLog.install(this);
         Rasterizer.initLabelNet(this);
         executor = Executors.newSingleThreadExecutor();
@@ -194,7 +283,35 @@ public class QlPrintService extends PrintService {
     }
 
     @Override
+    protected void onConnected() {
+        super.onConnected();
+        // Clear any orphaned PrintJobs left in STATE_STARTED from a previous process crash/restart
+        try {
+            List<PrintJob> active = getActivePrintJobs();
+            if (active != null) {
+                for (PrintJob pj : active) {
+                    if (pj != null && pj.isStarted()) {
+                        boolean tracked = false;
+                        for (PendingServiceJob p : PENDING_JOBS.values()) {
+                            if (p.printJob.getId().equals(pj.getId())) {
+                                tracked = true;
+                                break;
+                            }
+                        }
+                        if (!tracked) {
+                            pj.cancel();
+                            CrashLog.writeInfo(this, "Cleared orphaned print job on reconnect");
+                        }
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    @Override
     public void onDestroy() {
+        if (activeInstance == this) activeInstance = null;
         releaseMulticastLock();
         CrashLog.writeInfo(this, "Print service process stopped");
         if (executor != null) executor.shutdownNow();
@@ -411,7 +528,7 @@ public class QlPrintService extends PrintService {
         if (Build.VERSION.SDK_INT >= 23) {
             flags |= PendingIntent.FLAG_IMMUTABLE;
         }
-        return PendingIntent.getActivity(this, reqCode, intent, flags);
+        return PendingIntent.getActivity(this, reqCode, intent, flags, allowBalBundle());
     }
 
     private PrinterInfo buildPrinter(PrinterStore.PrinterEntry e) {
@@ -427,7 +544,8 @@ public class QlPrintService extends PrintService {
 
         boolean imp = UiHelper.isImperial(this);
         int defScope = PrinterStore.readPrintScope(p);
-        boolean previewOn = PrinterStore.readPreviewPrintService(p);
+        boolean previewOn = PrinterStore.readPreviewPrintService(p)
+                && (canOverlayPopup(this) || canPostNotifications(this));
         String[] scopeNames = getResources().getStringArray(R.array.print_scope_modes);
         int[] scopeOrder = new int[]{
                 BrotherRaster.SCOPE_SMART_AUTO,
@@ -440,11 +558,18 @@ public class QlPrintService extends PrintService {
             BrotherRaster.DieCutSpec spec = BrotherRaster.lookupDieCut(diecutId);
             int[] dims = BrotherRaster.dieCutDimsMm(spec);
             shortMedia = BrotherRaster.formatAreaMeasure(dims[0], dims[1], imp, false);
+            int baseW = mmToMils(spec.tapeMm);
+            int baseH = mmToMils(spec.lenMm);
+            int nonDefRank = 0;
             for (int sc : scopeOrder) {
+                boolean isDef = (sc == defScope);
+                // Keep canonical spec.id & exact heightMils on the default preset, and 1..3 mil
+                // unique heights on non-default presets so PrintSpooler's closest-size matcher
+                // ALWAYS resolves deterministically to defScope (never tie-breaking to last item).
+                String id = isDef ? spec.id : encodeScopeMediaId(spec.id, sc);
+                int hMils = isDef ? baseH : Math.max(300, baseH - (++nonDefRank));
                 cb.addMediaSize(new PrintAttributes.MediaSize(
-                        encodeScopeMediaId(spec.id, sc),
-                        shortMedia + " \u2022 " + scopeNames[sc],
-                        mmToMils(spec.tapeMm), mmToMils(spec.lenMm)), sc == defScope);
+                        id, shortMedia + " \u2022 " + scopeNames[sc], baseW, hMils), isDef);
             }
         } else {
             int lastFmt = e.lastFmtMm > 0 ? e.lastFmtMm : 100;
@@ -454,14 +579,21 @@ public class QlPrintService extends PrintService {
             }
             shortMedia = BrotherRaster.formatMeasure(roll, imp, false);
             String shortRollArea = BrotherRaster.formatAreaMeasure(roll, defaultLen, imp, false);
+            String baseId = roll + "x" + defaultLen;
+            int baseW = mmToMils(roll);
+            int baseH = mmToMils(defaultLen);
+            int nonDefRank = 0;
             for (int sc : scopeOrder) {
+                boolean isDef = (sc == defScope);
+                String id = isDef ? baseId : encodeScopeMediaId(baseId, sc);
+                int hMils = isDef ? baseH : Math.max(300, baseH - (++nonDefRank));
                 cb.addMediaSize(new PrintAttributes.MediaSize(
-                        encodeScopeMediaId(roll + "x" + defaultLen, sc),
-                        shortRollArea + " \u2022 " + scopeNames[sc],
-                        mmToMils(roll), mmToMils(defaultLen)), sc == defScope);
+                        id, shortRollArea + " \u2022 " + scopeNames[sc], baseW, hMils), isDef);
             }
             for (PrintAttributes.MediaSize ms : buildMediaSizes(roll, allowLong, imp)) {
-                cb.addMediaSize(ms, false);
+                if (!baseId.equals(ms.getId())) {
+                    cb.addMediaSize(ms, false);
+                }
             }
         }
         cb.addResolution(new PrintAttributes.Resolution("ql300", "300 dpi", 300, 300), true);
@@ -708,6 +840,79 @@ public class QlPrintService extends PrintService {
         return pdf;
     }
 
+    private void postPreviewNotification(PendingServiceJob pj) {
+        NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+        if (nm == null) {
+            fallbackDirectPrint(pj.token);
+            return;
+        }
+        if (Build.VERSION.SDK_INT >= 26) {
+            NotificationChannel ch = new NotificationChannel(
+                    CHANNEL_PREVIEW, getString(R.string.share_sub_print_svc),
+                    NotificationManager.IMPORTANCE_HIGH);
+            ch.setDescription(getString(R.string.notif_preview_body));
+            nm.createNotificationChannel(ch);
+        }
+        int piFlags = PendingIntent.FLAG_UPDATE_CURRENT;
+        if (Build.VERSION.SDK_INT >= 23) piFlags |= PendingIntent.FLAG_IMMUTABLE;
+
+        Intent openIntent = new Intent(this, SharePrintActivity.class);
+        openIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
+        openIntent.putExtra("ps_job_token", pj.token);
+        PendingIntent openPi = PendingIntent.getActivity(
+                this, pj.notifId, openIntent, piFlags, allowBalBundle());
+
+        Intent printNowIntent = new Intent(this, PrintActionReceiver.class);
+        printNowIntent.setAction(PrintActionReceiver.ACTION_PRINT_NOW);
+        printNowIntent.putExtra("ps_job_token", pj.token);
+        PendingIntent printPi = PendingIntent.getBroadcast(
+                this, pj.notifId + 1, printNowIntent, piFlags);
+
+        Intent dismissIntent = new Intent(this, PrintActionReceiver.class);
+        dismissIntent.setAction(PrintActionReceiver.ACTION_DISMISS_PREVIEW);
+        dismissIntent.putExtra("ps_job_token", pj.token);
+        PendingIntent dismissPi = PendingIntent.getBroadcast(
+                this, pj.notifId + 2, dismissIntent, piFlags);
+
+        Notification.Builder nb = (Build.VERSION.SDK_INT >= 26)
+                ? new Notification.Builder(this, CHANNEL_PREVIEW)
+                : new Notification.Builder(this);
+        nb.setSmallIcon(R.drawable.ic_printer)
+                .setContentTitle(getString(R.string.notif_preview_title))
+                .setContentText(getString(R.string.notif_preview_body))
+                .setAutoCancel(true)
+                .setContentIntent(openPi)
+                .setDeleteIntent(dismissPi);
+        if (Build.VERSION.SDK_INT < 26) {
+            nb.setPriority(Notification.PRIORITY_HIGH);
+            nb.setDefaults(Notification.DEFAULT_VIBRATE);
+        }
+        if (Build.VERSION.SDK_INT >= 23) {
+            nb.addAction(new Notification.Action.Builder(
+                    null, getString(R.string.preview_section), openPi).build());
+            nb.addAction(new Notification.Action.Builder(
+                    null, getString(R.string.btn_print_label), printPi).build());
+        }
+        nm.notify(pj.notifId, nb.build());
+    }
+
+    private void fallbackDirectPrint(String token) {
+        final PendingServiceJob pj = PENDING_JOBS.remove(token);
+        if (pj == null) return;
+        dismissNotification(this, pj.notifId);
+        if (executor != null && !executor.isShutdown()) {
+            executor.execute(new Runnable() {
+                @Override
+                public void run() {
+                    processJobWithFile(pj.printJob, pj.pdfFile, pj.opts);
+                }
+            });
+        } else {
+            if (pj.pdfFile != null) pj.pdfFile.delete();
+            finishOnMain(pj.printJob, "Print service shutting down");
+        }
+    }
+
     private void spoolAndLaunchPreview(final PrintJob job, ParcelFileDescriptor pfd,
                                        final JobOptions opts, boolean explicitScope) {
         final File spoolPdf;
@@ -720,40 +925,65 @@ public class QlPrintService extends PrintService {
                     : e.getClass().getSimpleName());
             return;
         }
+        final boolean hasOverlay = canOverlayPopup(this);
+        final boolean hasNotif = canPostNotifications(this);
+        if (!hasOverlay && !hasNotif) {
+            CrashLog.writeInfo(this,
+                    "Preview UI permission not granted yet (overlay/notifications off); printing directly.");
+            processJobWithFile(job, spoolPdf, opts);
+            return;
+        }
+
         pruneStalePendingJobs();
         final String token = UUID.randomUUID().toString();
-        PENDING_JOBS.put(token, new PendingServiceJob(
-                token, job, spoolPdf, opts, explicitScope, System.currentTimeMillis()));
+        final int notifId = 4100 + (Math.abs(token.hashCode()) % 4000);
+        final PendingServiceJob pj = new PendingServiceJob(
+                token, job, spoolPdf, opts, explicitScope, System.currentTimeMillis(), notifId);
+        PENDING_JOBS.put(token, pj);
         final String statusTxt = getString(R.string.share_sub_print_svc);
         if (mainHandler != null) {
             mainHandler.post(new Runnable() {
                 @Override
                 public void run() {
+                    if (job.isCancelled()) {
+                        cancelPendingJob(token);
+                        return;
+                    }
                     try {
-                        if (job.isCancelled()) {
-                            cancelPendingJob(token);
-                            return;
-                        }
                         job.setStatus(statusTxt);
-                        Intent pi = new Intent(QlPrintService.this, SharePrintActivity.class);
-                        pi.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
-                        pi.putExtra("ps_job_token", token);
-                        startActivity(pi);
-                    } catch (Throwable t) {
-                        Log.w(TAG, "Interactive preview blocked; falling back to direct print", t);
-                        PENDING_JOBS.remove(token);
-                        if (executor != null && !executor.isShutdown()) {
-                            executor.execute(new Runnable() {
+                    } catch (Throwable ignored) {
+                    }
+                    if (hasOverlay) {
+                        try {
+                            Intent pi = new Intent(QlPrintService.this, SharePrintActivity.class);
+                            pi.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
+                            pi.putExtra("ps_job_token", token);
+                            startActivity(pi);
+                            // 650 ms handshake watchdog: if OS silently aborted via BAL_BLOCK, cascade cleanly
+                            mainHandler.postDelayed(new Runnable() {
                                 @Override
                                 public void run() {
-                                    processJobWithFile(job, spoolPdf, opts);
+                                    PendingServiceJob still = PENDING_JOBS.get(token);
+                                    if (still != null && !still.openedInUi) {
+                                        CrashLog.writeInfo(QlPrintService.this,
+                                                "Pop-up preview did not open in 650 ms; cascading.");
+                                        if (canPostNotifications(QlPrintService.this)) {
+                                            postPreviewNotification(still);
+                                        } else {
+                                            fallbackDirectPrint(token);
+                                        }
+                                    }
                                 }
-                            });
-                        } else {
-                            spoolPdf.delete();
-                            finishOnMain(job, t.getMessage() != null ? t.getMessage()
-                                    : t.getClass().getSimpleName());
+                            }, 650L);
+                            return;
+                        } catch (Throwable t) {
+                            Log.w(TAG, "Overlay startActivity failed; cascading", t);
                         }
+                    }
+                    if (hasNotif) {
+                        postPreviewNotification(pj);
+                    } else {
+                        fallbackDirectPrint(token);
                     }
                 }
             });

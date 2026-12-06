@@ -328,4 +328,8 @@
     <string name="sw_preview_print">Preview before printing</string>
     <string name="sw_preview_print_sub">Show cropped label &amp; options on Print</string>
     <string name="share_sub_print_svc">Android Print Preview</string>
+    <string name="btn_allow_popup">Allow pop-up preview</string>
+    <string name="banner_popup_perm">Grant &quot;Display over other apps&quot; (or Notifications) so QL-Printer can open the cropped preview after tapping Print — otherwise jobs print directly.</string>
+    <string name="notif_preview_title">Label ready to preview</string>
+    <string name="notif_preview_body">Tap to preview crop, Full Page, or QR</string>
 </resources>
