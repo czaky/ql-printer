@@ -325,4 +325,7 @@
         <item>Solo código / QR</item>
         <item>Página / Foto</item>
     </string-array>
+    <string name="sw_preview_print">Vista previa al imprimir</string>
+    <string name="sw_preview_print_sub">Mostrar recorte y opciones al imprimir</string>
+    <string name="share_sub_print_svc">Vista previa Android</string>
 </resources>

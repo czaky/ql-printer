@@ -86,10 +86,12 @@ public class SharePrintActivity extends Activity {
     private final Handler uiHandler = new Handler(Looper.getMainLooper());
 
     private boolean optAutoCrop;
+    private boolean optAutoLength = true;
     private boolean optSplitMulti;
     private int optCropMode;
     private int optPrintScope;
     private boolean userPickedScope = false;
+    private boolean suppressScopeSpinCallback = false;
     private Rasterizer.ScopeInspection lastScopeInfo = null;
     private int optHalftone;
     private boolean userChangedHalftone = false;
@@ -99,7 +101,11 @@ public class SharePrintActivity extends Activity {
     private int optRotation = Rasterizer.ROTATE_AUTO;
     private int optThresholdPct = PrinterStore.DEFAULT_THRESHOLD_PCT;
     private int optGammaX100 = PrinterStore.DEFAULT_PHOTO_GAMMA_X100;
+    private int optTargetRows = 0;
     private int copies = 1;
+    private String psJobToken = null;
+    private boolean psJobCompleted = false;
+    private volatile int previewLabelIndex = 0;
     private volatile boolean sensorPollInFlight = false;
     private volatile boolean printJobInFlight = false;
 
@@ -111,7 +117,9 @@ public class SharePrintActivity extends Activity {
     private LabelPreviewView previewView;
     private LinearLayout scopeChipRow;
     private TextView previewMeta;
+    private TextView pageCycleChip;
     private TextView rotateChip;
+    private Spinner scopeSpinRef;
     private TextView copiesText;
     private TextView printBtn;
     private Spinner halftoneSpin;
@@ -138,6 +146,7 @@ public class SharePrintActivity extends Activity {
         rotLabels = getResources().getStringArray(R.array.rotate_short_labels);
 
         optAutoCrop = prefs.getBoolean("auto_crop", true);
+        optAutoLength = prefs.getBoolean("auto_doc_length", true);
         optSplitMulti = prefs.getBoolean("split_multi", true);
         optCropMode = PrinterStore.readCropMode(prefs);
         optPrintScope = PrinterStore.readPrintScope(prefs);
@@ -149,6 +158,7 @@ public class SharePrintActivity extends Activity {
         printers = PrinterStore.loadAll(this);
         selectedPrinter = PrinterStore.getDefaultPrinter(this);
 
+        applyPendingPrintServiceJob();
         classifyIntent();
         if (inputMode == MODE_TEXT && optHalftone == BrotherRaster.HALFTONE_AUTO) {
             optHalftone = BrotherRaster.HALFTONE_SHARP;
@@ -210,7 +220,13 @@ public class SharePrintActivity extends Activity {
         if (sourceBitmap != null && !sourceBitmap.isRecycled()) {
             sourceBitmap.recycle();
         }
-        if (tempPdf != null) tempPdf.delete();
+        if (psJobToken != null) {
+            if (!psJobCompleted) {
+                QlPrintService.cancelPendingJob(psJobToken);
+            }
+        } else if (tempPdf != null) {
+            tempPdf.delete();
+        }
         synchronized (cachedImages) {
             for (File f : cachedImages) f.delete();
             cachedImages.clear();
@@ -218,7 +234,57 @@ public class SharePrintActivity extends Activity {
         super.onDestroy();
     }
 
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        if (psJobToken != null && !psJobCompleted) {
+            QlPrintService.cancelPendingJob(psJobToken);
+            psJobToken = null;
+        }
+        setIntent(intent);
+        recreate();
+    }
+
+    private void applyPendingPrintServiceJob() {
+        Intent i = getIntent();
+        if (i == null) return;
+        String tok = i.getStringExtra("ps_job_token");
+        if (tok == null) return;
+        QlPrintService.PendingServiceJob pj = QlPrintService.peekPendingJob(tok);
+        if (pj == null) return;
+        psJobToken = tok;
+        inputMode = MODE_PDF;
+        tempPdf = pj.pdfFile;
+        QlPrintService.JobOptions o = pj.opts;
+        if (o != null) {
+            if (o.printerId != null) {
+                for (PrinterStore.PrinterEntry pe : printers) {
+                    if (o.printerId.equals(pe.id)) {
+                        selectedPrinter = pe;
+                        break;
+                    }
+                }
+            }
+            copies = Math.max(1, Math.min(99, o.copies));
+            optTargetRows = o.targetRows;
+            optAutoCrop = o.autoCrop;
+            optAutoLength = o.autoLength;
+            optSplitMulti = o.splitMulti;
+            optHalftone = o.halftoneMode;
+            if (o.halftoneMode != BrotherRaster.HALFTONE_AUTO) userChangedHalftone = true;
+            optCutMode = o.cutMode;
+            optRotation = Math.max(0, Math.min(rotLabels.length - 1, o.rotationMode));
+            optFitMode = o.fitMode;
+            optThresholdPct = o.thresholdPct;
+            optGammaX100 = o.gammaX100;
+            optCropMode = o.cropMode;
+            optPrintScope = o.printScope;
+            userPickedScope = pj.explicitScope;
+        }
+    }
+
     private void classifyIntent() {
+        if (psJobToken != null) return;
         Intent i = getIntent();
         if (i == null || i.getBooleanExtra("quick_text_mode", false)) {
             inputMode = MODE_TEXT;
@@ -295,10 +361,11 @@ public class SharePrintActivity extends Activity {
         int hPad = UiHelper.dp(this, 12);
         root.setPadding(hPad, UiHelper.dp(this, 10), hPad, UiHelper.dp(this, 8));
 
-        String sub = inputMode == MODE_WEB ? getString(R.string.share_sub_web)
+        String sub = psJobToken != null ? getString(R.string.share_sub_print_svc)
+                : (inputMode == MODE_WEB ? getString(R.string.share_sub_web)
                 : (inputMode == MODE_TEXT ? getString(R.string.share_sub_text)
                 : (inputMode == MODE_IMAGE ? getString(R.string.share_sub_image)
-                : getString(R.string.share_sub_pdf)));
+                : getString(R.string.share_sub_pdf))));
         LinearLayout hdr = UiHelper.headerBar(this, getString(R.string.print_label_title), sub);
         hdr.setPadding(0, 0, 0, UiHelper.dp(this, 8));
         root.addView(hdr);
@@ -413,6 +480,19 @@ public class SharePrintActivity extends Activity {
 
         // 4. WYSIWYG Preview Card (always above the fold alongside Printer + pinned Print bar)
         LinearLayout prevCard = compactCard();
+        pageCycleChip = UiHelper.chipButton(this, "1/2 \u25B8", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                previewLabelIndex++;
+                rebuildPreviewAsync();
+            }
+        });
+        pageCycleChip.setTextSize(12);
+        pageCycleChip.setMinHeight(UiHelper.dp(this, 34));
+        pageCycleChip.setPadding(UiHelper.dp(this, 10), UiHelper.dp(this, 4),
+                UiHelper.dp(this, 10), UiHelper.dp(this, 4));
+        pageCycleChip.setVisibility(View.GONE);
+
         rotateChip = UiHelper.chipButton(this, "\u21BB " + rotLabels[optRotation],
                 new View.OnClickListener() {
                     @Override
@@ -426,9 +506,19 @@ public class SharePrintActivity extends Activity {
         rotateChip.setMinHeight(UiHelper.dp(this, 34));
         rotateChip.setPadding(UiHelper.dp(this, 10), UiHelper.dp(this, 4),
                 UiHelper.dp(this, 10), UiHelper.dp(this, 4));
+
+        LinearLayout prevActions = new LinearLayout(this);
+        prevActions.setOrientation(LinearLayout.HORIZONTAL);
+        prevActions.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams pcLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        pcLp.rightMargin = UiHelper.dp(this, 6);
+        prevActions.addView(pageCycleChip, pcLp);
+        prevActions.addView(rotateChip);
+
         TextView prevTitle = UiHelper.sectionTitle(this, getString(R.string.preview_section));
         prevTitle.setPadding(0, 0, 0, 0);
-        LinearLayout prevHdr = UiHelper.headerWithAction(this, prevTitle, rotateChip);
+        LinearLayout prevHdr = UiHelper.headerWithAction(this, prevTitle, prevActions);
         prevHdr.setPadding(0, 0, 0, UiHelper.dp(this, 6));
         prevCard.addView(prevHdr);
 
@@ -477,6 +567,7 @@ public class SharePrintActivity extends Activity {
                     @Override
                     public void onCheckedChanged(CompoundButton b, boolean checked) {
                         optAutoCrop = checked;
+                        previewLabelIndex = 0;
                         rebuildPreviewAsync();
                     }
                 }));
@@ -488,6 +579,7 @@ public class SharePrintActivity extends Activity {
                         @Override
                         public void onCheckedChanged(CompoundButton b, boolean checked) {
                             optSplitMulti = checked;
+                            previewLabelIndex = 0;
                             rebuildPreviewAsync();
                         }
                     }));
@@ -496,15 +588,17 @@ public class SharePrintActivity extends Activity {
         optCard.addView(UiHelper.divider(this));
 
         if (inputMode != MODE_TEXT) {
-            Spinner scopeSpin = UiHelper.addLabeledSpinner(this, optCard,
+            scopeSpinRef = UiHelper.addLabeledSpinner(this, optCard,
                     getString(R.string.lbl_print_scope),
                     getResources().getStringArray(R.array.print_scope_modes), optPrintScope);
-            scopeSpin.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            scopeSpinRef.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
                 @Override
                 public void onItemSelected(AdapterView<?> parent, View view, int pos, long id) {
+                    if (suppressScopeSpinCallback) return;
                     if (optPrintScope != pos) {
                         userPickedScope = true;
                         optPrintScope = pos;
+                        previewLabelIndex = 0;
                         refreshScopeChipHighlights();
                         rebuildPreviewAsync();
                     }
@@ -987,10 +1081,13 @@ public class SharePrintActivity extends Activity {
         }
 
         // MODE_PDF
+        final File preSpooled = (tempPdf != null && tempPdf.exists()) ? tempPdf : null;
         Intent i = getIntent();
-        final Uri uri = Intent.ACTION_SEND.equals(i.getAction())
-                ? (Uri) i.getParcelableExtra(Intent.EXTRA_STREAM) : i.getData();
-        if (uri == null) {
+        final Uri uri = (preSpooled == null && i != null)
+                ? (Intent.ACTION_SEND.equals(i.getAction())
+                ? (Uri) i.getParcelableExtra(Intent.EXTRA_STREAM) : i.getData())
+                : null;
+        if (preSpooled == null && uri == null) {
             previewMeta.setText(getString(R.string.nothing_to_print));
             return;
         }
@@ -998,7 +1095,8 @@ public class SharePrintActivity extends Activity {
             @Override
             public void run() {
                 try {
-                    File f = copyUriToCache(uri, "share_" + System.currentTimeMillis() + ".pdf");
+                    File f = (preSpooled != null) ? preSpooled
+                            : copyUriToCache(uri, "share_" + System.currentTimeMillis() + ".pdf");
                     if (f == null) throw new IOException("Cannot read shared PDF");
                     tempPdf = f;
                     ParcelFileDescriptor pfd = ParcelFileDescriptor.open(
@@ -1025,7 +1123,7 @@ public class SharePrintActivity extends Activity {
                         @Override
                         public void run() {
                             if (UiHelper.isActivityAlive(SharePrintActivity.this)) {
-                                setIntent(new Intent());
+                                if (psJobToken == null) setIntent(new Intent());
                                 rebuildPreviewAsync();
                             }
                         }
@@ -1184,6 +1282,17 @@ public class SharePrintActivity extends Activity {
             public void onClick(View v) {
                 userPickedScope = true;
                 optPrintScope = scopeVal;
+                previewLabelIndex = 0;
+                if (scopeSpinRef != null && scopeSpinRef.getSelectedItemPosition() != scopeVal) {
+                    suppressScopeSpinCallback = true;
+                    scopeSpinRef.setSelection(scopeVal);
+                    uiHandler.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            suppressScopeSpinCallback = false;
+                        }
+                    });
+                }
                 if (!userChangedHalftone && PrinterStore.readDefaultHalftoneMode(prefs) == BrotherRaster.HALFTONE_AUTO) {
                     if (scopeVal == BrotherRaster.SCOPE_BARCODE_QR_ONLY) {
                         setHalftoneProgrammatic(BrotherRaster.HALFTONE_SHARP);
@@ -1280,16 +1389,48 @@ public class SharePrintActivity extends Activity {
                 try {
                     BrotherRaster.TargetGeometry geom =
                             BrotherRaster.resolveGeometry(model, dieCut, spec, rollMm);
+                    int effTargetRows = optTargetRows > 0
+                            ? optTargetRows : QlPrintService.milsToDots(QlPrintService.mmToMils(100));
 
-                    final List<Rasterizer.PageRaster> list = Rasterizer.renderBitmapMulti(
-                            src, geom.devicePx, geom.printablePx, geom.rightMargin,
-                            QlPrintService.milsToDots(QlPrintService.mmToMils(100)),
-                            geom.fixedRows, dieCut, th, true, doCrop, doSplit, halftone,
-                            optRotation, rollMm, twoColor,
-                            dieCut ? optFitMode : BrotherRaster.FIT_BOTH,
-                            cropMarginPx, tuning, optCropMode, optPrintScope);
-                    final Rasterizer.PageRaster pr = list.get(0);
+                    final List<Rasterizer.PageRaster> list;
+                    if (inputMode == MODE_PDF && tempPdf != null && tempPdf.exists()) {
+                        list = new ArrayList<>();
+                        ParcelFileDescriptor pfd = ParcelFileDescriptor.open(
+                                tempPdf, ParcelFileDescriptor.MODE_READ_ONLY);
+                        PdfRenderer renderer = null;
+                        try {
+                            renderer = new PdfRenderer(pfd);
+                            int maxPrevPages = Math.min(renderer.getPageCount(), 8);
+                            for (int pi = 0; pi < maxPrevPages; pi++) {
+                                PdfRenderer.Page pg = renderer.openPage(pi);
+                                try {
+                                    list.addAll(Rasterizer.renderPageMulti(
+                                            pg, geom.devicePx, geom.printablePx, geom.rightMargin,
+                                            effTargetRows, geom.fixedRows, dieCut, th, optAutoLength,
+                                            doCrop, doSplit, halftone, optRotation, rollMm, twoColor,
+                                            dieCut ? optFitMode : BrotherRaster.FIT_BOTH,
+                                            cropMarginPx, tuning, optCropMode, optPrintScope));
+                                } finally {
+                                    pg.close();
+                                }
+                            }
+                        } finally {
+                            if (renderer != null) renderer.close();
+                            else pfd.close();
+                        }
+                    } else {
+                        list = Rasterizer.renderBitmapMulti(
+                                src, geom.devicePx, geom.printablePx, geom.rightMargin,
+                                effTargetRows, geom.fixedRows, dieCut, th, optAutoLength,
+                                doCrop, doSplit, halftone, optRotation, rollMm, twoColor,
+                                dieCut ? optFitMode : BrotherRaster.FIT_BOTH,
+                                cropMarginPx, tuning, optCropMode, optPrintScope);
+                    }
+                    if (list.isEmpty()) return;
                     final int splitCount = list.size();
+                    final int showIdx = ((previewLabelIndex % splitCount) + splitCount) % splitCount;
+                    previewLabelIndex = showIdx;
+                    final Rasterizer.PageRaster pr = list.get(showIdx);
                     final Bitmap bmp = Rasterizer.previewBitmap(pr, geom.devicePx, geom.printablePx, geom.rightMargin);
                     final boolean imp = UiHelper.isImperial(SharePrintActivity.this);
                     final float paperWMm;
@@ -1324,9 +1465,18 @@ public class SharePrintActivity extends Activity {
                             currentPreviewBmp = bmp;
                             previewView.setLabel(bmp, paperWMm, paperLMm, printWMm, printHMm,
                                     dieCut, roundDc, hAxis, vAxis);
+                            if (pageCycleChip != null) {
+                                if (splitCount > 1) {
+                                    pageCycleChip.setText(String.format(Locale.US, "%d/%d \u25B8",
+                                            showIdx + 1, splitCount));
+                                    pageCycleChip.setVisibility(View.VISIBLE);
+                                } else {
+                                    pageCycleChip.setVisibility(View.GONE);
+                                }
+                            }
                             String multi = "";
                             if (splitCount > 1) {
-                                multi = getString(R.string.preview_split_fmt, splitCount);
+                                multi = String.format(Locale.US, "#%d/%d \u2022 ", showIdx + 1, splitCount);
                             } else if (pageCount > 1) {
                                 multi = getString(inputMode == MODE_IMAGE
                                         ? R.string.preview_img_of_fmt
@@ -1427,7 +1577,8 @@ public class SharePrintActivity extends Activity {
 
                     BrotherRaster.TargetGeometry geom =
                             BrotherRaster.resolveGeometry(model, dieCut, spec, rollMm);
-                    int targetRows = QlPrintService.milsToDots(QlPrintService.mmToMils(100));
+                    int targetRows = optTargetRows > 0
+                            ? optTargetRows : QlPrintService.milsToDots(QlPrintService.mmToMils(100));
 
                     List<Rasterizer.PageRaster> rendered = new ArrayList<>();
 
@@ -1444,7 +1595,7 @@ public class SharePrintActivity extends Activity {
                                 try {
                                     rendered.addAll(Rasterizer.renderPageMulti(
                                             pg, geom.devicePx, geom.printablePx, geom.rightMargin, targetRows,
-                                            geom.fixedRows, dieCut, th, true, doCrop, doSplit,
+                                            geom.fixedRows, dieCut, th, optAutoLength, doCrop, doSplit,
                                             halftone, optRotation, rollMm, twoColor, fitMode,
                                             cropMarginPx, tuning, optCropMode, optPrintScope));
                                 } finally {
@@ -1466,7 +1617,7 @@ public class SharePrintActivity extends Activity {
                             try {
                                 rendered.addAll(Rasterizer.renderBitmapMulti(
                                         bmp, geom.devicePx, geom.printablePx, geom.rightMargin, targetRows,
-                                        geom.fixedRows, dieCut, th, true, doCrop, doSplit,
+                                        geom.fixedRows, dieCut, th, optAutoLength, doCrop, doSplit,
                                         halftone, optRotation, rollMm, twoColor, fitMode,
                                         cropMarginPx, tuning, optCropMode, optPrintScope));
                             } finally {
@@ -1476,7 +1627,7 @@ public class SharePrintActivity extends Activity {
                     } else {
                         rendered.addAll(Rasterizer.renderBitmapMulti(
                                 sourceBitmap, geom.devicePx, geom.printablePx, geom.rightMargin, targetRows,
-                                geom.fixedRows, dieCut, th, true, doCrop, doSplit,
+                                geom.fixedRows, dieCut, th, optAutoLength, doCrop, doSplit,
                                 halftone, optRotation, rollMm, twoColor, fitMode,
                                 cropMarginPx, tuning, optCropMode, optPrintScope));
                     }
@@ -1502,6 +1653,10 @@ public class SharePrintActivity extends Activity {
                         printBtn.setEnabled(true);
                         printBtn.setText(getString(R.string.btn_print_label));
                         if (fErr == null) {
+                            if (psJobToken != null) {
+                                psJobCompleted = true;
+                                QlPrintService.completePendingJob(psJobToken, null);
+                            }
                             Toast.makeText(SharePrintActivity.this,
                                     getString(R.string.sent_to_printer, targetName),
                                     Toast.LENGTH_SHORT).show();

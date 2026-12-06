@@ -356,6 +356,16 @@ public class SettingsActivity extends Activity {
         LinearLayout defCard = UiHelper.card(this);
         defCard.addView(UiHelper.sectionTitle(this, getString(R.string.print_defaults_section)));
 
+        defCard.addView(UiHelper.switchRow(this, getString(R.string.sw_preview_print),
+                getString(R.string.sw_preview_print_sub),
+                PrinterStore.readPreviewPrintService(prefs),
+                new CompoundButton.OnCheckedChangeListener() {
+                    @Override
+                    public void onCheckedChanged(CompoundButton b, boolean checked) {
+                        prefs.edit().putBoolean("preview_print_service", checked).apply();
+                    }
+                }));
+
         defCard.addView(UiHelper.switchRow(this, getString(R.string.sw_auto_crop),
                 getString(R.string.sw_auto_crop_sub),
                 prefs.getBoolean("auto_crop", true),

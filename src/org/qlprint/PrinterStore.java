@@ -542,6 +542,12 @@ public final class PrinterStore {
         return Math.max(500, Math.min(10000, v));
     }
 
+    public static final boolean DEFAULT_PREVIEW_PRINT_SERVICE = true;
+
+    public static boolean readPreviewPrintService(SharedPreferences p) {
+        return p == null || p.getBoolean("preview_print_service", DEFAULT_PREVIEW_PRINT_SERVICE);
+    }
+
     public static void resetAdvancedDefaults(SharedPreferences p) {
         if (p == null) return;
         p.edit()

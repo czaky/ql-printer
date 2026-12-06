@@ -325,4 +325,7 @@
         <item>Только штрих/QR</item>
         <item>Вся стр. / Фото</item>
     </string-array>
+    <string name="sw_preview_print">Предпросмотр печати</string>
+    <string name="sw_preview_print_sub">Показать обрезку и опции перед печатью</string>
+    <string name="share_sub_print_svc">Предпросмотр Android</string>
 </resources>

@@ -325,4 +325,7 @@
         <item>Nur Barcode / QR</item>
         <item>Ganze Seite / Foto</item>
     </string-array>
+    <string name="sw_preview_print">Vorschau vor Druck</string>
+    <string name="sw_preview_print_sub">Zuschnitt &amp; Optionen vor Druck zeigen</string>
+    <string name="share_sub_print_svc">Android-Druckvorschau</string>
 </resources>

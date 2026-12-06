@@ -30,8 +30,12 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -63,6 +67,101 @@ public class QlPrintService extends PrintService {
     public static final String OPT_GAMMA_X100 = "opt_gamma_x100";
     public static final String OPT_CROP_MODE = "opt_crop_mode";
     public static final String OPT_PRINT_SCOPE = "opt_print_scope";
+
+    static final String SCOPE_ID_MARKER = "__scope_";
+
+    static String encodeScopeMediaId(String baseId, int scope) {
+        return baseId + SCOPE_ID_MARKER + scope;
+    }
+
+    static int parseScopeFromMediaId(String mediaId) {
+        if (mediaId == null) return -1;
+        int idx = mediaId.indexOf(SCOPE_ID_MARKER);
+        if (idx < 0) return -1;
+        try {
+            int v = Integer.parseInt(mediaId.substring(idx + SCOPE_ID_MARKER.length()));
+            return (v >= 0 && v <= 3) ? v : -1;
+        } catch (NumberFormatException e) {
+            return -1;
+        }
+    }
+
+    /** In-process hand-off record linking an active Android PrintJob to SharePrintActivity preview. */
+    static final class PendingServiceJob {
+        final String token;
+        final PrintJob printJob;
+        final File pdfFile;
+        final JobOptions opts;
+        final boolean explicitScope;
+        final long createdAtMs;
+
+        PendingServiceJob(String token, PrintJob printJob, File pdfFile, JobOptions opts,
+                          boolean explicitScope, long createdAtMs) {
+            this.token = token;
+            this.printJob = printJob;
+            this.pdfFile = pdfFile;
+            this.opts = opts;
+            this.explicitScope = explicitScope;
+            this.createdAtMs = createdAtMs;
+        }
+    }
+
+    private static final ConcurrentHashMap<String, PendingServiceJob> PENDING_JOBS =
+            new ConcurrentHashMap<>();
+
+    static PendingServiceJob peekPendingJob(String token) {
+        return token != null ? PENDING_JOBS.get(token) : null;
+    }
+
+    static void completePendingJob(String token, final String errorOrNull) {
+        if (token == null) return;
+        final PendingServiceJob pj = PENDING_JOBS.remove(token);
+        if (pj == null) return;
+        if (pj.pdfFile != null) pj.pdfFile.delete();
+        new Handler(Looper.getMainLooper()).post(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    if (pj.printJob.isCancelled() || pj.printJob.isCompleted() || pj.printJob.isFailed()) {
+                        return;
+                    }
+                    if (errorOrNull == null) pj.printJob.complete();
+                    else pj.printJob.fail(errorOrNull);
+                } catch (Throwable ignored) {
+                }
+            }
+        });
+    }
+
+    static void cancelPendingJob(String token) {
+        if (token == null) return;
+        final PendingServiceJob pj = PENDING_JOBS.remove(token);
+        if (pj == null) return;
+        if (pj.pdfFile != null) pj.pdfFile.delete();
+        new Handler(Looper.getMainLooper()).post(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    if (!pj.printJob.isCompleted() && !pj.printJob.isFailed() && !pj.printJob.isCancelled()) {
+                        pj.printJob.cancel();
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+        });
+    }
+
+    private static void pruneStalePendingJobs() {
+        long cutoff = System.currentTimeMillis() - 15L * 60L * 1000L;
+        Iterator<Map.Entry<String, PendingServiceJob>> it = PENDING_JOBS.entrySet().iterator();
+        while (it.hasNext()) {
+            Map.Entry<String, PendingServiceJob> en = it.next();
+            if (en.getValue().createdAtMs < cutoff) {
+                it.remove();
+                if (en.getValue().pdfFile != null) en.getValue().pdfFile.delete();
+            }
+        }
+    }
 
     private ExecutorService executor;
     private ExecutorService discoveryExecutor;
@@ -171,10 +270,22 @@ public class QlPrintService extends PrintService {
         private volatile boolean placeholderShown = false;
         private final AtomicBoolean refreshInFlight = new AtomicBoolean(false);
         private volatile long lastRefreshMs = 0L;
+        private final SharedPreferences.OnSharedPreferenceChangeListener prefListener =
+                new SharedPreferences.OnSharedPreferenceChangeListener() {
+                    @Override
+                    public void onSharedPreferenceChanged(SharedPreferences sp, String key) {
+                        if (!destroyed && ("print_scope".equals(key)
+                                || "preview_print_service".equals(key)
+                                || "allow_long".equals(key))) {
+                            publishStoredPrinters();
+                        }
+                    }
+                };
 
         @Override
         public void onStartPrinterDiscovery(List<PrinterId> priorityList) {
             acquireMulticastLock();
+            prefs().registerOnSharedPreferenceChangeListener(prefListener);
             publishStoredPrinters();
             refreshPrintersAsync();
         }
@@ -203,6 +314,10 @@ public class QlPrintService extends PrintService {
         @Override
         public void onDestroy() {
             destroyed = true;
+            try {
+                prefs().unregisterOnSharedPreferenceChangeListener(prefListener);
+            } catch (Throwable ignored) {
+            }
             releaseMulticastLock();
         }
 
@@ -281,6 +396,7 @@ public class QlPrintService extends PrintService {
         PrinterId pid = generatePrinterId(SEARCHING_ID);
         PrinterInfo.Builder ib = new PrinterInfo.Builder(
                 pid, getString(R.string.searching_wifi_placeholder), PrinterInfo.STATUS_BUSY);
+        ib.setIconResourceId(R.drawable.ic_printer);
         ib.setDescription(getString(R.string.searching_wifi_desc));
         ib.setInfoIntent(buildInfoIntent(null));
         return ib.build();
@@ -310,21 +426,42 @@ public class QlPrintService extends PrintService {
         String diecutId = e.effectiveDieCutId();
 
         boolean imp = UiHelper.isImperial(this);
+        int defScope = PrinterStore.readPrintScope(p);
+        boolean previewOn = PrinterStore.readPreviewPrintService(p);
+        String[] scopeNames = getResources().getStringArray(R.array.print_scope_modes);
+        int[] scopeOrder = new int[]{
+                BrotherRaster.SCOPE_SMART_AUTO,
+                BrotherRaster.SCOPE_LABELS_ONLY,
+                BrotherRaster.SCOPE_FULL_PAGE,
+                BrotherRaster.SCOPE_BARCODE_QR_ONLY
+        };
+        String shortMedia;
         if (diecut) {
             BrotherRaster.DieCutSpec spec = BrotherRaster.lookupDieCut(diecutId);
             int[] dims = BrotherRaster.dieCutDimsMm(spec);
-            cb.addMediaSize(new PrintAttributes.MediaSize(
-                    spec.id, BrotherRaster.formatAreaMeasure(dims[0], dims[1], imp, true),
-                    mmToMils(spec.tapeMm), mmToMils(spec.lenMm)), true);
+            shortMedia = BrotherRaster.formatAreaMeasure(dims[0], dims[1], imp, false);
+            for (int sc : scopeOrder) {
+                cb.addMediaSize(new PrintAttributes.MediaSize(
+                        encodeScopeMediaId(spec.id, sc),
+                        shortMedia + " \u2022 " + scopeNames[sc],
+                        mmToMils(spec.tapeMm), mmToMils(spec.lenMm)), sc == defScope);
+            }
         } else {
             int lastFmt = e.lastFmtMm > 0 ? e.lastFmtMm : 100;
             int defaultLen = 100;
             for (int len : mediaLengths(allowLong)) {
                 if (Math.abs(len - lastFmt) < Math.abs(defaultLen - lastFmt)) defaultLen = len;
             }
-            String defaultId = roll + "x" + defaultLen;
+            shortMedia = BrotherRaster.formatMeasure(roll, imp, false);
+            String shortRollArea = BrotherRaster.formatAreaMeasure(roll, defaultLen, imp, false);
+            for (int sc : scopeOrder) {
+                cb.addMediaSize(new PrintAttributes.MediaSize(
+                        encodeScopeMediaId(roll + "x" + defaultLen, sc),
+                        shortRollArea + " \u2022 " + scopeNames[sc],
+                        mmToMils(roll), mmToMils(defaultLen)), sc == defScope);
+            }
             for (PrintAttributes.MediaSize ms : buildMediaSizes(roll, allowLong, imp)) {
-                cb.addMediaSize(ms, ms.getId().equals(defaultId));
+                cb.addMediaSize(ms, false);
             }
         }
         cb.addResolution(new PrintAttributes.Resolution("ql300", "300 dpi", 300, 300), true);
@@ -338,17 +475,20 @@ public class QlPrintService extends PrintService {
         boolean hasError = issue.isErrorOrWarning();
         int status = hasError ? PrinterInfo.STATUS_UNAVAILABLE
                 : (issue.code == BrotherRaster.ISSUE_PRINTING ? PrinterInfo.STATUS_BUSY : PrinterInfo.STATUS_IDLE);
-        String mediaSum = e.effectiveMediaSummary(this);
-        String displayName = e.displayTitle() + " \u2022 " + mediaSum
-                + " [" + getString(R.string.app_name) + "]";
+        String displayName = e.displayTitle() + " \u2022 " + shortMedia;
 
         PrinterInfo.Builder ib = new PrinterInfo.Builder(pid, displayName, status);
+        ib.setIconResourceId(R.drawable.ic_printer);
         ib.setCapabilities(cb.build());
         ib.setInfoIntent(buildInfoIntent(e.id));
 
+        String scopeLabel = scopeNames[Math.max(0, Math.min(scopeNames.length - 1, defScope))];
+        String modeInfo = previewOn
+                ? (scopeLabel + " \u2022 " + getString(R.string.preview_section))
+                : scopeLabel;
         String desc = hasError
                 ? (UiHelper.formatIssue(this, issue, false) + " \u2013 " + e.ip)
-                : (mediaSum + " \u2013 " + e.ip);
+                : (modeInfo + " \u2013 " + e.ip);
         ib.setDescription(desc);
         return ib.build();
     }
@@ -409,7 +549,7 @@ public class QlPrintService extends PrintService {
         printJob.cancel();
     }
 
-    private static final class JobOptions {
+    static final class JobOptions {
         final String printerId;
         final int copies;
         final int targetRows;
@@ -499,9 +639,20 @@ public class QlPrintService extends PrintService {
             int cropMode = job.hasAdvancedOption(OPT_CROP_MODE)
                     ? Math.max(0, Math.min(2, job.getAdvancedIntOption(OPT_CROP_MODE)))
                     : PrinterStore.readCropMode(p);
-            int printScope = job.hasAdvancedOption(OPT_PRINT_SCOPE)
-                    ? Math.max(0, Math.min(3, job.getAdvancedIntOption(OPT_PRINT_SCOPE)))
-                    : PrinterStore.readPrintScope(p);
+            int printScope;
+            boolean explicitScope = false;
+            if (job.hasAdvancedOption(OPT_PRINT_SCOPE)) {
+                printScope = Math.max(0, Math.min(3, job.getAdvancedIntOption(OPT_PRINT_SCOPE)));
+                explicitScope = (printScope != BrotherRaster.SCOPE_SMART_AUTO);
+            } else {
+                int msScope = (ms != null) ? parseScopeFromMediaId(ms.getId()) : -1;
+                if (msScope >= 0) {
+                    printScope = msScope;
+                    explicitScope = (printScope != BrotherRaster.SCOPE_SMART_AUTO);
+                } else {
+                    printScope = PrinterStore.readPrintScope(p);
+                }
+            }
 
             PrintDocument doc = job.getDocument();
             ParcelFileDescriptor pfd = doc != null ? doc.getData() : null;
@@ -515,11 +666,17 @@ public class QlPrintService extends PrintService {
                     halftoneMode, cutMode, rotationMode, fitMode, thresholdPct, gammaX100,
                     cropMode, printScope);
             final ParcelFileDescriptor fPfd = pfd;
+            final boolean fExplicitScope = explicitScope;
+            final boolean previewMode = PrinterStore.readPreviewPrintService(p);
 
             executor.execute(new Runnable() {
                 @Override
                 public void run() {
-                    processJob(job, fPfd, opts);
+                    if (previewMode) {
+                        spoolAndLaunchPreview(job, fPfd, opts, fExplicitScope);
+                    } else {
+                        processJob(job, fPfd, opts);
+                    }
                 }
             });
         } catch (final Throwable t) {
@@ -530,8 +687,94 @@ public class QlPrintService extends PrintService {
         }
     }
 
+    private File copyPfdToTempPdf(ParcelFileDescriptor pfd, String prefix) throws IOException {
+        File pdf = new File(getCacheDir(), prefix + System.currentTimeMillis() + ".pdf");
+        InputStream in = new ParcelFileDescriptor.AutoCloseInputStream(pfd);
+        try {
+            FileOutputStream out = new FileOutputStream(pdf);
+            try {
+                byte[] buf = new byte[65536];
+                int r;
+                while ((r = in.read(buf)) > 0) out.write(buf, 0, r);
+            } finally {
+                out.close();
+            }
+        } finally {
+            try {
+                in.close();
+            } catch (IOException ignored) {
+            }
+        }
+        return pdf;
+    }
+
+    private void spoolAndLaunchPreview(final PrintJob job, ParcelFileDescriptor pfd,
+                                       final JobOptions opts, boolean explicitScope) {
+        final File spoolPdf;
+        try {
+            spoolPdf = copyPfdToTempPdf(pfd, "ps_preview_");
+        } catch (final Exception e) {
+            Log.e(TAG, "Failed to spool PDF for preview", e);
+            CrashLog.write(this, "Preview spool", e);
+            finishOnMain(job, e.getMessage() != null ? e.getMessage()
+                    : e.getClass().getSimpleName());
+            return;
+        }
+        pruneStalePendingJobs();
+        final String token = UUID.randomUUID().toString();
+        PENDING_JOBS.put(token, new PendingServiceJob(
+                token, job, spoolPdf, opts, explicitScope, System.currentTimeMillis()));
+        final String statusTxt = getString(R.string.share_sub_print_svc);
+        if (mainHandler != null) {
+            mainHandler.post(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        if (job.isCancelled()) {
+                            cancelPendingJob(token);
+                            return;
+                        }
+                        job.setStatus(statusTxt);
+                        Intent pi = new Intent(QlPrintService.this, SharePrintActivity.class);
+                        pi.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
+                        pi.putExtra("ps_job_token", token);
+                        startActivity(pi);
+                    } catch (Throwable t) {
+                        Log.w(TAG, "Interactive preview blocked; falling back to direct print", t);
+                        PENDING_JOBS.remove(token);
+                        if (executor != null && !executor.isShutdown()) {
+                            executor.execute(new Runnable() {
+                                @Override
+                                public void run() {
+                                    processJobWithFile(job, spoolPdf, opts);
+                                }
+                            });
+                        } else {
+                            spoolPdf.delete();
+                            finishOnMain(job, t.getMessage() != null ? t.getMessage()
+                                    : t.getClass().getSimpleName());
+                        }
+                    }
+                }
+            });
+        }
+    }
+
     private void processJob(final PrintJob job, ParcelFileDescriptor pfd, JobOptions opts) {
         File pdf = null;
+        try {
+            pdf = copyPfdToTempPdf(pfd, "job_");
+        } catch (final Exception e) {
+            Log.e(TAG, "Failed to spool PDF", e);
+            CrashLog.write(this, "Print job", e);
+            finishOnMain(job, e.getMessage() != null ? e.getMessage()
+                    : e.getClass().getSimpleName());
+            return;
+        }
+        processJobWithFile(job, pdf, opts);
+    }
+
+    private void processJobWithFile(final PrintJob job, File pdf, JobOptions opts) {
         try {
             SharedPreferences p = prefs();
             PrinterStore.PrinterEntry entry = PrinterStore.getById(this, opts.printerId);
@@ -614,22 +857,6 @@ public class QlPrintService extends PrintService {
             } else {
                 CrashLog.writeInfo(this, "Status query returned no response \u2013 using "
                         + (autoDetect ? "cached/fallback" : "configured") + " media.");
-            }
-
-            // Copy document to temp file (PdfRenderer requires seekable FD)
-            pdf = new File(getCacheDir(), "job_" + System.currentTimeMillis() + ".pdf");
-            InputStream in = new ParcelFileDescriptor.AutoCloseInputStream(pfd);
-            try {
-                FileOutputStream out = new FileOutputStream(pdf);
-                byte[] buf = new byte[65536];
-                int r;
-                while ((r = in.read(buf)) > 0) out.write(buf, 0, r);
-                out.close();
-            } finally {
-                try {
-                    in.close();
-                } catch (IOException ignored) {
-                }
             }
 
             List<Rasterizer.PageRaster> rendered = new ArrayList<>();

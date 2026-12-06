@@ -325,4 +325,7 @@
         <item>Barcode / QR Only</item>
         <item>Full Page / Photo</item>
     </string-array>
+    <string name="sw_preview_print">Preview before printing</string>
+    <string name="sw_preview_print_sub">Show cropped label &amp; options on Print</string>
+    <string name="share_sub_print_svc">Android Print Preview</string>
 </resources>

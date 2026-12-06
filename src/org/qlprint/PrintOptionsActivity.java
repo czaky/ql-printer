@@ -90,6 +90,11 @@ public class PrintOptionsActivity extends Activity {
             if (incomingJob.hasAdvancedOption(QlPrintService.OPT_PRINT_SCOPE)) {
                 printScope = Math.max(0, Math.min(3,
                         incomingJob.getAdvancedIntOption(QlPrintService.OPT_PRINT_SCOPE)));
+            } else if (incomingJob.getAttributes() != null
+                    && incomingJob.getAttributes().getMediaSize() != null) {
+                int msScope = QlPrintService.parseScopeFromMediaId(
+                        incomingJob.getAttributes().getMediaSize().getId());
+                if (msScope >= 0) printScope = msScope;
             }
             if (incomingJob.hasAdvancedOption(QlPrintService.OPT_CUT_MODE)) {
                 cutMode = incomingJob.getAdvancedIntOption(QlPrintService.OPT_CUT_MODE);
