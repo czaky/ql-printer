@@ -12,6 +12,7 @@ keystore.jks
 # Local logs / scratch
 *.log
 dryrun/
+tmp/
 
 # Root APK output (archived release APKs live in releases/)
 /QL-Printer.apk
