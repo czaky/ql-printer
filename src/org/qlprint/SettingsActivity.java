@@ -134,6 +134,7 @@ public class SettingsActivity extends Activity {
         super.onCreate(savedInstanceState);
         prefs = getSharedPreferences("ql", MODE_PRIVATE);
         CrashLog.install(this);
+        Rasterizer.initLabelNet(this);
 
         if (getIntent() != null && getIntent().hasExtra("printer_id")) {
             selectedPrinterId = getIntent().getStringExtra("printer_id");
@@ -396,6 +397,36 @@ public class SettingsActivity extends Activity {
                 }));
 
         defCard.addView(UiHelper.divider(this));
+        Spinner scopeSpin = UiHelper.addLabeledSpinner(this, defCard,
+                getString(R.string.lbl_print_scope),
+                getResources().getStringArray(R.array.print_scope_modes),
+                PrinterStore.readPrintScope(prefs));
+        scopeSpin.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            @Override
+            public void onItemSelected(AdapterView<?> parent, View view, int pos, long id) {
+                prefs.edit().putInt("print_scope", pos).apply();
+            }
+
+            @Override
+            public void onNothingSelected(AdapterView<?> parent) {
+            }
+        });
+
+        Spinner cropSpin = UiHelper.addLabeledSpinner(this, defCard,
+                getString(R.string.lbl_crop_mode),
+                getResources().getStringArray(R.array.crop_modes),
+                PrinterStore.readCropMode(prefs));
+        cropSpin.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            @Override
+            public void onItemSelected(AdapterView<?> parent, View view, int pos, long id) {
+                prefs.edit().putInt("crop_mode", pos).apply();
+            }
+
+            @Override
+            public void onNothingSelected(AdapterView<?> parent) {
+            }
+        });
+
         Spinner halftoneSpin = UiHelper.addLabeledSpinner(this, defCard,
                 getString(R.string.lbl_graphics_mode),
                 getResources().getStringArray(R.array.halftone_modes),

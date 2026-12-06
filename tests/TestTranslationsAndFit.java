@@ -72,7 +72,7 @@ public class TestTranslationsAndFit {
         LocaleRes[] all = {en, de, es, pl, ru};
 
         check("English base strings loaded (" + en.strings.size() + " strings, "
-                + en.arrays.size() + " arrays)", en.strings.size() >= 120 && en.arrays.size() == 6);
+                + en.arrays.size() + " arrays)", en.strings.size() >= 120 && en.arrays.size() == 8);
 
         for (LocaleRes loc : new LocaleRes[]{de, es, pl, ru}) {
             int missing = 0, extra = 0, empty = 0, badFmt = 0;
@@ -113,7 +113,7 @@ public class TestTranslationsAndFit {
                 "btn_view_log", "btn_share_log", "btn_clear_log"};
         String[] twoUp = {"btn_auto_discover", "btn_add_ip", "btn_mode_web", "btn_mode_text"};
         String[] inlineChips = {"btn_configure", "btn_paste"};
-        String[] optionArrays = {"halftone_modes", "cut_modes", "orientation_modes", "fit_modes"};
+        String[] optionArrays = {"halftone_modes", "cut_modes", "orientation_modes", "fit_modes", "crop_modes", "print_scope_modes"};
 
         for (LocaleRes loc : all) {
             boolean ok3 = true, ok2 = true, okInline = true, okOpts = true;

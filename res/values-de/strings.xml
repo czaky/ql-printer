@@ -173,6 +173,7 @@
     <string name="sw_hq">Hohe Qualität</string>
     <string name="sw_hq_sub">Höherer Kontrast</string>
     <string name="lbl_graphics_mode">Grafik</string>
+    <string name="lbl_crop_mode">Etikett-Erkennung</string>
     <string name="lbl_photo_gamma_short">Foto-Gamma</string>
     <string name="lbl_darkness_short">Schwärzung</string>
     <string name="lbl_fit_mode">Skalierung</string>
@@ -304,5 +305,24 @@
         <item>Breite füllen</item>
         <item>Höhe füllen</item>
         <item>Strecken</item>
+    </string-array>
+
+    <string-array name="crop_modes">
+        <item>Auto (KI + Barcode)</item>
+        <item>Geräte-KI-Modell</item>
+        <item>Schnell (Regeln)</item>
+    </string-array>
+
+    <string name="lbl_print_scope">Druckbereich</string>
+    <string name="chip_scope_photo">Foto</string>
+    <string name="chip_scope_full_page">Ganze Seite</string>
+    <string name="chip_scope_label">Etikett</string>
+    <string name="chip_scope_qr">QR-Code</string>
+    <string name="chip_scope_barcode">Barcode</string>
+    <string-array name="print_scope_modes">
+        <item>Smart-Auto</item>
+        <item>Nur Etiketten</item>
+        <item>Nur Barcode / QR</item>
+        <item>Ganze Seite / Foto</item>
     </string-array>
 </resources>

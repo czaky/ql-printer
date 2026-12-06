@@ -173,6 +173,7 @@
     <string name="sw_hq">Wysoka jakość</string>
     <string name="sw_hq_sub">Wyższy kontrast</string>
     <string name="lbl_graphics_mode">Grafika</string>
+    <string name="lbl_crop_mode">Wykrywanie etykiet</string>
     <string name="lbl_photo_gamma_short">Gamma foto</string>
     <string name="lbl_darkness_short">Czerń</string>
     <string name="lbl_fit_mode">Skalowanie</string>
@@ -304,5 +305,24 @@
         <item>Wypełnij szer.</item>
         <item>Wypełnij wys.</item>
         <item>Rozciągnij</item>
+    </string-array>
+
+    <string-array name="crop_modes">
+        <item>Auto (AI + Kody)</item>
+        <item>Model AI w tel.</item>
+        <item>Szybkie reguły</item>
+    </string-array>
+
+    <string name="lbl_print_scope">Co drukować</string>
+    <string name="chip_scope_photo">Zdjęcie</string>
+    <string name="chip_scope_full_page">Cała strona</string>
+    <string name="chip_scope_label">Etykieta</string>
+    <string name="chip_scope_qr">Kod QR</string>
+    <string name="chip_scope_barcode">Kod kresk.</string>
+    <string-array name="print_scope_modes">
+        <item>Smart Auto</item>
+        <item>Tylko etykiety</item>
+        <item>Tylko kod / QR</item>
+        <item>Cała strona / Foto</item>
     </string-array>
 </resources>

@@ -173,6 +173,7 @@
     <string name="sw_hq">Alta calidad</string>
     <string name="sw_hq_sub">Mayor contraste</string>
     <string name="lbl_graphics_mode">Gráficos</string>
+    <string name="lbl_crop_mode">Detección</string>
     <string name="lbl_photo_gamma_short">Gamma foto</string>
     <string name="lbl_darkness_short">Oscuridad</string>
     <string name="lbl_fit_mode">Escala</string>
@@ -304,5 +305,24 @@
         <item>Llenar ancho</item>
         <item>Llenar alto</item>
         <item>Estirar</item>
+    </string-array>
+
+    <string-array name="crop_modes">
+        <item>Auto (IA + Código)</item>
+        <item>Modelo IA local</item>
+        <item>Reglas rápidas</item>
+    </string-array>
+
+    <string name="lbl_print_scope">Qué imprimir</string>
+    <string name="chip_scope_photo">Foto</string>
+    <string name="chip_scope_full_page">Página</string>
+    <string name="chip_scope_label">Etiqueta</string>
+    <string name="chip_scope_qr">Código QR</string>
+    <string name="chip_scope_barcode">Código</string>
+    <string-array name="print_scope_modes">
+        <item>Auto inteligente</item>
+        <item>Solo etiquetas</item>
+        <item>Solo código / QR</item>
+        <item>Página / Foto</item>
     </string-array>
 </resources>

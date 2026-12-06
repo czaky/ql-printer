@@ -173,6 +173,7 @@
     <string name="sw_hq">High quality</string>
     <string name="sw_hq_sub">Higher contrast</string>
     <string name="lbl_graphics_mode">Graphics</string>
+    <string name="lbl_crop_mode">Label detection</string>
     <string name="lbl_photo_gamma_short">Photo gamma</string>
     <string name="lbl_darkness_short">Darkness</string>
     <string name="lbl_fit_mode">Scaling</string>
@@ -304,5 +305,24 @@
         <item>Fill width</item>
         <item>Fill height</item>
         <item>Stretch</item>
+    </string-array>
+
+    <string-array name="crop_modes">
+        <item>Auto (AI + Barcode)</item>
+        <item>On-Device AI Model</item>
+        <item>Fast Rules (No AI)</item>
+    </string-array>
+
+    <string name="lbl_print_scope">What to print</string>
+    <string name="chip_scope_photo">Photo</string>
+    <string name="chip_scope_full_page">Full page</string>
+    <string name="chip_scope_label">Label</string>
+    <string name="chip_scope_qr">QR code</string>
+    <string name="chip_scope_barcode">Barcode</string>
+    <string-array name="print_scope_modes">
+        <item>Smart Auto</item>
+        <item>Labels Only</item>
+        <item>Barcode / QR Only</item>
+        <item>Full Page / Photo</item>
     </string-array>
 </resources>

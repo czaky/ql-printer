@@ -35,6 +35,9 @@ public class PrintOptionsActivity extends Activity {
     private int optThresholdPct;
     private int optGammaX100;
     private Spinner halftoneSpin;
+    private Spinner cropSpin;
+    private Spinner printScopeSpin;
+    private LinearLayout cropSwitchesBox;
     private LinearLayout gammaBox;
     private TextView gammaValText;
     private TextView darknessValText;
@@ -46,6 +49,7 @@ public class PrintOptionsActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         CrashLog.install(this);
+        Rasterizer.initLabelNet(this);
 
         Intent intent = getIntent();
         incomingJob = intent != null
@@ -58,6 +62,8 @@ public class PrintOptionsActivity extends Activity {
         optAutoLength = p.getBoolean("auto_doc_length", true);
         optSplitMulti = p.getBoolean("split_multi", true);
         int halftoneMode = PrinterStore.readDefaultHalftoneMode(p);
+        int cropMode = PrinterStore.readCropMode(p);
+        int printScope = PrinterStore.readPrintScope(p);
         int cutMode = QlPrintService.readDefaultCutMode(p);
         int rotMode = Rasterizer.ROTATE_AUTO;
         int fitMode = BrotherRaster.FIT_BOTH;
@@ -76,6 +82,14 @@ public class PrintOptionsActivity extends Activity {
             }
             if (incomingJob.hasAdvancedOption(QlPrintService.OPT_HALFTONE)) {
                 halftoneMode = incomingJob.getAdvancedIntOption(QlPrintService.OPT_HALFTONE);
+            }
+            if (incomingJob.hasAdvancedOption(QlPrintService.OPT_CROP_MODE)) {
+                cropMode = Math.max(0, Math.min(2,
+                        incomingJob.getAdvancedIntOption(QlPrintService.OPT_CROP_MODE)));
+            }
+            if (incomingJob.hasAdvancedOption(QlPrintService.OPT_PRINT_SCOPE)) {
+                printScope = Math.max(0, Math.min(3,
+                        incomingJob.getAdvancedIntOption(QlPrintService.OPT_PRINT_SCOPE)));
             }
             if (incomingJob.hasAdvancedOption(QlPrintService.OPT_CUT_MODE)) {
                 cutMode = incomingJob.getAdvancedIntOption(QlPrintService.OPT_CUT_MODE);
@@ -96,10 +110,10 @@ public class PrintOptionsActivity extends Activity {
             }
         }
 
-        setContentView(buildUi(pInfo, halftoneMode, cutMode, rotMode, fitMode));
+        setContentView(buildUi(pInfo, halftoneMode, cropMode, printScope, cutMode, rotMode, fitMode));
     }
 
-    private View buildUi(PrinterInfo pInfo, int halftoneMode, int cutMode, int rotMode, int fitMode) {
+    private View buildUi(PrinterInfo pInfo, int halftoneMode, int cropMode, int printScope, int cutMode, int rotMode, int fitMode) {
         ScrollView scroll = new ScrollView(this);
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
@@ -149,7 +163,13 @@ public class PrintOptionsActivity extends Activity {
         LinearLayout optCard = UiHelper.card(this);
         optCard.addView(UiHelper.sectionTitle(this, getString(R.string.this_print_job_section)));
 
-        optCard.addView(UiHelper.switchRow(this, getString(R.string.sw_auto_crop),
+        printScopeSpin = UiHelper.addLabeledSpinner(this, optCard,
+                getString(R.string.lbl_print_scope),
+                getResources().getStringArray(R.array.print_scope_modes), printScope);
+
+        cropSwitchesBox = new LinearLayout(this);
+        cropSwitchesBox.setOrientation(LinearLayout.VERTICAL);
+        cropSwitchesBox.addView(UiHelper.switchRow(this, getString(R.string.sw_auto_crop),
                 getString(R.string.sw_auto_crop_sub), optAutoCrop,
                 new CompoundButton.OnCheckedChangeListener() {
                     @Override
@@ -157,6 +177,25 @@ public class PrintOptionsActivity extends Activity {
                         optAutoCrop = isChecked;
                     }
                 }));
+
+        cropSwitchesBox.addView(UiHelper.switchRow(this, getString(R.string.sw_split_multi),
+                getString(R.string.sw_split_multi_sub), optSplitMulti,
+                new CompoundButton.OnCheckedChangeListener() {
+                    @Override
+                    public void onCheckedChanged(CompoundButton b, boolean isChecked) {
+                        optSplitMulti = isChecked;
+                    }
+                }));
+        cropSwitchesBox.setVisibility(printScope == BrotherRaster.SCOPE_FULL_PAGE ? View.GONE : View.VISIBLE);
+        optCard.addView(cropSwitchesBox);
+
+        printScopeSpin.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            @Override
+            public void onItemSelected(AdapterView<?> parent, View view, int pos, long id) {
+                cropSwitchesBox.setVisibility(pos == BrotherRaster.SCOPE_FULL_PAGE ? View.GONE : View.VISIBLE);
+            }
+            @Override public void onNothingSelected(AdapterView<?> parent) {}
+        });
 
         optCard.addView(UiHelper.switchRow(this, getString(R.string.sw_auto_length),
                 getString(R.string.sw_auto_length_sub), optAutoLength,
@@ -167,16 +206,11 @@ public class PrintOptionsActivity extends Activity {
                     }
                 }));
 
-        optCard.addView(UiHelper.switchRow(this, getString(R.string.sw_split_multi),
-                getString(R.string.sw_split_multi_sub), optSplitMulti,
-                new CompoundButton.OnCheckedChangeListener() {
-                    @Override
-                    public void onCheckedChanged(CompoundButton b, boolean isChecked) {
-                        optSplitMulti = isChecked;
-                    }
-                }));
-
         optCard.addView(UiHelper.divider(this));
+
+        cropSpin = UiHelper.addLabeledSpinner(this, optCard,
+                getString(R.string.lbl_crop_mode),
+                getResources().getStringArray(R.array.crop_modes), cropMode);
 
         halftoneSpin = UiHelper.addLabeledSpinner(this, optCard,
                 getString(R.string.lbl_graphics_mode),
@@ -283,6 +317,8 @@ public class PrintOptionsActivity extends Activity {
         b.putAdvancedOption(QlPrintService.OPT_AUTO_LENGTH, optAutoLength ? 1 : 0);
         b.putAdvancedOption(QlPrintService.OPT_SPLIT_MULTI, optSplitMulti ? 1 : 0);
         b.putAdvancedOption(QlPrintService.OPT_HALFTONE, halftoneSpin.getSelectedItemPosition());
+        b.putAdvancedOption(QlPrintService.OPT_CROP_MODE, cropSpin.getSelectedItemPosition());
+        b.putAdvancedOption(QlPrintService.OPT_PRINT_SCOPE, printScopeSpin.getSelectedItemPosition());
         b.putAdvancedOption(QlPrintService.OPT_CUT_MODE, cutSpin.getSelectedItemPosition());
         b.putAdvancedOption(QlPrintService.OPT_ROTATE, rotSpin.getSelectedItemPosition());
         b.putAdvancedOption(QlPrintService.OPT_THRESHOLD, optThresholdPct);

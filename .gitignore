@@ -16,3 +16,8 @@ tmp/
 
 # Root APK output (archived release APKs live in releases/)
 /QL-Printer.apk
+
+# Python tooling env & caches
+tools/.venv/
+__pycache__/
+*.pyc

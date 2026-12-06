@@ -61,6 +61,8 @@ public class QlPrintService extends PrintService {
     public static final String OPT_FIT_MODE = "opt_fit_mode";
     public static final String OPT_THRESHOLD = "opt_threshold";
     public static final String OPT_GAMMA_X100 = "opt_gamma_x100";
+    public static final String OPT_CROP_MODE = "opt_crop_mode";
+    public static final String OPT_PRINT_SCOPE = "opt_print_scope";
 
     private ExecutorService executor;
     private ExecutorService discoveryExecutor;
@@ -72,6 +74,7 @@ public class QlPrintService extends PrintService {
     public void onCreate() {
         super.onCreate();
         CrashLog.install(this);
+        Rasterizer.initLabelNet(this);
         executor = Executors.newSingleThreadExecutor();
         discoveryExecutor = Executors.newSingleThreadExecutor();
         mainHandler = new Handler(Looper.getMainLooper());
@@ -419,11 +422,13 @@ public class QlPrintService extends PrintService {
         final int fitMode;
         final int thresholdPct;
         final int gammaX100;
+        final int cropMode;
+        final int printScope;
 
         JobOptions(String printerId, int copies, int targetRows,
                    boolean autoCrop, boolean autoLength, boolean splitMulti,
                    int halftoneMode, int cutMode, int rotationMode, int fitMode,
-                   int thresholdPct, int gammaX100) {
+                   int thresholdPct, int gammaX100, int cropMode, int printScope) {
             this.printerId = printerId;
             this.copies = copies;
             this.targetRows = targetRows;
@@ -436,6 +441,8 @@ public class QlPrintService extends PrintService {
             this.fitMode = fitMode;
             this.thresholdPct = thresholdPct;
             this.gammaX100 = gammaX100;
+            this.cropMode = cropMode;
+            this.printScope = printScope;
         }
     }
 
@@ -489,6 +496,12 @@ public class QlPrintService extends PrintService {
             int gammaX100 = job.hasAdvancedOption(OPT_GAMMA_X100)
                     ? Math.max(80, Math.min(240, job.getAdvancedIntOption(OPT_GAMMA_X100)))
                     : PrinterStore.readPhotoGammaX100(p);
+            int cropMode = job.hasAdvancedOption(OPT_CROP_MODE)
+                    ? Math.max(0, Math.min(2, job.getAdvancedIntOption(OPT_CROP_MODE)))
+                    : PrinterStore.readCropMode(p);
+            int printScope = job.hasAdvancedOption(OPT_PRINT_SCOPE)
+                    ? Math.max(0, Math.min(3, job.getAdvancedIntOption(OPT_PRINT_SCOPE)))
+                    : PrinterStore.readPrintScope(p);
 
             PrintDocument doc = job.getDocument();
             ParcelFileDescriptor pfd = doc != null ? doc.getData() : null;
@@ -499,7 +512,8 @@ public class QlPrintService extends PrintService {
 
             final JobOptions opts = new JobOptions(
                     printerId, copies, targetRows, autoCrop, autoLength, splitMulti,
-                    halftoneMode, cutMode, rotationMode, fitMode, thresholdPct, gammaX100);
+                    halftoneMode, cutMode, rotationMode, fitMode, thresholdPct, gammaX100,
+                    cropMode, printScope);
             final ParcelFileDescriptor fPfd = pfd;
 
             executor.execute(new Runnable() {
@@ -639,7 +653,7 @@ public class QlPrintService extends PrintService {
                                 geom.fixedRows, diecut, th, opts.autoLength, opts.autoCrop,
                                 opts.splitMulti, opts.halftoneMode, opts.rotationMode,
                                 rollMm, twoColor, diecut ? opts.fitMode : BrotherRaster.FIT_BOTH,
-                                cropMarginPx, tuning);
+                                cropMarginPx, tuning, opts.cropMode, opts.printScope);
                         for (Rasterizer.PageRaster pr : pageLabels) {
                             if (pr.info != null && pr.info.length() > 0) {
                                 Log.i(TAG, "Page " + (i + 1) + ": " + pr.info);

@@ -1,0 +1,524 @@
+import org.qlprint.BrotherRaster;
+import org.qlprint.QlLabelNet;
+
+import javax.imageio.ImageIO;
+import java.awt.BasicStroke;
+import java.awt.Color;
+import java.awt.Font;
+import java.awt.Graphics2D;
+import java.awt.geom.AffineTransform;
+import java.awt.image.BufferedImage;
+import java.io.File;
+import java.io.FileInputStream;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Locale;
+import java.util.Random;
+
+/**
+ * Multi-carrier verification suite for:
+ *   #1 Barcode & 2D-Matrix-Anchored Hybrid Geometry (Amazon, FedEx, UPS, USPS, DHL, QR, L-quadrant)
+ *   #2 Embedded On-Device INT8 QlLabelNet model (res/raw/ql_label_net.bin) + crisp edge snapping.
+ */
+public class TestLabelNet {
+    static int fails = 0;
+
+    static void check(String name, boolean cond) {
+        System.out.println((cond ? "OK   " : "FAIL ") + name);
+        if (!cond) fails++;
+    }
+
+    private static int[] toLum(BufferedImage img) {
+        int w = img.getWidth(), h = img.getHeight();
+        int[] lum = new int[w * h];
+        for (int y = 0; y < h; y++) {
+            for (int x = 0; x < w; x++) {
+                int rgb = img.getRGB(x, y);
+                lum[y * w + x] = (((rgb >> 16) & 0xff) * 30
+                        + ((rgb >> 8) & 0xff) * 59 + (rgb & 0xff) * 11) / 100;
+            }
+        }
+        return lum;
+    }
+
+    private static void drawBarcode1D(Graphics2D g, int x, int y, int bw, int bh, Random rnd) {
+        g.setColor(Color.BLACK);
+        int cx = x;
+        while (cx + 4 < x + bw) {
+            int w = 2 + rnd.nextInt(4);
+            int s = 2 + rnd.nextInt(4);
+            if (cx + w <= x + bw) g.fillRect(cx, y, w, bh);
+            cx += w + s;
+        }
+    }
+
+    private static void drawQr(Graphics2D g, int x, int y, int size, Random rnd) {
+        g.setColor(Color.BLACK);
+        int mod = Math.max(4, size / 21);
+        int n = size / mod;
+        for (int r = 0; r < n; r++) {
+            for (int c = 0; c < n; c++) {
+                boolean dark = ((r < 5 && c < 5) || (r < 5 && c >= n - 5) || (r >= n - 5 && c < 5))
+                        ? (r == 0 || c == 0 || r == 4 || c == 4 || r == n - 1 || c == n - 1
+                        || (r % 5 >= 1 && r % 5 <= 3 && c % 5 >= 1 && c % 5 <= 3))
+                        : rnd.nextBoolean();
+                if (dark) g.fillRect(x + c * mod, y + r * mod, mod, mod);
+            }
+        }
+    }
+
+    private static BufferedImage rotate90CCW(BufferedImage src) {
+        int w = src.getWidth(), h = src.getHeight();
+        BufferedImage dst = new BufferedImage(h, w, BufferedImage.TYPE_INT_RGB);
+        Graphics2D g = dst.createGraphics();
+        g.setColor(Color.WHITE);
+        g.fillRect(0, 0, h, w);
+        AffineTransform at = new AffineTransform();
+        at.translate(0, w);
+        at.rotate(-Math.PI / 2.0);
+        g.drawImage(src, at, null);
+        g.dispose();
+        return dst;
+    }
+
+    public static void main(String[] args) throws Exception {
+        Random rnd = new Random(12345L);
+
+        // 1. Model file size & INT8 load check
+        File modelFile = new File("res/raw/ql_label_net.bin");
+        check("Embedded INT8 model exists & < 100 KB (" + modelFile.length() + " bytes)",
+                modelFile.exists() && modelFile.length() > 10000 && modelFile.length() < 100000);
+        QlLabelNet net;
+        try (FileInputStream fis = new FileInputStream(modelFile)) {
+            net = QlLabelNet.load(fis);
+        }
+
+        // 2. 2D Matrix Code detector (QR positive vs plain text & 1D barcode negative)
+        BufferedImage qrImg = new BufferedImage(300, 300, BufferedImage.TYPE_INT_RGB);
+        Graphics2D gq = qrImg.createGraphics();
+        gq.setColor(Color.WHITE);
+        gq.fillRect(0, 0, 300, 300);
+        drawQr(gq, 80, 80, 140, rnd);
+        gq.dispose();
+        check("hasMatrixCode2D detects QR code",
+                BrotherRaster.hasMatrixCode2D(toLum(qrImg), 300, 300, 0, 0, 299, 299));
+
+        BufferedImage textOnly = new BufferedImage(480, 640, BufferedImage.TYPE_INT_RGB);
+        Graphics2D gt = textOnly.createGraphics();
+        gt.setColor(Color.WHITE);
+        gt.fillRect(0, 0, 480, 640);
+        gt.setColor(Color.BLACK);
+        gt.setFont(new Font("SansSerif", Font.PLAIN, 16));
+        for (int r = 0; r < 16; r++) {
+            gt.drawString("Plain document paragraph line " + (r + 1) + " without any barcode.", 30, 60 + r * 30);
+        }
+        gt.dispose();
+        int[] textLum = toLum(textOnly);
+        check("hasMatrixCode2D false on plain text document",
+                !BrotherRaster.hasMatrixCode2D(textLum, 480, 640, 0, 0, 479, 639));
+        List<QlLabelNet.Detection> negDets = net.predict(textLum, 480, 640, 0.50f);
+        check("QlLabelNet returns 0 detections on plain text document (got " + negDets.size() + ")",
+                negDets.isEmpty());
+
+        // 3. USPS 2D L-shaped quadrant sheet (top-left borderless 4x6 + right summary + bottom packing table)
+        BufferedImage uspsQuad = new BufferedImage(800, 1040, BufferedImage.TYPE_INT_RGB);
+        Graphics2D gu = uspsQuad.createGraphics();
+        gu.setColor(Color.WHITE);
+        gu.fillRect(0, 0, 800, 1040);
+        gu.setColor(Color.BLACK);
+        // Top-left borderless 4x6 USPS label at [30..360, 40..520]
+        gu.setStroke(new BasicStroke(3f));
+        gu.drawRect(36, 46, 68, 68);
+        gu.setFont(new Font("SansSerif", Font.BOLD, 44));
+        gu.drawString("P", 54, 96);
+        gu.fillRect(36, 128, 316, 6);
+        gu.setFont(new Font("SansSerif", Font.BOLD, 22));
+        gu.drawString("USPS PRIORITY MAIL", 52, 162);
+        gu.fillRect(36, 176, 316, 4);
+        gu.setFont(new Font("SansSerif", Font.PLAIN, 16));
+        gu.drawString("SHIP TO: JANE DOE", 48, 220);
+        gu.drawString("742 EVERGREEN TERRACE", 48, 246);
+        gu.drawString("SPRINGFIELD OR 97477", 48, 272);
+        gu.fillRect(36, 315, 316, 6);
+        drawBarcode1D(gu, 52, 340, 284, 130, rnd);
+        gu.fillRect(36, 495, 316, 6);
+        // Right-hand order summary (separated by 95 px horizontal moat)
+        gu.setFont(new Font("SansSerif", Font.BOLD, 18));
+        gu.drawString("ORDER #88412", 460, 100);
+        gu.setFont(new Font("SansSerif", Font.PLAIN, 15));
+        for (int r = 0; r < 6; r++) gu.drawString("Summary detail line " + (r + 1), 460, 136 + r * 28);
+        // Bottom packing slip table (separated by 100 px vertical moat)
+        gu.setFont(new Font("SansSerif", Font.BOLD, 18));
+        gu.drawString("PACKING SLIP", 40, 620);
+        gu.setFont(new Font("SansSerif", Font.PLAIN, 15));
+        for (int r = 0; r < 5; r++) gu.drawString("SKU-10" + r + "  Product Item  Qty: 1", 40, 660 + r * 30);
+        gu.dispose();
+
+        int[] uspsLum = toLum(uspsQuad);
+        List<int[]> uspsAnch = BrotherRaster.detectAnchoredLabels(uspsLum, 800, 1040);
+        boolean okUspsAnch = !uspsAnch.isEmpty() && uspsAnch.get(0)[2] <= 410 && uspsAnch.get(0)[3] <= 550;
+        check("USPS L-quadrant anchored geometry isolates top-left 4x6 ("
+                + (uspsAnch.isEmpty() ? "none" : Arrays.toString(uspsAnch.get(0))) + ")", okUspsAnch);
+        List<QlLabelNet.Detection> uspsNeural = net.predict(uspsLum, 800, 1040, 0.40f);
+        boolean okUspsNeural = !uspsNeural.isEmpty()
+                && BrotherRaster.boxIou(30, 40, 360, 520,
+                uspsNeural.get(0).x0, uspsNeural.get(0).y0, uspsNeural.get(0).x1, uspsNeural.get(0).y1) >= 0.55f;
+        check("USPS L-quadrant QlLabelNet detects top-left 4x6 (conf="
+                + (uspsNeural.isEmpty() ? 0f : uspsNeural.get(0).confidence) + ")", okUspsNeural);
+
+        // 4. FedEx borderless 90-deg left half-sheet with mid-page solid fold line + instructions
+        BufferedImage fedexLbl = new BufferedImage(360, 560, BufferedImage.TYPE_INT_RGB);
+        Graphics2D gf = fedexLbl.createGraphics();
+        gf.setColor(Color.WHITE);
+        gf.fillRect(0, 0, 360, 560);
+        gf.setColor(Color.BLACK);
+        gf.setFont(new Font("SansSerif", Font.BOLD, 20));
+        gf.drawString("FEDEX GROUND", 20, 42);
+        gf.drawString("TO: MEMPHIS HUB TN", 20, 74);
+        for (int r = 0; r < 80; r += 5) drawBarcode1D(gf, 20, 110 + r, 230, 4, rnd);
+        gf.setStroke(new BasicStroke(3f));
+        gf.drawRect(270, 110, 70, 70);
+        gf.setFont(new Font("SansSerif", Font.BOLD, 48));
+        gf.drawString("G", 286, 162);
+        gf.fillRect(16, 220, 328, 5);
+        gf.setFont(new Font("SansSerif", Font.BOLD, 22));
+        gf.drawString("TRK# 7946 8210 3301", 20, 265);
+        drawBarcode1D(gf, 24, 300, 312, 180, rnd);
+        gf.dispose();
+
+        BufferedImage fedexPage = new BufferedImage(800, 1040, BufferedImage.TYPE_INT_RGB);
+        Graphics2D gfp = fedexPage.createGraphics();
+        gfp.setColor(Color.WHITE);
+        gfp.fillRect(0, 0, 800, 1040);
+        gfp.drawImage(rotate90CCW(fedexLbl), 120, 60, null);
+        // Thin mid-page solid fold line at y=520
+        gfp.setColor(new Color(80, 80, 80));
+        gfp.setStroke(new BasicStroke(2f));
+        gfp.drawLine(40, 520, 760, 520);
+        gfp.setColor(Color.BLACK);
+        gfp.setFont(new Font("SansSerif", Font.PLAIN, 18));
+        gfp.drawString("After printing this label:", 50, 600);
+        gfp.drawString("1. Fold the printed page along the horizontal line.", 50, 635);
+        gfp.drawString("2. Place label in shipping pouch and affix to package.", 50, 670);
+        gfp.dispose();
+
+        int[] fedexLum = toLum(fedexPage);
+        int[] fedexCuts = BrotherRaster.findIsolatedHorizontalCutLines(fedexLum, 800, 1040);
+        List<QlLabelNet.Detection> fedexNeural = net.predict(fedexLum, 800, 1040, 0.40f);
+        boolean okFedex = fedexCuts.length >= 2 && !fedexNeural.isEmpty()
+                && fedexNeural.get(0).y1 <= 530 && fedexNeural.get(0).rot90Prob >= 0.5f;
+        check("FedEx borderless half-sheet: fold-line detected + QlLabelNet isolates top label & rot90=true", okFedex);
+
+        // 5. DHL Express half-sheet (inverse black banner + 3 stacked barcodes + QR + bottom instructions)
+        BufferedImage dhlPage = new BufferedImage(800, 1040, BufferedImage.TYPE_INT_RGB);
+        Graphics2D gd = dhlPage.createGraphics();
+        gd.setColor(Color.WHITE);
+        gd.fillRect(0, 0, 800, 1040);
+        gd.setColor(Color.BLACK);
+        gd.fillRect(100, 60, 600, 52);
+        gd.setColor(Color.WHITE);
+        gd.setFont(new Font("SansSerif", Font.BOLD, 28));
+        gd.drawString("DHL EXPRESS WORLDWIDE", 120, 96);
+        gd.setColor(Color.BLACK);
+        gd.setFont(new Font("SansSerif", Font.BOLD, 18));
+        gd.drawString("US-BOS-01  TO: BERLIN DE", 110, 150);
+        drawQr(gd, 560, 125, 110, rnd);
+        drawBarcode1D(gd, 120, 260, 540, 70, rnd);
+        drawBarcode1D(gd, 120, 355, 540, 70, rnd);
+        drawBarcode1D(gd, 120, 450, 540, 70, rnd);
+        gd.setStroke(new BasicStroke(2f, BasicStroke.CAP_BUTT, BasicStroke.JOIN_MITER,
+                10f, new float[]{6f, 8f}, 0f));
+        gd.drawLine(40, 580, 760, 580);
+        gd.setFont(new Font("SansSerif", Font.PLAIN, 17));
+        gd.drawString("ARCHIVE RECEIPT — DO NOT ATTACH TO SHIPMENT", 80, 660);
+        gd.dispose();
+        int[] dhlLum = toLum(dhlPage);
+        List<int[]> dhlAnch = BrotherRaster.detectAnchoredLabels(dhlLum, 800, 1040);
+        List<QlLabelNet.Detection> dhlNeural = net.predict(dhlLum, 800, 1040, 0.40f);
+        boolean okDhl = !dhlAnch.isEmpty() && dhlAnch.get(0)[3] <= 575
+                && !dhlNeural.isEmpty() && dhlNeural.get(0).y1 <= 590;
+        check("DHL Express half-sheet: both anchored geometry & QlLabelNet isolate DHL label", okDhl);
+
+        // 6. QR-code return dropoff card surrounded by instructions
+        BufferedImage qrCard = new BufferedImage(800, 1040, BufferedImage.TYPE_INT_RGB);
+        Graphics2D gqc = qrCard.createGraphics();
+        gqc.setColor(Color.WHITE);
+        gqc.fillRect(0, 0, 800, 1040);
+        gqc.setColor(Color.BLACK);
+        gqc.setFont(new Font("SansSerif", Font.PLAIN, 18));
+        gqc.drawString("Show this QR code at any drop-off counter.", 60, 80);
+        gqc.drawString("No box or tape needed for locker returns.", 60, 112);
+        gqc.setFont(new Font("SansSerif", Font.BOLD, 22));
+        gqc.drawString("DROP-OFF QR CODE", 285, 310);
+        drawQr(gqc, 290, 330, 220, rnd);
+        gqc.setFont(new Font("SansSerif", Font.PLAIN, 18));
+        gqc.drawString("CODE: AMZ-8392-QR", 300, 585);
+        gqc.drawString("Return deadline: Feb 1, 2027", 60, 820);
+        gqc.dispose();
+        int[] qrCardLum = toLum(qrCard);
+        List<int[]> qrAnch = BrotherRaster.detectAnchoredLabels(qrCardLum, 800, 1040);
+        boolean okQrCard = qrAnch.size() == 1 && qrAnch.get(0)[1] >= 220 && qrAnch.get(0)[3] <= 660;
+        check("QR dropoff card surrounded by instructions isolated cleanly ("
+                + (qrAnch.isEmpty() ? "none" : Arrays.toString(qrAnch.get(0))) + ")", okQrCard);
+
+        // 7. Live captured Amazon screenshots + inference latency check (< 50 ms on JVM)
+        File realP1 = new File("/home/a/.gemini/antigravity-cli/brain/2007aba7-b04e-4056-a71f-ee7f4d01e622/scratch/current_phone_screen.png");
+        if (realP1.exists()) {
+            BufferedImage scr = ImageIO.read(realP1);
+            BufferedImage card = scr.getSubimage(96, 652, 1088, 1758);
+            int[] lum = toLum(card);
+            long t0 = System.nanoTime();
+            List<QlLabelNet.Detection> dets = net.predict(lum, card.getWidth(), card.getHeight(), 0.40f);
+            double ms = (System.nanoTime() - t0) / 1e6;
+            boolean okP1 = false;
+            if (!dets.isEmpty()) {
+                QlLabelNet.Detection d = dets.get(0);
+                int[] snap = BrotherRaster.refinePredictedLabelBox(
+                        lum, card.getWidth(), card.getHeight(), d.x0, d.y0, d.x1, d.y1);
+                okP1 = Math.abs(snap[1] - 531) <= 10 && Math.abs(snap[3] - 1200) <= 10 && d.rot90Prob >= 0.5f;
+                System.out.printf(Locale.US, "  Live Amazon P1: raw=[%d,%d,%d,%d] snap=%s conf=%.2f rot90=%.2f time=%.1fms%n",
+                        d.x0, d.y0, d.x1, d.y1, Arrays.toString(snap), d.confidence, d.rot90Prob, ms);
+            }
+            check("Live Amazon Page 1: QlLabelNet + edge snap matches exact UPS box & rot90=true", okP1);
+            check("QlLabelNet inference latency < 50 ms (" + String.format(Locale.US, "%.1f ms", ms) + ")", ms < 50.0);
+        }
+
+        File realP2 = new File("/home/a/.gemini/antigravity-cli/brain/2007aba7-b04e-4056-a71f-ee7f4d01e622/scratch/amazon_page2_preview.png");
+        if (realP2.exists()) {
+            BufferedImage scr = ImageIO.read(realP2);
+            BufferedImage card = scr.getSubimage(96, 678, 1088, 1758);
+            int[] lum = toLum(card);
+            List<QlLabelNet.Detection> dets = net.predict(lum, card.getWidth(), card.getHeight(), 0.40f);
+            boolean okP2 = false;
+            if (!dets.isEmpty()) {
+                QlLabelNet.Detection d = dets.get(0);
+                int[] snap = BrotherRaster.refinePredictedLabelBox(
+                        lum, card.getWidth(), card.getHeight(), d.x0, d.y0, d.x1, d.y1);
+                okP2 = snap[1] >= 55 && snap[3] <= 620;
+                System.out.printf(Locale.US, "  Live Amazon P2: raw=[%d,%d,%d,%d] snap=%s conf=%.2f rot90=%.2f%n",
+                        d.x0, d.y0, d.x1, d.y1, Arrays.toString(snap), d.confidence, d.rot90Prob);
+            }
+            check("Live Amazon Page 2 (RMA slip): QlLabelNet + edge snap isolates slip cleanly", okP2);
+        }
+
+        // 8. Real downloaded carrier PNGs (Amazon, FedEx, UPS, USPS, DHL, GLS Return) composited with extra text
+        File webShipDir = new File("tmp/ql_web_dataset/labels_shipping");
+        String[] carrierSamples = {
+                "zebrash_amazon.png", "zebrash_fedex.png", "zebrash_ups.png",
+                "zebrash_usps.png", "zebrash_dhlpaket.png"
+        };
+        int carrierTested = 0, carrierPassed = 0;
+        for (int ci = 0; ci < carrierSamples.length; ci++) {
+            File cf = new File(webShipDir, carrierSamples[ci]);
+            if (!cf.exists()) continue;
+            carrierTested++;
+            BufferedImage rawLbl = ImageIO.read(cf);
+            BufferedImage page = new BufferedImage(800, 1080, BufferedImage.TYPE_INT_RGB);
+            Graphics2D gp = page.createGraphics();
+            gp.setColor(Color.WHITE);
+            gp.fillRect(0, 0, 800, 1080);
+            gp.setColor(Color.BLACK);
+            gp.setFont(new Font("SansSerif", Font.PLAIN, 16));
+            gp.drawString("Order Confirmation & Instructions — Cut or fold label below", 30, 50);
+            gp.drawString("1. Affix shipping label flat onto package. 2. Drop off at carrier.", 30, 82);
+            boolean rot = (ci % 2 == 0);
+            BufferedImage placed = rot ? rotate90CCW(rawLbl) : rawLbl;
+            int dw = rot ? 640 : 380;
+            int dh = rot ? 430 : 570;
+            int lx = rot ? 80 : 40;
+            int ly = rot ? 240 : 180;
+            gp.drawImage(placed, lx, ly, dw, dh, null);
+            gp.drawString("Packing Slip / Receipt — Do Not Attach to Outside", 30, ly + dh + 70);
+            gp.dispose();
+            int[] pLum = toLum(page);
+            List<QlLabelNet.Detection> dets = net.predict(pLum, 800, 1080, 0.38f);
+            boolean hit = false;
+            if (!dets.isEmpty()) {
+                QlLabelNet.Detection d = dets.get(0);
+                float iou = BrotherRaster.boxIou(lx, ly, lx + dw, ly + dh, d.x0, d.y0, d.x1, d.y1);
+                if (iou >= 0.50f && (d.rot90Prob >= 0.5f) == rot) hit = true;
+            }
+            if (hit) carrierPassed++;
+        }
+        if (carrierTested > 0) {
+            check("Real web carrier PNGs composited on instruction pages ("
+                    + carrierPassed + "/" + carrierTested + " passed)", carrierPassed == carrierTested);
+        }
+
+        // 9. Skip-ML native thermal label fast path (4x6 full-bleed vs 8.5x11 Letter)
+        BufferedImage native4x6 = new BufferedImage(400, 600, BufferedImage.TYPE_INT_RGB);
+        Graphics2D gn = native4x6.createGraphics();
+        gn.setColor(Color.WHITE);
+        gn.fillRect(0, 0, 400, 600);
+        gn.setColor(Color.BLACK);
+        gn.fillRect(20, 20, 360, 48);
+        drawBarcode1D(gn, 40, 120, 320, 80, rnd);
+        drawBarcode1D(gn, 40, 260, 320, 80, rnd);
+        drawBarcode1D(gn, 40, 460, 320, 110, rnd);
+        gn.dispose();
+        int[] nativeLum = toLum(native4x6);
+        check("isNativeLabelPage true for full-bleed 4x6 thermal PDF",
+                BrotherRaster.isNativeLabelPage(nativeLum, 400, 600, 4.0f, 6.0f));
+        check("isNativeLabelPage false for 8.5x11 Letter PDF",
+                !BrotherRaster.isNativeLabelPage(nativeLum, 400, 600, 8.5f, 11.0f));
+
+        // 10. Lightweight fine-angle deskew (0 deg on digital vs -6 deg correction on +6 deg tilted scan)
+        float zeroSkew = BrotherRaster.estimateFineSkewDeg(nativeLum, 400, 600, 0, 0, 399, 599);
+        check("estimateFineSkewDeg returns 0.0 on axis-aligned digital label (" + zeroSkew + ")",
+                zeroSkew == 0f);
+        BufferedImage tilted = new BufferedImage(520, 720, BufferedImage.TYPE_INT_RGB);
+        Graphics2D gtil = tilted.createGraphics();
+        gtil.setColor(Color.WHITE);
+        gtil.fillRect(0, 0, 520, 720);
+        AffineTransform atTilt = new AffineTransform();
+        atTilt.translate(260, 360);
+        atTilt.rotate(Math.toRadians(6.0)); // +6 deg clockwise tilt
+        atTilt.translate(-200, -300);
+        gtil.drawImage(native4x6, atTilt, null);
+        gtil.dispose();
+        float fixSkew = BrotherRaster.estimateFineSkewDeg(toLum(tilted), 520, 720, 0, 0, 519, 719);
+        check("estimateFineSkewDeg recovers ~-6.0 deg correction for +6 deg scan (" + fixSkew + ")",
+                fixSkew <= -4.5f && fixSkew >= -7.5f);
+
+        // 11. Bad-to-good: white shipping sticker tilted +12 deg on dark brown cardboard (lum=120)
+        BufferedImage darkBox = new BufferedImage(600, 760, BufferedImage.TYPE_INT_RGB);
+        Graphics2D gdb = darkBox.createGraphics();
+        gdb.setColor(new Color(120, 120, 120));
+        gdb.fillRect(0, 0, 600, 760);
+        AffineTransform atDark = new AffineTransform();
+        atDark.translate(300, 380);
+        atDark.rotate(Math.toRadians(12.0));
+        atDark.translate(-170, -255);
+        gdb.drawImage(native4x6, 0, 0, 340, 510, null);
+        gdb.dispose();
+        // Re-render properly with atDark transform
+        BufferedImage darkBox2 = new BufferedImage(600, 760, BufferedImage.TYPE_INT_RGB);
+        Graphics2D gdb2 = darkBox2.createGraphics();
+        gdb2.setColor(new Color(115, 115, 115));
+        gdb2.fillRect(0, 0, 600, 760);
+        gdb2.setTransform(atDark);
+        gdb2.drawImage(native4x6, 0, 0, 340, 510, null);
+        gdb2.dispose();
+        int[] darkLum = toLum(darkBox2);
+        List<QlLabelNet.Detection> darkDets = net.predict(darkLum, 600, 760, 0.35f);
+        boolean okDark = false;
+        if (!darkDets.isEmpty()) {
+            QlLabelNet.Detection dd = darkDets.get(0);
+            int[] dSnap = BrotherRaster.refinePredictedLabelBox(darkLum, 600, 760, dd.x0, dd.y0, dd.x1, dd.y1);
+            float dSkew = BrotherRaster.estimateFineSkewDeg(darkLum, 600, 760, dSnap[0], dSnap[1], dSnap[2], dSnap[3]);
+            okDark = dSnap[0] >= 50 && dSnap[2] <= 550 && dSkew <= -10.0f && dSkew >= -14.0f;
+            System.out.printf(Locale.US, "  DarkBox +12deg: snap=%s conf=%.2f skewFix=%.1f%n",
+                    Arrays.toString(dSnap), dd.confidence, dSkew);
+        }
+        check("Bad-to-good: +12 deg white sticker on dark cardboard snapped & deskewed (~-12 deg)", okDark);
+
+        // 12. Smart Print Scope: photo with accidental corner QR -> Smart Auto keeps Full Photo,
+        //     while Barcode/QR Only isolates the QR cleanly; Amazon/USPS label page -> extracts Label!
+        BufferedImage photoWithQr = new BufferedImage(800, 600, BufferedImage.TYPE_INT_RGB);
+        for (int y = 0; y < 600; y++) {
+            for (int x = 0; x < 800; x++) {
+                int sky = 65 + (y * 120) / 600 + ((x * 35) / 800);
+                int wave = (int) (18 * Math.sin(x / 45.0) * Math.cos(y / 38.0));
+                int v = Math.max(25, Math.min(220, sky + wave));
+                photoWithQr.setRGB(x, y, (v << 16) | (v << 8) | v);
+            }
+        }
+        Graphics2D gpq = photoWithQr.createGraphics();
+        gpq.setColor(Color.WHITE);
+        gpq.fillRect(620, 420, 140, 140);
+        drawQr(gpq, 634, 434, 112, rnd);
+        gpq.dispose();
+        int[] photoQrLum = toLum(photoWithQr);
+        int[] qrOnly = BrotherRaster.detectSymbologyOnlyCrop(photoQrLum, 800, 600, true);
+        check("Smart Scope: detectSymbologyOnlyCrop isolates accidental corner QR ("
+                + (qrOnly == null ? "none" : Arrays.toString(qrOnly)) + ")",
+                qrOnly != null && qrOnly[0] >= 580 && qrOnly[1] >= 380 && qrOnly[2] <= 795 && qrOnly[3] <= 595);
+        check("Smart Scope: Smart Auto keeps Full Photo when photo has accidental corner QR",
+                BrotherRaster.shouldKeepFullPhotoInSmartAuto(photoQrLum, 800, 600, qrOnly));
+        check("Smart Scope: Smart Auto extracts Labels Only on USPS shipping label page",
+                !BrotherRaster.shouldKeepFullPhotoInSmartAuto(uspsLum, 800, 1040, new int[]{35, 45, 351, 500}));
+
+        // 13. Blueprint §3.3: FedEx PDF417 stacked 2D symbol detection (and plain-text rejection)
+        BufferedImage pdf417Img = new BufferedImage(400, 220, BufferedImage.TYPE_INT_RGB);
+        Graphics2D gp4 = pdf417Img.createGraphics();
+        gp4.setColor(Color.WHITE);
+        gp4.fillRect(0, 0, 400, 220);
+        gp4.setColor(Color.BLACK);
+        int p4x = 70, p4y = 70, p4w = 240, p4h = 72;
+        Random r4 = new Random(1337);
+        for (int row = 0; row < p4h; row += 3) {
+            // Left/right PDF417 start/stop guard bars
+            gp4.fillRect(p4x, p4y + row, 6, 3);
+            gp4.fillRect(p4x + 9, p4y + row, 3, 3);
+            gp4.fillRect(p4x + p4w - 9, p4y + row, 6, 3);
+            int curX = p4x + 15;
+            boolean blk = (row % 2 == 0);
+            while (curX < p4x + p4w - 14) {
+                int mw = 2 + r4.nextInt(4);
+                if (blk) gp4.fillRect(curX, p4y + row, Math.min(mw, p4x + p4w - 14 - curX), 3);
+                curX += mw;
+                blk = !blk;
+            }
+        }
+        gp4.dispose();
+        int[] pdf417Lum = toLum(pdf417Img);
+        check("Blueprint PDF417: hasMatrixCode2D detects horizontal stacked 2D PDF417 symbol",
+                BrotherRaster.hasMatrixCode2D(pdf417Lum, 400, 220, 0, 0, 399, 219));
+        BufferedImage plainTxt = new BufferedImage(400, 220, BufferedImage.TYPE_INT_RGB);
+        Graphics2D gpt = plainTxt.createGraphics();
+        gpt.setColor(Color.WHITE);
+        gpt.fillRect(0, 0, 400, 220);
+        gpt.setColor(Color.BLACK);
+        gpt.setFont(new Font("SansSerif", Font.PLAIN, 16));
+        for (int ln = 0; ln < 6; ln++) {
+            gpt.drawString("Standard invoice line item description " + ln, 30, 40 + ln * 26);
+        }
+        gpt.dispose();
+        check("Blueprint PDF417: hasMatrixCode2D rejects plain text page",
+                !BrotherRaster.hasMatrixCode2D(toLum(plainTxt), 400, 220, 0, 0, 399, 219));
+
+        // 14. Blueprint §3.2 Rule 4 & §5.3: Mandatory Barcode & Quiet-Zone Conservation Union
+        int[] clipped = new int[]{40, 100, 210, 520};
+        int[] healed = BrotherRaster.enforceBarcodeQuietZoneUnion(nativeLum, 400, 600, clipped);
+        check("Blueprint Quiet-Zone Union: heals right-clipped 1D barcode + quiet zone ("
+                + Arrays.toString(healed) + ")",
+                healed != null && healed[0] <= 32 && healed[2] >= 375);
+
+        // 15. Blueprint §3.4: Asymmetric Containment Suppression (inner QR inside shipping label)
+        List<int[]> nested = new ArrayList<>();
+        nested.add(new int[]{40, 40, 440, 640});    // outer shipping_label
+        nested.add(new int[]{280, 460, 390, 570});  // inner return_qr (>= 75% inside shipping_label)
+        nested.add(new int[]{40, 720, 440, 960});   // separate rma_slip
+        List<int[]> dedup = BrotherRaster.suppressContainedBoxes(nested, 1040);
+        check("Blueprint Containment Suppression: drops inner QR, keeps outer label + RMA ("
+                + dedup.size() + " kept)",
+                dedup.size() == 2 && dedup.get(0)[1] == 40 && dedup.get(1)[1] == 720);
+
+        // 16. Blueprint §3.2: O(1) Integral-Image Sauvola Shadow Normalization on camera-shadowed barcode
+        BufferedImage shadowLbl = new BufferedImage(480, 320, BufferedImage.TYPE_INT_RGB);
+        Graphics2D gsh = shadowLbl.createGraphics();
+        gsh.setColor(Color.WHITE);
+        gsh.fillRect(0, 0, 480, 320);
+        gsh.setColor(Color.BLACK);
+        drawBarcode1D(gsh, 40, 80, 400, 160, new Random(77));
+        gsh.dispose();
+        int[] shadowLum = new int[480 * 320];
+        for (int y = 0; y < 320; y++) {
+            for (int x = 0; x < 480; x++) {
+                int paper = (x < 240) ? 230 : 110; // deep phone shadow on right half!
+                int rgb = shadowLbl.getRGB(x, y) & 0xff;
+                shadowLum[y * 480 + x] = (rgb < 128) ? 30 : paper;
+            }
+        }
+        int[] leveledShadow = BrotherRaster.autoLevelPaper(shadowLum, 480, 320);
+        boolean shadowWhiteOk = leveledShadow[20 * 480 + 420] >= 245;
+        boolean shadowBarOk = BrotherRaster.hasBarcode1D(leveledShadow, 480, 320, 20, 60, 460, 260);
+        check("Blueprint Sauvola Shadow Recovery: shadowed paper -> white ("
+                + leveledShadow[20 * 480 + 420] + ") & barcode preserved",
+                shadowWhiteOk && shadowBarOk);
+
+        System.out.println(fails == 0 ? "TestLabelNet: ALL PASSED" : fails + " FAILURES");
+        if (fails > 0) System.exit(1);
+    }
+}

@@ -173,6 +173,7 @@
     <string name="sw_hq">Выс. качество</string>
     <string name="sw_hq_sub">Выше контраст</string>
     <string name="lbl_graphics_mode">Графика</string>
+    <string name="lbl_crop_mode">Поиск этикетки</string>
     <string name="lbl_photo_gamma_short">Гамма фото</string>
     <string name="lbl_darkness_short">Плотность</string>
     <string name="lbl_fit_mode">Масштаб</string>
@@ -304,5 +305,24 @@
         <item>По ширине</item>
         <item>По высоте</item>
         <item>Растянуть</item>
+    </string-array>
+
+    <string-array name="crop_modes">
+        <item>Авто (ИИ + штрихкод)</item>
+        <item>Локальная ИИ-модель</item>
+        <item>Быстрые правила</item>
+    </string-array>
+
+    <string name="lbl_print_scope">Что печатать</string>
+    <string name="chip_scope_photo">Фото</string>
+    <string name="chip_scope_full_page">Вся стр.</string>
+    <string name="chip_scope_label">Этикетка</string>
+    <string name="chip_scope_qr">QR-код</string>
+    <string name="chip_scope_barcode">Штрихкод</string>
+    <string-array name="print_scope_modes">
+        <item>Умный авто</item>
+        <item>Только этикетки</item>
+        <item>Только штрих/QR</item>
+        <item>Вся стр. / Фото</item>
     </string-array>
 </resources>

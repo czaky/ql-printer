@@ -503,6 +503,21 @@ public final class PrinterStore {
                 gx / 100.0, readPhotoSharpenPct(p), readPhotoAutoContrast(p));
     }
 
+    public static final int DEFAULT_CROP_MODE = BrotherRaster.CROP_HYBRID;
+    public static final int DEFAULT_PRINT_SCOPE = BrotherRaster.SCOPE_SMART_AUTO;
+
+    public static int readCropMode(SharedPreferences p) {
+        int v = p != null ? p.getInt("crop_mode", DEFAULT_CROP_MODE) : DEFAULT_CROP_MODE;
+        return (v >= BrotherRaster.CROP_HYBRID && v <= BrotherRaster.CROP_CLASSIC)
+                ? v : DEFAULT_CROP_MODE;
+    }
+
+    public static int readPrintScope(SharedPreferences p) {
+        int v = p != null ? p.getInt("print_scope", DEFAULT_PRINT_SCOPE) : DEFAULT_PRINT_SCOPE;
+        return (v >= BrotherRaster.SCOPE_SMART_AUTO && v <= BrotherRaster.SCOPE_FULL_PAGE)
+                ? v : DEFAULT_PRINT_SCOPE;
+    }
+
     public static int readCropMarginMm(SharedPreferences p) {
         int v = p != null ? p.getInt("crop_margin_mm", DEFAULT_CROP_MARGIN_MM) : DEFAULT_CROP_MARGIN_MM;
         return Math.max(0, Math.min(10, v));
@@ -535,6 +550,8 @@ public final class PrinterStore {
                 .putInt("photo_sharpen_pct", DEFAULT_PHOTO_SHARPEN_PCT)
                 .putBoolean("photo_auto_contrast", DEFAULT_PHOTO_AUTO_CONTRAST)
                 .putInt("crop_margin_mm", DEFAULT_CROP_MARGIN_MM)
+                .putInt("crop_mode", DEFAULT_CROP_MODE)
+                .putInt("print_scope", DEFAULT_PRINT_SCOPE)
                 .putInt("max_len_mm", DEFAULT_MAX_LEN_MM)
                 .putBoolean("allow_long", false)
                 .putInt("poll_interval_sec", DEFAULT_POLL_SEC)

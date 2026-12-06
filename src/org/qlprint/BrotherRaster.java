@@ -1059,7 +1059,25 @@ public final class BrotherRaster {
             }
             if (fx < 0) continue;
             int span = lx - fx + 1;
-            if (span >= minSpan && runs >= 10 && dark * 100 < span * 75) {
+            boolean isDashedCut = (span >= minSpan && runs >= 10 && dark * 100 < span * 75);
+            // Also detect FedEx / UPS.com thin isolated mid-page solid horizontal fold lines
+            boolean isMidSolidFold = false;
+            if (!isDashedCut && bh <= Math.max(4, h / 300)
+                    && cy0 >= (h * 36) / 100 && cy1 <= (h * 66) / 100
+                    && span >= (w * 78) / 100 && dark * 100 >= span * 75) {
+                int minSolidBlank = Math.max(20, h / 55);
+                if (cy0 >= minSolidBlank && cy1 + minSolidBlank < h) {
+                    boolean okA = true, okB = true;
+                    for (int k = cy0 - minSolidBlank; k < cy0; k++) {
+                        if (rowInk[k] > 0) { okA = false; break; }
+                    }
+                    for (int k = cy1 + 1; k <= cy1 + minSolidBlank; k++) {
+                        if (rowInk[k] > 0) { okB = false; break; }
+                    }
+                    isMidSolidFold = okA && okB;
+                }
+            }
+            if (isDashedCut || isMidSolidFold) {
                 cuts.add(cy0);
                 cuts.add(cy1);
             }
@@ -1166,7 +1184,8 @@ public final class BrotherRaster {
                     }
                 }
             }
-            if (bx1 > bx0 + 40 && hasBarcode1D(lum, w, h, bx0, by0, bx1, by1)) {
+            if (bx1 > bx0 + 40 && (hasBarcode1D(lum, w, h, bx0, by0, bx1, by1)
+                    || hasMatrixCode2D(lum, w, h, bx0, by0, bx1, by1))) {
                 return new int[]{bx0, by0, bx1, by1};
             }
         }
@@ -1270,6 +1289,1064 @@ public final class BrotherRaster {
             }
         }
         return cols.size() == 2 ? cols : new java.util.ArrayList<int[]>();
+    }
+
+    /** Auto-crop detection modes (zero-setup, 100% offline). */
+    public static final int CROP_HYBRID = 0;  // Smart Hybrid: Framed + 1D/2D Anchors + On-Device AI
+    public static final int CROP_NEURAL = 1;  // Embedded On-Device INT8 Mini Neural Detector + Edge Snap
+    public static final int CROP_CLASSIC = 2; // Fast Deterministic Rules + 1D/2D Anchors (no neural net)
+
+    /** Print content scope modes ("What to print"). */
+    public static final int SCOPE_SMART_AUTO = 0;      // Smart: Labels on docs/waybills, Full Photo on photos
+    public static final int SCOPE_LABELS_ONLY = 1;     // Extract shipping labels & RMA slips only
+    public static final int SCOPE_BARCODE_QR_ONLY = 2; // Extract tight QR code or 1D barcode only
+    public static final int SCOPE_FULL_PAGE = 3;       // Print full uncropped page or photo
+
+    /**
+     * Returns true when rectangle {@code [x0..x1, y0..y1]} contains a genuine 2D matrix code
+     * (QR Code, UPS MaxiCode, DataMatrix, or Aztec) — verified via compact isotropic bimodal
+     * checkerboard clusters whose interior rows AND columns both maintain >= 6 transitions
+     * across >= 80% of lines (immune to plain text, 1D barcodes, and smooth photos).
+     */
+    public static boolean hasMatrixCode2D(int[] lum, int w, int h, int x0, int y0, int x1, int y1) {
+        return !findMatrixCodes2D(lum, w, h, x0, y0, x1, y1).isEmpty();
+    }
+
+    /** Finds bounding boxes {@code [x0, y0, x1, y1]} of 2D matrix codes inside {@code [x0..x1, y0..y1]}. */
+    public static List<int[]> findMatrixCodes2D(int[] lum, int w, int h, int x0, int y0, int x1, int y1) {
+        java.util.ArrayList<int[]> out = new java.util.ArrayList<>();
+        if (lum == null || w < 48 || h < 48 || lum.length < w * h) return out;
+        int rx0 = Math.max(0, x0);
+        int ry0 = Math.max(0, y0);
+        int rx1 = Math.min(w - 1, x1);
+        int ry1 = Math.min(h - 1, y1);
+        int rw = rx1 - rx0 + 1;
+        int rh = ry1 - ry0 + 1;
+        if (rw < 36 || rh < 36) return out;
+
+        final int thr = 185;
+        final int[] cellSizes = new int[]{12, 24};
+        int maxSymDim = Math.max(120, Math.min(w, h) * 3 / 5);
+
+        for (int cell : cellSizes) {
+            int gw = rw / cell;
+            int gh = rh / cell;
+            if (gw < 3 || gh < 3) continue;
+
+            boolean[] mark = new boolean[gw * gh];
+            long minGradSum = cell * 36L;
+            for (int gy = 0; gy < gh; gy++) {
+                int cy0 = ry0 + gy * cell;
+                for (int gx = 0; gx < gw; gx++) {
+                    int cx0 = rx0 + gx * cell;
+                    int minV = 255, maxV = 0, dark = 0;
+                    long gxSum = 0, gySum = 0;
+                    for (int y = cy0; y < cy0 + cell; y++) {
+                        int row = y * w;
+                        int nextRow = row + w;
+                        for (int x = cx0; x < cx0 + cell; x++) {
+                            int v = lum[row + x];
+                            if (v < minV) minV = v;
+                            if (v > maxV) maxV = v;
+                            if (v < thr) dark++;
+                            if (x + 1 < cx0 + cell) {
+                                int d = v - lum[row + x + 1];
+                                gxSum += d >= 0 ? d : -d;
+                            }
+                            if (y + 1 < cy0 + cell) {
+                                int d = v - lum[nextRow + x];
+                                gySum += d >= 0 ? d : -d;
+                            }
+                        }
+                    }
+                    int area = cell * cell;
+                    long minG = Math.min(gxSum, gySum);
+                    long maxG = Math.max(gxSum, gySum);
+                    if (minV <= 85 && maxV >= 210
+                            && dark * 100 >= area * 18 && dark * 100 <= area * 82
+                            && (gxSum + gySum) >= minGradSum && maxG > 0 && minG * 100 >= maxG * 35) {
+                        mark[gy * gw + gx] = true;
+                    }
+                }
+            }
+
+            boolean[] vis = new boolean[gw * gh];
+            int[] stack = new int[gw * gh];
+            for (int gy = 0; gy < gh; gy++) {
+                for (int gx = 0; gx < gw; gx++) {
+                    int idx = gy * gw + gx;
+                    if (!mark[idx] || vis[idx]) continue;
+                    int sp = 0;
+                    stack[sp++] = idx;
+                    vis[idx] = true;
+                    int minGx = gx, maxGx = gx, minGy = gy, maxGy = gy, cnt = 0;
+                    while (sp > 0) {
+                        int cur = stack[--sp];
+                        int cx = cur % gw;
+                        int cy = cur / gw;
+                        cnt++;
+                        if (cx < minGx) minGx = cx;
+                        if (cx > maxGx) maxGx = cx;
+                        if (cy < minGy) minGy = cy;
+                        if (cy > maxGy) maxGy = cy;
+                        for (int dy = -1; dy <= 1; dy++) {
+                            int ny = cy + dy;
+                            if (ny < 0 || ny >= gh) continue;
+                            for (int dx = -1; dx <= 1; dx++) {
+                                if (dx == 0 && dy == 0) continue;
+                                int nx = cx + dx;
+                                if (nx < 0 || nx >= gw) continue;
+                                int nIdx = ny * gw + nx;
+                                if (mark[nIdx] && !vis[nIdx]) {
+                                    vis[nIdx] = true;
+                                    stack[sp++] = nIdx;
+                                }
+                            }
+                        }
+                    }
+                    int bwCells = maxGx - minGx + 1;
+                    int bhCells = maxGy - minGy + 1;
+                    if (bwCells < 3 || bhCells < 3 || cnt * 100 < bwCells * bhCells * 45) continue;
+                    int bx0 = rx0 + minGx * cell;
+                    int by0 = ry0 + minGy * cell;
+                    int bx1 = Math.min(rx1, rx0 + (maxGx + 1) * cell - 1);
+                    int by1 = Math.min(ry1, ry0 + (maxGy + 1) * cell - 1);
+                    int bw = bx1 - bx0 + 1;
+                    int bh = by1 - by0 + 1;
+                    int maxLongDim = Math.max(maxSymDim, Math.max(w, h) * 3 / 4);
+                    if (Math.min(bw, bh) > maxSymDim || Math.max(bw, bh) > maxLongDim) continue;
+                    float asp = Math.max(bw, bh) / (float) Math.max(1, Math.min(bw, bh));
+                    if (asp > 4.8f) continue;
+
+                    // Interior 2D matrix continuity invariant:
+                    //   - Square 2D (QR/MaxiCode/DataMatrix/Aztec, asp <= 1.55): >= 80% rows & cols have >= 6 transitions
+                    //   - Stacked 2D (FedEx PDF417, 1.55 < asp <= 4.8): short side >= 28, dark 30%..70%,
+                    //     >= 80% lines along long axis have >= 14 transitions & >= 70% along short axis have >= 4
+                    int ix0 = bx0 + 4, ix1 = bx1 - 4;
+                    int iy0 = by0 + 4, iy1 = by1 - 4;
+                    if (ix1 - ix0 < 20 || iy1 - iy0 < 20) continue;
+                    boolean valid2D;
+                    if (asp <= 1.55f) {
+                        if (ix1 - ix0 < 24 || iy1 - iy0 < 24) continue;
+                        int goodRows = 0, totalRows = iy1 - iy0 + 1;
+                        for (int y = iy0; y <= iy1; y++) {
+                            int row = y * w;
+                            int tr = 0;
+                            boolean prev = lum[row + ix0] < thr;
+                            for (int x = ix0 + 1; x <= ix1; x++) {
+                                boolean d = lum[row + x] < thr;
+                                if (d != prev) { tr++; prev = d; }
+                            }
+                            if (tr >= 6) goodRows++;
+                        }
+                        if (goodRows * 100 < totalRows * 80) continue;
+
+                        int goodCols = 0, totalCols = ix1 - ix0 + 1;
+                        for (int x = ix0; x <= ix1; x++) {
+                            int tr = 0;
+                            boolean prev = lum[iy0 * w + x] < thr;
+                            for (int y = iy0 + 1; y <= iy1; y++) {
+                                boolean d = lum[y * w + x] < thr;
+                                if (d != prev) { tr++; prev = d; }
+                            }
+                            if (tr >= 6) goodCols++;
+                        }
+                        valid2D = (goodCols * 100 >= totalCols * 80);
+                    } else {
+                        if (Math.min(bw, bh) < 28) continue;
+                        long darkPix = 0, totPix = (long) (ix1 - ix0 + 1) * (iy1 - iy0 + 1);
+                        for (int y = iy0; y <= iy1; y++) {
+                            int row = y * w;
+                            for (int x = ix0; x <= ix1; x++) {
+                                if (lum[row + x] < thr) darkPix++;
+                            }
+                        }
+                        if (totPix == 0 || darkPix * 100L < totPix * 30L || darkPix * 100L > totPix * 70L) {
+                            continue;
+                        }
+                        boolean horiz = (bw >= bh);
+                        int rowNeed = horiz ? 14 : 4;
+                        int colNeed = horiz ? 4 : 14;
+                        int rowPct = horiz ? 80 : 70;
+                        int colPct = horiz ? 70 : 80;
+                        int goodRows = 0, totalRows = iy1 - iy0 + 1;
+                        for (int y = iy0; y <= iy1; y++) {
+                            int row = y * w;
+                            int tr = 0;
+                            boolean prev = lum[row + ix0] < thr;
+                            for (int x = ix0 + 1; x <= ix1; x++) {
+                                boolean d = lum[row + x] < thr;
+                                if (d != prev) { tr++; prev = d; }
+                            }
+                            if (tr >= rowNeed) goodRows++;
+                        }
+                        if (goodRows * 100 < totalRows * rowPct) continue;
+                        int goodCols = 0, totalCols = ix1 - ix0 + 1;
+                        for (int x = ix0; x <= ix1; x++) {
+                            int tr = 0;
+                            boolean prev = lum[iy0 * w + x] < thr;
+                            for (int y = iy0 + 1; y <= iy1; y++) {
+                                boolean d = lum[y * w + x] < thr;
+                                if (d != prev) { tr++; prev = d; }
+                            }
+                            if (tr >= colNeed) goodCols++;
+                        }
+                        valid2D = (goodCols * 100 >= totalCols * colPct);
+                    }
+                    if (valid2D) {
+                        boolean merged = false;
+                        for (int[] e : out) {
+                            if (boxIou(bx0, by0, bx1, by1, e[0], e[1], e[2], e[3]) >= 0.30f) {
+                                e[0] = Math.min(e[0], bx0);
+                                e[1] = Math.min(e[1], by0);
+                                e[2] = Math.max(e[2], bx1);
+                                e[3] = Math.max(e[3], by1);
+                                merged = true;
+                                break;
+                            }
+                        }
+                        if (!merged) out.add(new int[]{bx0, by0, bx1, by1});
+                    }
+                }
+            }
+        }
+        return out;
+    }
+
+    /**
+     * Finds bounding boxes {@code [x0, y0, x1, y1]} of all 1D barcode bands and 2D matrix symbols
+     * (QR / MaxiCode / DataMatrix / Aztec) on the page to serve as interior label seed anchors.
+     */
+    public static List<int[]> findSymbologyAnchors(int[] lum, int w, int h) {
+        java.util.ArrayList<int[]> seeds = new java.util.ArrayList<>();
+        if (lum == null || w < 80 || h < 80 || lum.length < w * h) return seeds;
+
+        // 1. 2D Matrix anchors (QR / MaxiCode / DataMatrix / Aztec)
+        seeds.addAll(findMatrixCodes2D(lum, w, h, 0, 0, w - 1, h - 1));
+
+        // 2. 1D Horizontal barcode bands (vertical bars)
+        final int thr = 185;
+        int maxBarGapH = Math.max(24, w / 25);
+        int runStart = -1, bx0 = w, bx1 = -1, runLen = 0, miss = 0;
+        for (int y = 0; y < h - 1; y++) {
+            int row = y * w;
+            int nextRow = row + w;
+            int bestTrans = 0, bestS = 0, bestE = 0, curTrans = 0, curS = 0, lastX = -1;
+            boolean prevD = lum[row] < thr;
+            for (int x = 1; x < w; x++) {
+                boolean d = lum[row + x] < thr;
+                if (d != prevD) {
+                    if (lastX >= 0 && (x - lastX) <= maxBarGapH) curTrans++;
+                    else { curTrans = 1; curS = x; }
+                    lastX = x;
+                    if (curTrans > bestTrans) { bestTrans = curTrans; bestS = curS; bestE = x; }
+                    prevD = d;
+                }
+            }
+            boolean isBar = false;
+            if (bestTrans >= 18 && bestE > bestS + 20) {
+                long gx = 0, gy = 0;
+                for (int x = bestS; x < bestE; x++) {
+                    int v = lum[row + x];
+                    int dx = v - lum[row + x + 1];
+                    int dy = v - lum[nextRow + x];
+                    gx += dx >= 0 ? dx : -dx;
+                    gy += dy >= 0 ? dy : -dy;
+                }
+                if (gx >= 4L * Math.max(1L, gy)) isBar = true;
+            }
+            if (isBar) {
+                if (runStart < 0) { runStart = y; bx0 = bestS; bx1 = bestE; runLen = 1; miss = 0; }
+                else {
+                    runLen++;
+                    miss = 0;
+                    if (bestS < bx0) bx0 = bestS;
+                    if (bestE > bx1) bx1 = bestE;
+                }
+            } else if (runStart >= 0 && ++miss > 2) {
+                if (runLen >= 16) seeds.add(new int[]{bx0, runStart, bx1, y - miss});
+                runStart = -1;
+                runLen = 0;
+                miss = 0;
+            }
+        }
+        if (runStart >= 0 && runLen >= 16) seeds.add(new int[]{bx0, runStart, bx1, h - 2});
+
+        // 3. 1D Vertical barcode bands (horizontal bars, rotated 90 deg)
+        int maxBarGapV = Math.max(24, h / 25);
+        int cStart = -1, by0 = h, by1 = -1, cLen = 0, cMiss = 0;
+        for (int x = 0; x < w - 1; x++) {
+            int bestTrans = 0, bestS = 0, bestE = 0, curTrans = 0, curS = 0, lastY = -1;
+            boolean prevD = lum[x] < thr;
+            for (int y = 1; y < h; y++) {
+                boolean d = lum[y * w + x] < thr;
+                if (d != prevD) {
+                    if (lastY >= 0 && (y - lastY) <= maxBarGapV) curTrans++;
+                    else { curTrans = 1; curS = y; }
+                    lastY = y;
+                    if (curTrans > bestTrans) { bestTrans = curTrans; bestS = curS; bestE = y; }
+                    prevD = d;
+                }
+            }
+            boolean isBar = false;
+            if (bestTrans >= 18 && bestE > bestS + 20) {
+                long gx = 0, gy = 0;
+                for (int y = bestS; y < bestE; y++) {
+                    int off = y * w + x;
+                    int v = lum[off];
+                    int dx = v - lum[off + 1];
+                    int dy = v - lum[off + w];
+                    gx += dx >= 0 ? dx : -dx;
+                    gy += dy >= 0 ? dy : -dy;
+                }
+                if (gy >= 4L * Math.max(1L, gx)) isBar = true;
+            }
+            if (isBar) {
+                if (cStart < 0) { cStart = x; by0 = bestS; by1 = bestE; cLen = 1; cMiss = 0; }
+                else {
+                    cLen++;
+                    cMiss = 0;
+                    if (bestS < by0) by0 = bestS;
+                    if (bestE > by1) by1 = bestE;
+                }
+            } else if (cStart >= 0 && ++cMiss > 2) {
+                if (cLen >= 16) seeds.add(new int[]{cStart, by0, x - cMiss, by1});
+                cStart = -1;
+                cLen = 0;
+                cMiss = 0;
+            }
+        }
+        if (cStart >= 0 && cLen >= 16) seeds.add(new int[]{cStart, by0, w - 2, by1});
+
+        return seeds;
+    }
+
+    /**
+     * Barcode & 2D-matrix-anchored 2D whitespace-moat expansion: starts from detected 1D/2D
+     * symbology anchors and expands outward to span-local whitespace moats, cut lines, or page
+     * headers/footers. Solves borderless labels inside 2D L-shaped quadrant packing-slip sheets
+     * and QR return cards where 1D row/column projections alone fail.
+     */
+    public static List<int[]> detectAnchoredLabels(int[] lum, int w, int h) {
+        java.util.ArrayList<int[]> results = new java.util.ArrayList<>();
+        if (lum == null || w < 120 || h < 120 || lum.length < w * h) return results;
+
+        List<int[]> seeds = findSymbologyAnchors(lum, w, h);
+        if (seeds.isEmpty()) return results;
+
+        // Build clean working luminance mask with top/bottom running headers & isolated cut-lines erased
+        int[] work = lum.clone();
+        long[] rowInk = new long[h];
+        for (int y = 0; y < h; y++) {
+            int base = y * w;
+            long c = 0;
+            for (int x = 0; x < w; x++) if (work[base + x] < 195) c++;
+            rowInk[y] = c >= 5 ? c : 0;
+        }
+        long[] cleanRow = clearRunningHeadersFooters(rowInk);
+        for (int y = 0; y < h; y++) {
+            if (rowInk[y] > 0 && cleanRow[y] == 0) {
+                java.util.Arrays.fill(work, y * w, (y + 1) * w, 255);
+            }
+        }
+        int[] cuts = findIsolatedHorizontalCutLines(work, w, h);
+        boolean[] isCutRow = new boolean[h];
+        for (int c = 0; 2 * c + 1 < cuts.length; c++) {
+            int cy0 = Math.max(0, cuts[2 * c] - 2);
+            int cy1 = Math.min(h - 1, cuts[2 * c + 1] + 2);
+            for (int y = cy0; y <= cy1; y++) {
+                isCutRow[y] = true;
+                java.util.Arrays.fill(work, y * w, (y + 1) * w, 255);
+            }
+        }
+
+        final int thr = 195;
+        int moatX = Math.max(36, w / 20);
+        int moatY = Math.max(36, h / 21);
+        java.util.ArrayList<int[]> expanded = new java.util.ArrayList<>();
+
+        for (int[] s : seeds) {
+            int x0 = s[0], y0 = s[1], x1 = s[2], y1 = s[3];
+            boolean changed = true;
+            int iter = 0;
+            while (changed && iter++ < 6) {
+                changed = false;
+                // Expand UP within [x0..x1] across gaps <= moatY
+                int gap = 0, ny0 = y0;
+                for (int y = y0 - 1; y >= 0; y--) {
+                    if (isCutRow[y]) break;
+                    int dark = 0;
+                    int base = y * w;
+                    for (int x = x0; x <= x1; x++) if (work[base + x] < thr) dark++;
+                    if (dark >= 3) { ny0 = y; gap = 0; }
+                    else if (++gap > moatY) break;
+                }
+                if (ny0 < y0) { y0 = ny0; changed = true; }
+
+                // Expand DOWN within [x0..x1] across gaps <= moatY
+                gap = 0;
+                int ny1 = y1;
+                for (int y = y1 + 1; y < h; y++) {
+                    if (isCutRow[y]) break;
+                    int dark = 0;
+                    int base = y * w;
+                    for (int x = x0; x <= x1; x++) if (work[base + x] < thr) dark++;
+                    if (dark >= 3) { ny1 = y; gap = 0; }
+                    else if (++gap > moatY) break;
+                }
+                if (ny1 > y1) { y1 = ny1; changed = true; }
+
+                // Expand LEFT within [y0..y1] across gaps <= moatX
+                gap = 0;
+                int nx0 = x0;
+                for (int x = x0 - 1; x >= 0; x--) {
+                    int dark = 0;
+                    for (int y = y0; y <= y1; y++) if (work[y * w + x] < thr) dark++;
+                    if (dark >= 3) { nx0 = x; gap = 0; }
+                    else if (++gap > moatX) break;
+                }
+                if (nx0 < x0) { x0 = nx0; changed = true; }
+
+                // Expand RIGHT within [y0..y1] across gaps <= moatX
+                gap = 0;
+                int nx1 = x1;
+                for (int x = x1 + 1; x < w; x++) {
+                    int dark = 0;
+                    for (int y = y0; y <= y1; y++) if (work[y * w + x] < thr) dark++;
+                    if (dark >= 3) { nx1 = x; gap = 0; }
+                    else if (++gap > moatX) break;
+                }
+                if (nx1 > x1) { x1 = nx1; changed = true; }
+            }
+            long area = (long) (x1 - x0 + 1) * (y1 - y0 + 1);
+            if (area * 35 >= (long) w * h) {
+                expanded.add(new int[]{x0, y0, x1, y1});
+            }
+        }
+        if (expanded.isEmpty()) return results;
+
+        // Merge overlapping expanded boxes (e.g. multiple barcodes inside the same shipping label)
+        boolean mergedAny = true;
+        while (mergedAny) {
+            mergedAny = false;
+            for (int i = 0; i < expanded.size() && !mergedAny; i++) {
+                int[] a = expanded.get(i);
+                for (int j = i + 1; j < expanded.size(); j++) {
+                    int[] b = expanded.get(j);
+                    int ox = Math.min(a[2], b[2]) - Math.max(a[0], b[0]);
+                    int oy = Math.min(a[3], b[3]) - Math.max(a[1], b[1]);
+                    if (ox > -8 && oy > -8) {
+                        a[0] = Math.min(a[0], b[0]);
+                        a[1] = Math.min(a[1], b[1]);
+                        a[2] = Math.max(a[2], b[2]);
+                        a[3] = Math.max(a[3], b[3]);
+                        expanded.remove(j);
+                        mergedAny = true;
+                        break;
+                    }
+                }
+            }
+        }
+
+        final int rowBandTol = Math.max(16, h / 8);
+        java.util.Collections.sort(expanded, new java.util.Comparator<int[]>() {
+            @Override
+            public int compare(int[] a, int[] b) {
+                if (Math.abs(a[1] - b[1]) <= rowBandTol) return Integer.compare(a[0], b[0]);
+                return Integer.compare(a[1], b[1]);
+            }
+        });
+        results.addAll(expanded);
+        return results;
+    }
+
+    /**
+     * Snaps a coarse neural bounding box {@code [px0, py0, px1, py1]} to crisp pixel boundaries:
+     *   1. If an exact 4-wall framed label overlaps with IoU >= 0.45, snaps pixel-tight to it.
+     *   2. Otherwise clears running headers/footers and isolated cut-lines near the box and trims
+     *      to exact dark-ink boundaries within a +/- 4% search margin.
+     */
+    public static int[] refinePredictedLabelBox(int[] lum, int w, int h,
+                                                int px0, int py0, int px1, int py1) {
+        if (lum == null || w < 64 || h < 64 || lum.length < w * h) {
+            return new int[]{Math.max(0, px0), Math.max(0, py0),
+                    Math.min(w - 1, px1), Math.min(h - 1, py1)};
+        }
+        int cx0 = Math.max(0, Math.min(w - 2, px0));
+        int cy0 = Math.max(0, Math.min(h - 2, py0));
+        int cx1 = Math.max(cx0 + 1, Math.min(w - 1, px1));
+        int cy1 = Math.max(cy0 + 1, Math.min(h - 1, py1));
+
+        // 1a. Snap to pixel-exact 4-wall framed label if IoU >= 0.45 (ignore full-bleed >= 82% outer dark frames)
+        List<int[]> framed = detectFramedLabels(lum, w, h);
+        int[] bestFrame = null;
+        float bestIou = 0.45f;
+        long pageArea = (long) w * h;
+        for (int[] f : framed) {
+            long fArea = (long) (f[2] - f[0] + 1) * (f[3] - f[1] + 1);
+            if (fArea * 100L >= pageArea * 82L) continue;
+            float iou = boxIou(cx0, cy0, cx1, cy1, f[0], f[1], f[2], f[3]);
+            if (iou >= bestIou) {
+                bestIou = iou;
+                bestFrame = f;
+            }
+        }
+        if (bestFrame != null) return bestFrame;
+
+        // 1b. White-sticker-on-dark-background snap (e.g. cardboard parcel / dark packaging photo):
+        //     when the page perimeter is darker than paper (median < 185) and the predicted box
+        //     contains bright sticker paper (p85 >= 190, contrast >= 40), snap to the bright card!
+        int[] borderSample = new int[256];
+        int bCnt = 0;
+        int bxStep = Math.max(1, w / 64);
+        int byStep = Math.max(1, h / 64);
+        for (int x = 0; x < w && bCnt < 128; x += bxStep) {
+            borderSample[bCnt++] = lum[x];
+            if (bCnt < 128) borderSample[bCnt++] = lum[(h - 1) * w + x];
+        }
+        for (int y = 0; y < h && bCnt < 256; y += byStep) {
+            borderSample[bCnt++] = lum[y * w];
+            if (bCnt < 256) borderSample[bCnt++] = lum[y * w + (w - 1)];
+        }
+        int borderMed = 255;
+        if (bCnt >= 16) {
+            java.util.Arrays.sort(borderSample, 0, bCnt);
+            borderMed = borderSample[bCnt / 2];
+            if (borderMed < 185) {
+                int[] inHist = new int[256];
+                int inTot = 0;
+                int ixStep = Math.max(1, (cx1 - cx0) / 32);
+                int iyStep = Math.max(1, (cy1 - cy0) / 32);
+                for (int y = cy0; y <= cy1; y += iyStep) {
+                    int rOff = y * w;
+                    for (int x = cx0; x <= cx1; x += ixStep) {
+                        int v = lum[rOff + x];
+                        if (v >= 0 && v < 256) { inHist[v]++; inTot++; }
+                    }
+                }
+                int p85 = 0, acc = 0, tgt85 = Math.max(1, inTot * 85 / 100);
+                for (int i = 0; i < 256; i++) {
+                    acc += inHist[i];
+                    if (acc >= tgt85) { p85 = i; break; }
+                }
+                if (p85 >= 190 && p85 - borderMed >= 40) {
+                    int paperThr = borderMed + (p85 - borderMed) * 60 / 100;
+                    int padX = Math.max(10, (cx1 - cx0) / 16);
+                    int padY = Math.max(10, (cy1 - cy0) / 16);
+                    int sx0 = Math.max(0, cx0 - padX);
+                    int sy0 = Math.max(0, cy0 - padY);
+                    int sx1 = Math.min(w - 1, cx1 + padX);
+                    int sy1 = Math.min(h - 1, cy1 + padY);
+                    int minRowBright = Math.max(12, (sx1 - sx0 + 1) / 5);
+                    int minColBright = Math.max(12, (sy1 - sy0 + 1) / 5);
+                    int bt0 = sy1, bt1 = sy0, bl0 = sx1, bl1 = sx0;
+                    for (int y = sy0; y <= sy1; y++) {
+                        int rOff = y * w, cnt = 0;
+                        for (int x = sx0; x <= sx1; x++) if (lum[rOff + x] >= paperThr) cnt++;
+                        if (cnt >= minRowBright) {
+                            if (y < bt0) bt0 = y;
+                            if (y > bt1) bt1 = y;
+                        }
+                    }
+                    if (bt1 > bt0 + 24) {
+                        for (int x = sx0; x <= sx1; x++) {
+                            int cnt = 0;
+                            for (int y = bt0; y <= bt1; y++) if (lum[y * w + x] >= paperThr) cnt++;
+                            if (cnt >= minColBright) {
+                                if (x < bl0) bl0 = x;
+                                if (x > bl1) bl1 = x;
+                            }
+                        }
+                        if (bl1 > bl0 + 24) {
+                            return new int[]{bl0, bt0, bl1, bt1};
+                        }
+                    }
+                }
+            }
+        }
+
+        // 2. Otherwise snap tightly to actual dark ink inside +/- 4% margin (excluding headers/cut-lines)
+        int padX = Math.max(8, (cx1 - cx0) / 25);
+        int padY = Math.max(8, (cy1 - cy0) / 25);
+        int sx0 = Math.max(0, cx0 - padX);
+        int sy0 = Math.max(0, cy0 - padY);
+        int sx1 = Math.min(w - 1, cx1 + padX);
+        int sy1 = Math.min(h - 1, cy1 + padY);
+
+        int[] cuts = findIsolatedHorizontalCutLines(lum, w, h);
+        boolean[] skipRow = new boolean[h];
+        for (int c = 0; 2 * c + 1 < cuts.length; c++) {
+            for (int y = Math.max(0, cuts[2 * c] - 4); y <= Math.min(h - 1, cuts[2 * c + 1] + 4); y++) {
+                skipRow[y] = true;
+            }
+        }
+        long[] rowInkAll = new long[h];
+        for (int y = 0; y < h; y++) {
+            int base = y * w;
+            long c = 0;
+            for (int x = 0; x < w; x++) if (lum[base + x] < 195) c++;
+            rowInkAll[y] = c >= 5 ? c : 0;
+        }
+        long[] cleanRow = clearRunningHeadersFooters(rowInkAll);
+        for (int y = 0; y < h; y++) {
+            if (rowInkAll[y] > 0 && cleanRow[y] == 0) skipRow[y] = true;
+        }
+
+        final int thr = 200;
+        int tx0 = sx1, ty0 = sy1, tx1 = sx0, ty1 = sy0;
+        for (int y = sy0; y <= sy1; y++) {
+            if (skipRow[y]) continue;
+            int base = y * w;
+            int rowDark = 0;
+            int rMin = sx1, rMax = sx0;
+            for (int x = sx0; x <= sx1; x++) {
+                if (lum[base + x] < thr) {
+                    rowDark++;
+                    if (x < rMin) rMin = x;
+                    if (x > rMax) rMax = x;
+                }
+            }
+            if (rowDark >= 3) {
+                if (y < ty0) ty0 = y;
+                if (y > ty1) ty1 = y;
+                if (rMin < tx0) tx0 = rMin;
+                if (rMax > tx1) tx1 = rMax;
+            }
+        }
+        int[] outBox = (tx1 > tx0 + 20 && ty1 > ty0 + 20)
+                ? new int[]{tx0, ty0, tx1, ty1}
+                : new int[]{cx0, cy0, cx1, cy1};
+
+        // 2b. Outward borderless ink-moat expansion (bright paper only): recover slightly-clipped
+        //     address/header lines up to +maxOut until hitting a contiguous 6-line whitespace moat or cut line.
+        if (borderMed >= 185) {
+            int maxOutX = Math.max(16, w / 28);
+            int maxOutY = Math.max(16, h / 28);
+            final int moatLines = 6;
+            int bx0 = outBox[0], by0 = outBox[1], bx1 = outBox[2], by1 = outBox[3];
+
+            int gap = 0, ny0 = by0;
+            for (int y = by0 - 1; y >= Math.max(0, by0 - maxOutY); y--) {
+                if (skipRow[y]) break;
+                int dark = 0, base = y * w;
+                for (int x = bx0; x <= bx1; x++) if (lum[base + x] < thr) dark++;
+                if (dark >= 3) { ny0 = y; gap = 0; }
+                else if (++gap >= moatLines) break;
+            }
+            by0 = ny0;
+
+            gap = 0;
+            int ny1 = by1;
+            for (int y = by1 + 1; y <= Math.min(h - 1, by1 + maxOutY); y++) {
+                if (skipRow[y]) break;
+                int dark = 0, base = y * w;
+                for (int x = bx0; x <= bx1; x++) if (lum[base + x] < thr) dark++;
+                if (dark >= 3) { ny1 = y; gap = 0; }
+                else if (++gap >= moatLines) break;
+            }
+            by1 = ny1;
+
+            gap = 0;
+            int nx0 = bx0;
+            for (int x = bx0 - 1; x >= Math.max(0, bx0 - maxOutX); x--) {
+                int dark = 0;
+                for (int y = by0; y <= by1; y++) if (!skipRow[y] && lum[y * w + x] < thr) dark++;
+                if (dark >= 3) { nx0 = x; gap = 0; }
+                else if (++gap >= moatLines) break;
+            }
+            bx0 = nx0;
+
+            gap = 0;
+            int nx1 = bx1;
+            for (int x = bx1 + 1; x <= Math.min(w - 1, bx1 + maxOutX); x++) {
+                int dark = 0;
+                for (int y = by0; y <= by1; y++) if (!skipRow[y] && lum[y * w + x] < thr) dark++;
+                if (dark >= 3) { nx1 = x; gap = 0; }
+                else if (++gap >= moatLines) break;
+            }
+            bx1 = nx1;
+            outBox = new int[]{bx0, by0, bx1, by1};
+        }
+
+        // 2c. Mandatory barcode & quiet-zone conservation union ("never silently clip a barcode")
+        return enforceBarcodeQuietZoneUnion(lum, w, h, outBox);
+    }
+
+    /**
+     * Mandatory Barcode & Quiet-Zone Union ("Never Silently Clip a Barcode"):
+     * ensures every 1D/2D symbology overlapping {@code box} (>= 30% of symbol area) without
+     * crossing an isolated cut line is preserved whole along with its mandatory quiet zone
+     * (>= 8% lateral width on 1D/PDF417, >= 10% on 2D QR/MaxiCode/DataMatrix).
+     */
+    public static int[] enforceBarcodeQuietZoneUnion(int[] lum, int w, int h, int[] box) {
+        if (lum == null || box == null || box.length < 4 || w < 64 || h < 64 || lum.length < w * h) {
+            return box;
+        }
+        int bx0 = Math.max(0, Math.min(w - 2, box[0]));
+        int by0 = Math.max(0, Math.min(h - 2, box[1]));
+        int bx1 = Math.max(bx0 + 1, Math.min(w - 1, box[2]));
+        int by1 = Math.max(by0 + 1, Math.min(h - 1, box[3]));
+
+        List<int[]> anchors = findSymbologyAnchors(lum, w, h);
+        if (anchors.isEmpty()) return new int[]{bx0, by0, bx1, by1};
+
+        int[] cuts = findIsolatedHorizontalCutLines(lum, w, h);
+        int minYAllowed = 0;
+        int maxYAllowed = h - 1;
+        for (int c = 0; 2 * c + 1 < cuts.length; c++) {
+            int cy0 = cuts[2 * c];
+            int cy1 = cuts[2 * c + 1];
+            if (cy1 <= by0 + 6) minYAllowed = Math.max(minYAllowed, Math.min(h - 1, cy1 + 4));
+            if (cy0 >= by1 - 6) maxYAllowed = Math.min(maxYAllowed, Math.max(0, cy0 - 4));
+        }
+
+        int ex0 = Math.max(0, bx0 - 6);
+        int ey0 = Math.max(0, by0 - 6);
+        int ex1 = Math.min(w - 1, bx1 + 6);
+        int ey1 = Math.min(h - 1, by1 + 6);
+        for (int[] a : anchors) {
+            int ax0 = a[0], ay0 = a[1], ax1 = a[2], ay1 = a[3];
+            if (ay1 < minYAllowed || ay0 > maxYAllowed) continue;
+            int ix0 = Math.max(ex0, ax0);
+            int iy0 = Math.max(ey0, ay0);
+            int ix1 = Math.min(ex1, ax1);
+            int iy1 = Math.min(ey1, ay1);
+            if (ix1 < ix0 || iy1 < iy0) continue;
+            long inter = (long) (ix1 - ix0 + 1) * (iy1 - iy0 + 1);
+            int aw = ax1 - ax0 + 1;
+            int ah = ay1 - ay0 + 1;
+            long aArea = (long) aw * ah;
+            if (aArea <= 0 || inter * 100L < aArea * 30L) continue;
+
+            int qx, qy;
+            if (aw * 10 >= ah * 14) {
+                qx = Math.max(8, (aw * 8) / 100);
+                qy = Math.max(4, ah / 14);
+            } else if (ah * 10 >= aw * 14) {
+                qx = Math.max(4, aw / 14);
+                qy = Math.max(8, (ah * 8) / 100);
+            } else {
+                qx = Math.max(6, aw / 10);
+                qy = Math.max(6, ah / 10);
+            }
+            bx0 = Math.min(bx0, Math.max(0, ax0 - qx));
+            by0 = Math.min(by0, Math.max(minYAllowed, ay0 - qy));
+            bx1 = Math.max(bx1, Math.min(w - 1, ax1 + qx));
+            by1 = Math.max(by1, Math.min(maxYAllowed, ay1 + qy));
+        }
+        return new int[]{bx0, by0, bx1, by1};
+    }
+
+    /**
+     * Asymmetric Containment Suppression & Multi-Region Deduplication:
+     * suppresses any smaller region B that is >= 75% contained inside a larger label/RMA region A
+     * (e.g. an inner QR/DataMatrix inside a shipping label), or overlaps with IoU >= 0.50,
+     * returning survivors sorted in top-to-bottom, left-to-right reading order.
+     */
+    public static List<int[]> suppressContainedBoxes(List<int[]> boxes, int pageH) {
+        if (boxes == null || boxes.size() <= 1) return boxes;
+        java.util.ArrayList<int[]> sorted = new java.util.ArrayList<>(boxes);
+        java.util.Collections.sort(sorted, new java.util.Comparator<int[]>() {
+            @Override
+            public int compare(int[] a, int[] b) {
+                long aa = (long) (a[2] - a[0] + 1) * (a[3] - a[1] + 1);
+                long bb = (long) (b[2] - b[0] + 1) * (b[3] - b[1] + 1);
+                return Long.compare(bb, aa);
+            }
+        });
+        java.util.ArrayList<int[]> kept = new java.util.ArrayList<>();
+        for (int[] cand : sorted) {
+            if (cand == null || cand.length < 4) continue;
+            long cArea = (long) Math.max(1, cand[2] - cand[0] + 1) * Math.max(1, cand[3] - cand[1] + 1);
+            boolean drop = false;
+            for (int[] k : kept) {
+                int ix0 = Math.max(cand[0], k[0]);
+                int iy0 = Math.max(cand[1], k[1]);
+                int ix1 = Math.min(cand[2], k[2]);
+                int iy1 = Math.min(cand[3], k[3]);
+                if (ix1 >= ix0 && iy1 >= iy0) {
+                    long inter = (long) (ix1 - ix0 + 1) * (iy1 - iy0 + 1);
+                    if (inter * 100L >= cArea * 75L
+                            || boxIou(cand[0], cand[1], cand[2], cand[3], k[0], k[1], k[2], k[3]) >= 0.50f) {
+                        drop = true;
+                        break;
+                    }
+                }
+            }
+            if (!drop) kept.add(cand);
+        }
+        final int rowBandTol = Math.max(16, Math.max(120, pageH) / 8);
+        java.util.Collections.sort(kept, new java.util.Comparator<int[]>() {
+            @Override
+            public int compare(int[] a, int[] b) {
+                if (Math.abs(a[1] - b[1]) <= rowBandTol) return Integer.compare(a[0], b[0]);
+                return Integer.compare(a[1], b[1]);
+            }
+        });
+        return kept;
+    }
+
+    /**
+     * Confidence-Tiered Neural Routing:
+     *   - Tier 1 (conf >= 0.68): accepted if geometry & interior ink (2%..78%) are valid.
+     *   - Tier 2 (0.36 <= conf < 0.68): accepted ONLY if a 1D barcode or 2D matrix/PDF417 symbol
+     *     is verified inside {@code refined} (+0.20 symbology score prior).
+     *   - Tier 3 (conf < 0.36): rejected (returns -1f).
+     */
+    public static float scoreNeuralCandidate(int[] lum, int w, int h, int[] refined, float rawConf) {
+        if (lum == null || refined == null || refined.length < 4 || rawConf < 0.36f) return -1f;
+        int x0 = Math.max(0, Math.min(w - 2, refined[0]));
+        int y0 = Math.max(0, Math.min(h - 2, refined[1]));
+        int x1 = Math.max(x0 + 1, Math.min(w - 1, refined[2]));
+        int y1 = Math.max(y0 + 1, Math.min(h - 1, refined[3]));
+        int bw = x1 - x0 + 1;
+        int bh = y1 - y0 + 1;
+        if (bw < 24 || bh < 24) return -1f;
+        float asp = Math.max(bw, bh) / (float) Math.max(1, Math.min(bw, bh));
+        if (asp > 3.4f) return -1f;
+
+        long tot = 0, dark = 0;
+        int sx = Math.max(1, bw / 48);
+        int sy = Math.max(1, bh / 48);
+        for (int y = y0; y <= y1; y += sy) {
+            int off = y * w;
+            for (int x = x0; x <= x1; x += sx) {
+                tot++;
+                if (lum[off + x] < 195) dark++;
+            }
+        }
+        if (tot == 0 || dark * 100L < tot * 2L || dark * 100L > tot * 78L) return -1f;
+
+        boolean hasSym = hasBarcode1D(lum, w, h, x0, y0, x1, y1)
+                || hasMatrixCode2D(lum, w, h, x0, y0, x1, y1);
+        if (rawConf >= 0.68f) {
+            return rawConf + (hasSym ? 0.18f : 0f);
+        }
+        return hasSym ? (rawConf + 0.20f) : -1f;
+    }
+
+    /** Computes Intersection-over-Union (0..1) between two inclusive boxes. */
+    public static float boxIou(int ax0, int ay0, int ax1, int ay1,
+                               int bx0, int by0, int bx1, int by1) {
+        int ix0 = Math.max(ax0, bx0);
+        int iy0 = Math.max(ay0, by0);
+        int ix1 = Math.min(ax1, bx1);
+        int iy1 = Math.min(ay1, by1);
+        if (ix1 < ix0 || iy1 < iy0) return 0f;
+        long inter = (long) (ix1 - ix0 + 1) * (iy1 - iy0 + 1);
+        long areaA = (long) (ax1 - ax0 + 1) * (ay1 - ay0 + 1);
+        long areaB = (long) (bx1 - bx0 + 1) * (by1 - by0 + 1);
+        long union = areaA + areaB - inter;
+        return union > 0 ? (inter / (float) union) : 0f;
+    }
+
+    /**
+     * Skip-ML fast path: returns true when a PDF page's physical dimensions already match
+     * a single thermal label (short side <= 4.5 in, long side <= 6.8 in), dark ink spans
+     * >= 68% of both axes, and there is no isolated mid-page horizontal cut line.
+     */
+    public static boolean isNativeLabelPage(int[] lum, int w, int h,
+                                            float pageWidthIn, float pageHeightIn) {
+        if (lum == null || w < 40 || h < 40 || lum.length < w * h) return false;
+        if (pageWidthIn < 0.7f || pageHeightIn < 0.7f) return false;
+        float shortIn = Math.min(pageWidthIn, pageHeightIn);
+        float longIn = Math.max(pageWidthIn, pageHeightIn);
+        if (shortIn > 4.5f || longIn > 6.8f) return false;
+
+        final int thr = 200;
+        int minY = h, maxY = -1;
+        for (int y = 0; y < h; y++) {
+            int base = y * w;
+            int cnt = 0;
+            for (int x = 0; x < w; x++) {
+                if (lum[base + x] < thr && ++cnt >= 3) break;
+            }
+            if (cnt >= 3) {
+                if (y < minY) minY = y;
+                maxY = y;
+            }
+        }
+        if (maxY <= minY) return false;
+
+        int minX = w, maxX = -1;
+        for (int x = 0; x < w; x++) {
+            int cnt = 0;
+            for (int y = minY; y <= maxY; y++) {
+                if (lum[y * w + x] < thr && ++cnt >= 3) break;
+            }
+            if (cnt >= 3) {
+                if (x < minX) minX = x;
+                maxX = x;
+            }
+        }
+        if (maxX <= minX) return false;
+        if ((maxX - minX + 1) * 100L < (long) w * 68L) return false;
+        if ((maxY - minY + 1) * 100L < (long) h * 68L) return false;
+        if (findIsolatedHorizontalCutLines(lum, w, h).length > 0) return false;
+        if (w > (h * 115) / 100 && detectSideBySideColumns(lum, w, h, minY, maxY).size() >= 2) {
+            return false;
+        }
+        return hasBarcode1D(lum, w, h, 0, 0, w - 1, h - 1)
+                || hasMatrixCode2D(lum, w, h, 0, 0, w - 1, h - 1)
+                || !detectFramedLabels(lum, w, h).isEmpty();
+    }
+
+    /**
+     * Estimates fine skew angle correction (in degrees, clockwise positive) for a crooked
+     * scanned or photographed label using horizontal/vertical edge projection variance across
+     * -10..+10 deg (0.5 deg steps). Returns 0f for clean axis-aligned digital pages.
+     */
+    public static float estimateFineSkewDeg(int[] lum, int w, int h,
+                                            int x0, int y0, int x1, int y1) {
+        if (lum == null || w < 80 || h < 80 || lum.length < w * h) return 0f;
+        int cx0 = Math.max(0, Math.min(w - 2, x0));
+        int cy0 = Math.max(0, Math.min(h - 2, y0));
+        int cx1 = Math.max(cx0 + 1, Math.min(w - 1, x1));
+        int cy1 = Math.max(cy0 + 1, Math.min(h - 1, y1));
+        int bw = cx1 - cx0 + 1;
+        int bh = cy1 - cy0 + 1;
+        if (bw < 80 || bh < 80) return 0f;
+
+        int step = Math.max(1, Math.max(bw, bh) / 180);
+        int sw = Math.max(1, bw / step);
+        int sh = Math.max(1, bh / step);
+        int maxPts = sw * sh;
+        int[] px = new int[maxPts];
+        int[] py = new int[maxPts];
+        int[] pe = new int[maxPts];
+        int nPts = 0;
+        int halfW = sw / 2;
+        int halfH = sh / 2;
+
+        for (int sy = 0; sy < sh - 1; sy++) {
+            int y = Math.min(cy1 - 1, cy0 + sy * step);
+            int row = y * w;
+            int nextRow = row + w;
+            for (int sx = 0; sx < sw - 1; sx++) {
+                int x = Math.min(cx1 - 1, cx0 + sx * step);
+                int v = lum[row + x];
+                int dx = v - lum[row + x + 1];
+                int dy = v - lum[nextRow + x];
+                int e = (dx >= 0 ? dx : -dx) + (dy >= 0 ? dy : -dy);
+                if (e > 24) {
+                    px[nPts] = sx - halfW;
+                    py[nPts] = sy - halfH;
+                    pe[nPts] = e;
+                    nPts++;
+                }
+            }
+        }
+        if (nPts < 120) return 0f;
+
+        int diagHalf = (int) Math.ceil(Math.hypot(halfW, halfH)) + 2;
+        int histLen = diagHalf * 2 + 1;
+        long[] histY = new long[histLen];
+        long[] histX = new long[histLen];
+
+        double bestScore = -1.0;
+        double zeroScore = 0.0;
+        float bestDeg = 0f;
+
+        for (int k = 0; k <= 72; k++) {
+            float deg = -18.0f + k * 0.5f;
+            double rad = deg * (Math.PI / 180.0);
+            double cos = Math.cos(rad);
+            double sin = Math.sin(rad);
+            java.util.Arrays.fill(histY, 0L);
+            java.util.Arrays.fill(histX, 0L);
+            for (int i = 0; i < nPts; i++) {
+                int dx = px[i], dy = py[i], e = pe[i];
+                int ry = (int) Math.round(-dx * sin + dy * cos) + diagHalf;
+                int rx = (int) Math.round(dx * cos + dy * sin) + diagHalf;
+                if (ry >= 0 && ry < histLen) histY[ry] += e;
+                if (rx >= 0 && rx < histLen) histX[rx] += e;
+            }
+            double sc = 0.0;
+            for (int i = 0; i < histLen; i++) {
+                double hy = histY[i];
+                double hx = histX[i];
+                sc += hy * hy + hx * hx;
+            }
+            if (k == 36) zeroScore = sc;
+            if (sc > bestScore) {
+                bestScore = sc;
+                bestDeg = deg;
+            }
+        }
+
+        if (Math.abs(bestDeg) < 1.5f || zeroScore <= 0.0 || bestScore < zeroScore * 1.08) {
+            return 0f;
+        }
+        return -bestDeg;
+    }
+
+    /**
+     * Smart Auto intent check: returns true when the image is a natural continuous-tone photograph
+     * where any detected barcode/QR/label is incidental (< 32% of frame or itself photographic),
+     * so Smart Auto preserves the Full Photo instead of cropping to an accidental background QR.
+     */
+    public static boolean shouldKeepFullPhotoInSmartAuto(int[] lum, int w, int h, int[] candidateLabel) {
+        if (lum == null || w < 64 || h < 64 || lum.length < w * h) return false;
+        if (!isPredominantlyPhoto(lum, w, h)) return false;
+        if (candidateLabel == null || candidateLabel.length < 4) return true;
+        int x0 = Math.max(0, Math.min(w - 2, candidateLabel[0]));
+        int y0 = Math.max(0, Math.min(h - 2, candidateLabel[1]));
+        int x1 = Math.max(x0 + 1, Math.min(w - 1, candidateLabel[2]));
+        int y1 = Math.max(y0 + 1, Math.min(h - 1, candidateLabel[3]));
+        int cw = x1 - x0 + 1;
+        int ch = y1 - y0 + 1;
+        if ((long) cw * ch * 100L < (long) w * h * 32L) return true;
+        if (cw >= 64 && ch >= 64) {
+            int[] sub = new int[cw * ch];
+            for (int y = 0; y < ch; y++) {
+                System.arraycopy(lum, (y0 + y) * w + x0, sub, y * cw, cw);
+            }
+            if (isPredominantlyPhoto(sub, cw, ch)) return true;
+        }
+        return false;
+    }
+
+    /**
+     * Extracts a tight bounding box around the primary 2D QR/Matrix code or 1D barcode on the page
+     * (with a clean 12.5% quiet-zone margin for reliable thermal scanning), or null if none found.
+     */
+    public static int[] detectSymbologyOnlyCrop(int[] lum, int w, int h, boolean prefer2D) {
+        if (lum == null || w < 48 || h < 48 || lum.length < w * h) return null;
+        List<int[]> qrs = findMatrixCodes2D(lum, w, h, 0, 0, w - 1, h - 1);
+        List<int[]> syms = findSymbologyAnchors(lum, w, h);
+
+        int[] bestQr = null;
+        long bestQrArea = 0;
+        for (int[] q : qrs) {
+            long a = (long) (q[2] - q[0] + 1) * (q[3] - q[1] + 1);
+            if (a > bestQrArea) { bestQrArea = a; bestQr = q; }
+        }
+        int[] bestAny = null;
+        long bestAnyArea = 0;
+        for (int[] s : syms) {
+            long a = (long) (s[2] - s[0] + 1) * (s[3] - s[1] + 1);
+            if (a > bestAnyArea) { bestAnyArea = a; bestAny = s; }
+        }
+
+        int[] pick;
+        if (prefer2D && bestQr != null) {
+            pick = bestQr;
+        } else if (bestQr != null && bestQrArea * 3L >= bestAnyArea) {
+            pick = bestQr;
+        } else {
+            pick = bestAny;
+        }
+        if (pick == null) return null;
+
+        int bw = pick[2] - pick[0] + 1;
+        int bh = pick[3] - pick[1] + 1;
+        int pad = Math.max(10, Math.max(bw, bh) / 8);
+        return new int[]{
+                Math.max(0, pick[0] - pad),
+                Math.max(0, pick[1] - pad),
+                Math.min(w - 1, pick[2] + pad),
+                Math.min(h - 1, pick[3] + pad)
+        };
     }
 
     /** Returns true for Brother QL models that support DK-22251 2-color (Black/Red) 62 mm tape. */
@@ -2662,6 +3739,11 @@ public final class BrotherRaster {
             return out;
         }
 
+        // Detect strong uneven camera shadow across a sharp document/barcode label -> Sauvola local normalization
+        if (w >= 96 && h >= 96 && p90 < 238 && hasUnevenDocumentShadow(lum, w, h)) {
+            return normalizeShadowSauvola(lum, w, h);
+        }
+
         // Verify a strong paper-background mode exists (prevents false-stretching smooth gradients)
         int lo = Math.max(0, p90 - 28);
         int hi = Math.min(255, p95 + 10);
@@ -2684,6 +3766,111 @@ public final class BrotherRaster {
         for (int i = 0; i < total; i++) {
             int v = lum[i];
             out[i] = v < 0 ? 0 : (v > 255 ? 255 : v);
+        }
+        return out;
+    }
+
+    /**
+     * Returns true when a document/barcode page exhibits strong uneven camera illumination
+     * (e.g. a phone shadow across half of a shipping label: regional paper p85 delta >= 42
+     * alongside sharp high-contrast ink edges in >= 4 cells of a 4x4 grid).
+     */
+    private static boolean hasUnevenDocumentShadow(int[] lum, int w, int h) {
+        int minP85 = 255;
+        int maxP85 = 0;
+        int sharpCells = 0;
+        int[] cHist = new int[256];
+        for (int gy = 0; gy < 4; gy++) {
+            int y0 = (gy * h) / 4;
+            int y1 = ((gy + 1) * h) / 4;
+            for (int gx = 0; gx < 4; gx++) {
+                int x0 = (gx * w) / 4;
+                int x1 = ((gx + 1) * w) / 4;
+                java.util.Arrays.fill(cHist, 0);
+                long cnt = 0;
+                int edges = 0;
+                int step = Math.max(1, Math.min(x1 - x0, y1 - y0) / 36);
+                for (int y = y0; y < y1; y += step) {
+                    int row = y * w;
+                    for (int x = x0; x < x1; x += step) {
+                        int v = lum[row + x];
+                        if (v < 0) v = 0;
+                        else if (v > 255) v = 255;
+                        cHist[v]++;
+                        cnt++;
+                        if (x + 1 < x1) {
+                            int d = v - lum[row + x + 1];
+                            if (d >= 48 || d <= -48) edges++;
+                        }
+                    }
+                }
+                if (cnt == 0) continue;
+                int cp85 = percentileFromHist(cHist, cnt, 85);
+                if (cp85 < minP85) minP85 = cp85;
+                if (cp85 > maxP85) maxP85 = cp85;
+                if (edges >= 20) sharpCells++;
+            }
+        }
+        return (maxP85 - minP85) >= 42 && minP85 <= 165 && maxP85 >= 175 && sharpCells >= 4;
+    }
+
+    /**
+     * O(w*h) 64-bit Integral-Image Sauvola local adaptive illumination normalizer (31x31+ window,
+     * k=0.20, R=128): lifts deep camera shadows on photographed labels to pure 255 white while
+     * keeping narrow 1D/2D barcode bars crisp dark ink.
+     */
+    public static int[] normalizeShadowSauvola(int[] lum, int w, int h) {
+        int total = w * h;
+        int[] out = new int[total];
+        if (lum == null || w <= 0 || h <= 0 || lum.length < total) return out;
+        int stride = w + 1;
+        long[] sum = new long[(h + 1) * stride];
+        long[] sq = new long[(h + 1) * stride];
+        for (int y = 0; y < h; y++) {
+            long rowS = 0L;
+            long rowSq = 0L;
+            int srcRow = y * w;
+            int curRow = (y + 1) * stride;
+            int prevRow = y * stride;
+            for (int x = 0; x < w; x++) {
+                int v = lum[srcRow + x];
+                if (v < 0) v = 0;
+                else if (v > 255) v = 255;
+                rowS += v;
+                rowSq += (long) v * v;
+                sum[curRow + x + 1] = sum[prevRow + x + 1] + rowS;
+                sq[curRow + x + 1] = sq[prevRow + x + 1] + rowSq;
+            }
+        }
+        int r = Math.max(15, Math.min(48, Math.min(w, h) / 24));
+        for (int y = 0; y < h; y++) {
+            int y0 = Math.max(0, y - r);
+            int y1 = Math.min(h - 1, y + r);
+            int topOff = y0 * stride;
+            int botOff = (y1 + 1) * stride;
+            int srcRow = y * w;
+            for (int x = 0; x < w; x++) {
+                int x0 = Math.max(0, x - r);
+                int x1 = Math.min(w - 1, x + r);
+                int cnt = (x1 - x0 + 1) * (y1 - y0 + 1);
+                long bSum = sum[botOff + x1 + 1] - sum[topOff + x1 + 1]
+                        - sum[botOff + x0] + sum[topOff + x0];
+                long bSq = sq[botOff + x1 + 1] - sq[topOff + x1 + 1]
+                        - sq[botOff + x0] + sq[topOff + x0];
+                double mean = bSum / (double) cnt;
+                double var = (bSq / (double) cnt) - mean * mean;
+                double std = var > 0.0 ? Math.sqrt(var) : 0.0;
+                double thr = mean * (1.0 + 0.20 * (std / 128.0 - 1.0));
+                int v = lum[srcRow + x];
+                if (v < 0) v = 0;
+                else if (v > 255) v = 255;
+                if (v > thr + 6.0) {
+                    out[srcRow + x] = 255;
+                } else {
+                    int mapped = (int) Math.round((v / Math.max(1.0, thr)) * 90.0);
+                    out[srcRow + x] = mapped < 0 ? 0 : (mapped > 135 ? 135 : mapped);
+                }
+            }
         }
         return out;
     }

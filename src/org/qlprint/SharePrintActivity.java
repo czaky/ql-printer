@@ -87,6 +87,10 @@ public class SharePrintActivity extends Activity {
 
     private boolean optAutoCrop;
     private boolean optSplitMulti;
+    private int optCropMode;
+    private int optPrintScope;
+    private boolean userPickedScope = false;
+    private Rasterizer.ScopeInspection lastScopeInfo = null;
     private int optHalftone;
     private boolean userChangedHalftone = false;
     private boolean suppressHalftoneCallback = false;
@@ -105,6 +109,7 @@ public class SharePrintActivity extends Activity {
     private TextView smartHint;
     private TextView warningPill;
     private LabelPreviewView previewView;
+    private LinearLayout scopeChipRow;
     private TextView previewMeta;
     private TextView rotateChip;
     private TextView copiesText;
@@ -129,10 +134,13 @@ public class SharePrintActivity extends Activity {
         }
         prefs = getSharedPreferences("ql", MODE_PRIVATE);
         CrashLog.install(this);
+        Rasterizer.initLabelNet(this);
         rotLabels = getResources().getStringArray(R.array.rotate_short_labels);
 
         optAutoCrop = prefs.getBoolean("auto_crop", true);
         optSplitMulti = prefs.getBoolean("split_multi", true);
+        optCropMode = PrinterStore.readCropMode(prefs);
+        optPrintScope = PrinterStore.readPrintScope(prefs);
         optHalftone = PrinterStore.readDefaultHalftoneMode(prefs);
         optCutMode = QlPrintService.readDefaultCutMode(prefs);
         optThresholdPct = PrinterStore.readThresholdPct(prefs);
@@ -438,6 +446,15 @@ public class SharePrintActivity extends Activity {
         wLp.bottomMargin = UiHelper.dp(this, 6);
         prevCard.addView(warningPill, wLp);
 
+        scopeChipRow = new LinearLayout(this);
+        scopeChipRow.setOrientation(LinearLayout.HORIZONTAL);
+        scopeChipRow.setGravity(Gravity.CENTER_VERTICAL);
+        scopeChipRow.setVisibility(View.GONE);
+        LinearLayout.LayoutParams scLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        scLp.bottomMargin = UiHelper.dp(this, 6);
+        prevCard.addView(scopeChipRow, scLp);
+
         previewView = new LabelPreviewView(this);
         prevCard.addView(previewView, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -477,6 +494,38 @@ public class SharePrintActivity extends Activity {
         }
 
         optCard.addView(UiHelper.divider(this));
+
+        if (inputMode != MODE_TEXT) {
+            Spinner scopeSpin = UiHelper.addLabeledSpinner(this, optCard,
+                    getString(R.string.lbl_print_scope),
+                    getResources().getStringArray(R.array.print_scope_modes), optPrintScope);
+            scopeSpin.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+                @Override
+                public void onItemSelected(AdapterView<?> parent, View view, int pos, long id) {
+                    if (optPrintScope != pos) {
+                        userPickedScope = true;
+                        optPrintScope = pos;
+                        refreshScopeChipHighlights();
+                        rebuildPreviewAsync();
+                    }
+                }
+                @Override public void onNothingSelected(AdapterView<?> parent) {}
+            });
+
+            Spinner cropSpin = UiHelper.addLabeledSpinner(this, optCard,
+                    getString(R.string.lbl_crop_mode),
+                    getResources().getStringArray(R.array.crop_modes), optCropMode);
+            cropSpin.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+                @Override
+                public void onItemSelected(AdapterView<?> parent, View view, int pos, long id) {
+                    if (optCropMode != pos) {
+                        optCropMode = pos;
+                        rebuildPreviewAsync();
+                    }
+                }
+                @Override public void onNothingSelected(AdapterView<?> parent) {}
+            });
+        }
 
         halftoneSpin = UiHelper.addLabeledSpinner(this, optCard,
                 getString(R.string.lbl_graphics_mode),
@@ -1072,7 +1121,22 @@ public class SharePrintActivity extends Activity {
     }
 
     private void autoDetectDitherFor(final Bitmap bmp) {
-        if (bmp == null || userChangedHalftone) return;
+        if (bmp == null) return;
+        int cropMarginPx = Rasterizer.cropMarginMmToPx(PrinterStore.readCropMarginMm(prefs));
+        final Rasterizer.ScopeInspection scopeInfo = Rasterizer.inspectScopes(bmp, cropMarginPx, optCropMode);
+        lastScopeInfo = scopeInfo;
+        if (!userPickedScope && PrinterStore.readPrintScope(prefs) == BrotherRaster.SCOPE_SMART_AUTO) {
+            optPrintScope = scopeInfo.recommendedScope;
+        }
+        runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                if (UiHelper.isActivityAlive(SharePrintActivity.this)) {
+                    populateScopeChips(scopeInfo);
+                }
+            }
+        });
+        if (userChangedHalftone) return;
         if (PrinterStore.readDefaultHalftoneMode(prefs) != BrotherRaster.HALFTONE_AUTO) return;
         final int detected = Rasterizer.detectOptimalHalftone(bmp);
         optHalftone = detected;
@@ -1088,6 +1152,76 @@ public class SharePrintActivity extends Activity {
                 smartHint.setVisibility(View.VISIBLE);
             }
         });
+    }
+
+    private void populateScopeChips(final Rasterizer.ScopeInspection info) {
+        if (scopeChipRow == null) return;
+        scopeChipRow.removeAllViews();
+        if (inputMode == MODE_TEXT || info == null
+                || (!info.hasLabel && !info.hasQr && !info.hasBarcode)) {
+            scopeChipRow.setVisibility(View.GONE);
+            return;
+        }
+        int fullLabelRes = info.isPhoto ? R.string.chip_scope_photo : R.string.chip_scope_full_page;
+        if (info.isPhoto) {
+            addScopeChip(getString(fullLabelRes), BrotherRaster.SCOPE_FULL_PAGE, info);
+            if (info.hasLabel) addScopeChip(getString(R.string.chip_scope_label), BrotherRaster.SCOPE_LABELS_ONLY, info);
+            if (info.hasQr) addScopeChip(getString(R.string.chip_scope_qr), BrotherRaster.SCOPE_BARCODE_QR_ONLY, info);
+            else if (info.hasBarcode) addScopeChip(getString(R.string.chip_scope_barcode), BrotherRaster.SCOPE_BARCODE_QR_ONLY, info);
+        } else {
+            if (info.hasLabel) addScopeChip(getString(R.string.chip_scope_label), BrotherRaster.SCOPE_LABELS_ONLY, info);
+            if (info.hasQr) addScopeChip(getString(R.string.chip_scope_qr), BrotherRaster.SCOPE_BARCODE_QR_ONLY, info);
+            else if (info.hasBarcode) addScopeChip(getString(R.string.chip_scope_barcode), BrotherRaster.SCOPE_BARCODE_QR_ONLY, info);
+            addScopeChip(getString(fullLabelRes), BrotherRaster.SCOPE_FULL_PAGE, info);
+        }
+        scopeChipRow.setVisibility(scopeChipRow.getChildCount() >= 2 ? View.VISIBLE : View.GONE);
+        refreshScopeChipHighlights();
+    }
+
+    private void addScopeChip(String text, final int scopeVal, final Rasterizer.ScopeInspection info) {
+        TextView chip = UiHelper.chipButton(this, text, new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                userPickedScope = true;
+                optPrintScope = scopeVal;
+                if (!userChangedHalftone && PrinterStore.readDefaultHalftoneMode(prefs) == BrotherRaster.HALFTONE_AUTO) {
+                    if (scopeVal == BrotherRaster.SCOPE_BARCODE_QR_ONLY) {
+                        setHalftoneProgrammatic(BrotherRaster.HALFTONE_SHARP);
+                    } else if (scopeVal == BrotherRaster.SCOPE_FULL_PAGE && info.isPhoto) {
+                        setHalftoneProgrammatic(BrotherRaster.HALFTONE_AUTO);
+                    }
+                }
+                refreshScopeChipHighlights();
+                rebuildPreviewAsync();
+            }
+        });
+        chip.setTag(scopeVal);
+        chip.setTextSize(12);
+        chip.setMinHeight(UiHelper.dp(this, 34));
+        chip.setPadding(UiHelper.dp(this, 10), UiHelper.dp(this, 4),
+                UiHelper.dp(this, 10), UiHelper.dp(this, 4));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        if (scopeChipRow.getChildCount() > 0) lp.leftMargin = UiHelper.dp(this, 6);
+        scopeChipRow.addView(chip, lp);
+    }
+
+    private void refreshScopeChipHighlights() {
+        if (scopeChipRow == null) return;
+        int effScope = optPrintScope;
+        if (effScope == BrotherRaster.SCOPE_SMART_AUTO && lastScopeInfo != null) {
+            effScope = lastScopeInfo.recommendedScope;
+        }
+        for (int i = 0; i < scopeChipRow.getChildCount(); i++) {
+            View child = scopeChipRow.getChildAt(i);
+            if (child instanceof TextView && child.getTag() instanceof Integer) {
+                boolean active = ((Integer) child.getTag()).intValue() == effScope;
+                TextView tv = (TextView) child;
+                tv.setBackgroundResource(active ? R.drawable.bg_pill_ok : R.drawable.bg_chip);
+                tv.setTextColor(UiHelper.color(this, active ? R.color.status_ok_fg : R.color.text_primary));
+                tv.setTypeface(null, active ? Typeface.BOLD : Typeface.NORMAL);
+            }
+        }
     }
 
     private synchronized void setSourceBitmap(Bitmap bmp) {
@@ -1153,7 +1287,7 @@ public class SharePrintActivity extends Activity {
                             geom.fixedRows, dieCut, th, true, doCrop, doSplit, halftone,
                             optRotation, rollMm, twoColor,
                             dieCut ? optFitMode : BrotherRaster.FIT_BOTH,
-                            cropMarginPx, tuning);
+                            cropMarginPx, tuning, optCropMode, optPrintScope);
                     final Rasterizer.PageRaster pr = list.get(0);
                     final int splitCount = list.size();
                     final Bitmap bmp = Rasterizer.previewBitmap(pr, geom.devicePx, geom.printablePx, geom.rightMargin);
@@ -1312,7 +1446,7 @@ public class SharePrintActivity extends Activity {
                                             pg, geom.devicePx, geom.printablePx, geom.rightMargin, targetRows,
                                             geom.fixedRows, dieCut, th, true, doCrop, doSplit,
                                             halftone, optRotation, rollMm, twoColor, fitMode,
-                                            cropMarginPx, tuning));
+                                            cropMarginPx, tuning, optCropMode, optPrintScope));
                                 } finally {
                                     pg.close();
                                 }
@@ -1334,7 +1468,7 @@ public class SharePrintActivity extends Activity {
                                         bmp, geom.devicePx, geom.printablePx, geom.rightMargin, targetRows,
                                         geom.fixedRows, dieCut, th, true, doCrop, doSplit,
                                         halftone, optRotation, rollMm, twoColor, fitMode,
-                                        cropMarginPx, tuning));
+                                        cropMarginPx, tuning, optCropMode, optPrintScope));
                             } finally {
                                 bmp.recycle();
                             }
@@ -1344,7 +1478,7 @@ public class SharePrintActivity extends Activity {
                                 sourceBitmap, geom.devicePx, geom.printablePx, geom.rightMargin, targetRows,
                                 geom.fixedRows, dieCut, th, true, doCrop, doSplit,
                                 halftone, optRotation, rollMm, twoColor, fitMode,
-                                cropMarginPx, tuning));
+                                cropMarginPx, tuning, optCropMode, optPrintScope));
                     }
 
                     byte[] stream = Rasterizer.encodePages(rendered, copies, model, dieCut, geom.spec,
