@@ -2113,6 +2113,14 @@ public final class BrotherRaster {
         }
         if (bestFrame != null) return bestFrame;
 
+        // 1a2. Digital phone/webpage screenshot card snapping: stay strictly inside white modal/viewport
+        //      sheet (never bleeding into dimmed modal scrims or bottom nav bars), exclude floating
+        //      OS edge overlays (e.g. Android volume slider), include full card width & center cleanly.
+        if (isAxisAlignedDigitalScreen(lum, w, h)) {
+            int[] cardSnap = refineDigitalCardCrop(lum, w, h, cx0, cy0, cx1, cy1);
+            if (cardSnap != null) return cardSnap;
+        }
+
         // 1b. White-sticker-on-dark-background snap (e.g. cardboard parcel / dark packaging photo):
         //     when the page perimeter is darker than paper (median < 185) and the predicted box
         //     contains bright sticker paper (p85 >= 190, contrast >= 40), snap to the bright card!
@@ -2251,8 +2259,13 @@ public final class BrotherRaster {
             int gap = 0, ny0 = by0;
             for (int y = by0 - 1; y >= Math.max(0, by0 - maxOutY); y--) {
                 if (skipRow[y]) break;
-                int dark = 0, base = y * w;
-                for (int x = bx0; x <= bx1; x++) if (lum[base + x] < thr) dark++;
+                int dark = 0, scrim = 0, base = y * w;
+                for (int x = bx0; x <= bx1; x++) {
+                    int v = lum[base + x];
+                    if (v < thr) dark++;
+                    if (v >= 40 && v <= 195) scrim++;
+                }
+                if (scrim * 100 > (bx1 - bx0 + 1) * 55) break;
                 if (dark >= 3) { ny0 = y; gap = 0; }
                 else if (++gap >= moatLines) break;
             }
@@ -2262,8 +2275,13 @@ public final class BrotherRaster {
             int ny1 = by1;
             for (int y = by1 + 1; y <= Math.min(h - 1, by1 + maxOutY); y++) {
                 if (skipRow[y]) break;
-                int dark = 0, base = y * w;
-                for (int x = bx0; x <= bx1; x++) if (lum[base + x] < thr) dark++;
+                int dark = 0, scrim = 0, base = y * w;
+                for (int x = bx0; x <= bx1; x++) {
+                    int v = lum[base + x];
+                    if (v < thr) dark++;
+                    if (v >= 40 && v <= 195) scrim++;
+                }
+                if (scrim * 100 > (bx1 - bx0 + 1) * 55) break;
                 if (dark >= 3) { ny1 = y; gap = 0; }
                 else if (++gap >= moatLines) break;
             }
@@ -2442,10 +2460,465 @@ public final class BrotherRaster {
 
         boolean hasSym = hasBarcode1D(lum, w, h, x0, y0, x1, y1)
                 || hasMatrixCode2D(lum, w, h, x0, y0, x1, y1);
+        if (isPredominantlyPhoto(lum, w, h)) {
+            if (!hasSym || rawConf < 0.78f) return -1f;
+            int[] pHist = new int[256];
+            long pCnt = 0;
+            for (int y = y0; y <= y1; y += sy) {
+                int off = y * w;
+                for (int x = x0; x <= x1; x += sx) {
+                    int v = lum[off + x];
+                    if (v >= 0 && v < 256) { pHist[v]++; pCnt++; }
+                }
+            }
+            if (pCnt == 0 || percentileFromHist(pHist, pCnt, 85) < 195) return -1f;
+        } else if (isAxisAlignedDigitalScreen(lum, w, h) && !hasSym) {
+            if (rawConf < 0.88f || detectFramedLabels(lum, w, h).isEmpty()) return -1f;
+        }
         if (rawConf >= 0.68f) {
             return rawConf + (hasSym ? 0.18f : 0f);
         }
         return hasSym ? (rawConf + 0.20f) : -1f;
+    }
+
+    /**
+     * Returns true when an image is a flat, axis-aligned digital screenshot, webpage, or UI graphic
+     * (exact zero-delta horizontal runs >= 58%, orthogonal 0/90 deg edge dominance >= 68%, and
+     * zero physical tilt). Never triggers on skewed scans, 3D parcel photos, or curved mailers.
+     */
+    public static boolean isAxisAlignedDigitalScreen(int[] lum, int w, int h) {
+        if (lum == null || w < 80 || h < 80 || lum.length < w * h) return false;
+        int yStep = Math.max(1, h / 256);
+        long flatPx = 0, totPx = 0;
+        long darkOrMid = 0;
+        for (int y = 0; y < h; y += yStep) {
+            int row = y * w;
+            int run = 1;
+            int prev = lum[row];
+            if (prev <= 235) darkOrMid++;
+            for (int x = 1; x < w; x++) {
+                int v = lum[row + x];
+                if (v <= 235) darkOrMid++;
+                if (v == prev) {
+                    run++;
+                } else {
+                    if (run >= 8) flatPx += run;
+                    run = 1;
+                    prev = v;
+                }
+            }
+            if (run >= 8) flatPx += run;
+            totPx += w;
+        }
+        if (totPx == 0 || flatPx * 100L < totPx * 58L) return false;
+        if (darkOrMid * 100L < totPx * 2L) return false; // blank / blown-out white
+
+        int gyStep = Math.max(1, h / 220);
+        int gxStep = Math.max(1, w / 220);
+        long strong = 0, ortho = 0;
+        for (int y = 0; y < h - 1; y += gyStep) {
+            int row = y * w;
+            int nextRow = row + w;
+            for (int x = 0; x < w - 1; x += gxStep) {
+                int v = lum[row + x];
+                int dx = v - lum[row + x + 1];
+                int dy = v - lum[nextRow + x];
+                if (dx < 0) dx = -dx;
+                if (dy < 0) dy = -dy;
+                if (dx + dy >= 32) {
+                    strong++;
+                    int mn = dx < dy ? dx : dy;
+                    int mx = dx > dy ? dx : dy;
+                    if (mn * 4 <= mx) ortho++;
+                }
+            }
+        }
+        if (strong < 60 || ortho * 100L < strong * 68L) return false;
+        return estimateFineSkewDeg(lum, w, h, 0, 0, w - 1, h - 1) == 0f;
+    }
+
+    /**
+     * Detects a floating dark OS edge overlay pill (such as the Android right/left vertical
+     * volume slider OSD) spanning >= 14% of screen height inside the outer 18% screen margin,
+     * separated from the interior white card by a clean vertical white gap.
+     */
+    private static int[] detectFloatingEdgeOverlayPill(int[] lum, int w, int h, int yTop, int yBot) {
+        int stripW = Math.max(24, (w * 18) / 100);
+        int minPillH = Math.max(60, h / 7);
+        int minPillW = Math.max(14, w / 22);
+        // Check right edge first (standard Android volume OSD), then left edge
+        for (int side = 0; side < 2; side++) {
+            int sx0 = (side == 0) ? Math.max(0, w - stripW) : 0;
+            int sx1 = (side == 0) ? (w - 1) : Math.min(w - 1, stripW - 1);
+            // Find inner boundary of dark capsule inside [sx0..sx1]
+            int innerGapX = -1;
+            int pillX0 = sx0, pillX1 = sx1;
+            if (side == 0) {
+                // Scan left-to-right from w - stripW toward w - 1 to find a dark vertical capsule border
+                int bestCol = -1;
+                int bestDarkRows = 0;
+                for (int x = sx0; x <= sx1 - minPillW; x++) {
+                    int darkRun = 0, maxRun = 0;
+                    for (int y = Math.max(0, yTop - h / 5); y <= Math.min(h - 1, yBot); y++) {
+                        if (lum[y * w + x] < 95) {
+                            darkRun++;
+                            if (darkRun > maxRun) maxRun = darkRun;
+                        } else {
+                            darkRun = 0;
+                        }
+                    }
+                    if (maxRun >= minPillH && maxRun > bestDarkRows) {
+                        // Verify clean white gap (>= 6 px wide, >= 70% white >= 238) immediately to its left
+                        int whiteGap = 0, totGap = 0;
+                        for (int gx = Math.max(0, x - 12); gx < x; gx++) {
+                            for (int y = yTop; y <= yBot; y += 2) {
+                                totGap++;
+                                if (lum[y * w + gx] >= 238) whiteGap++;
+                            }
+                        }
+                        if (totGap > 0 && whiteGap * 100 >= totGap * 70) {
+                            bestDarkRows = maxRun;
+                            bestCol = x;
+                            break; // take leftmost edge of the right-side dark pill
+                        }
+                    }
+                }
+                if (bestCol >= 0) {
+                    pillX0 = bestCol;
+                    innerGapX = bestCol;
+                }
+            } else {
+                int bestCol = -1;
+                for (int x = sx1; x >= sx0 + minPillW; x--) {
+                    int darkRun = 0, maxRun = 0;
+                    for (int y = Math.max(0, yTop - h / 5); y <= Math.min(h - 1, yBot); y++) {
+                        if (lum[y * w + x] < 95) {
+                            darkRun++;
+                            if (darkRun > maxRun) maxRun = darkRun;
+                        } else {
+                            darkRun = 0;
+                        }
+                    }
+                    if (maxRun >= minPillH) {
+                        int whiteGap = 0, totGap = 0;
+                        for (int gx = x + 1; gx <= Math.min(w - 1, x + 12); gx++) {
+                            for (int y = yTop; y <= yBot; y += 2) {
+                                totGap++;
+                                if (lum[y * w + gx] >= 238) whiteGap++;
+                            }
+                        }
+                        if (totGap > 0 && whiteGap * 100 >= totGap * 70) {
+                            bestCol = x;
+                            break;
+                        }
+                    }
+                }
+                if (bestCol >= 0) {
+                    pillX1 = bestCol;
+                    innerGapX = bestCol;
+                }
+            }
+            if (innerGapX >= 0) {
+                // Verify interior of pill is predominantly non-white (< 225) over >= minPillH rows
+                int oy0 = h, oy1 = -1, nonWhiteRows = 0;
+                for (int y = Math.max(0, yTop - h / 5); y <= Math.min(h - 1, yBot); y++) {
+                    int rOff = y * w, nw = 0, span = pillX1 - pillX0 + 1;
+                    for (int x = pillX0; x <= pillX1; x++) {
+                        if (lum[rOff + x] < 225) nw++;
+                    }
+                    if (nw * 100 >= span * 55) {
+                        if (y < oy0) oy0 = y;
+                        if (y > oy1) oy1 = y;
+                        nonWhiteRows++;
+                    }
+                }
+                if (nonWhiteRows >= minPillH && oy1 > oy0 + minPillH / 2) {
+                    return new int[]{pillX0, oy0, pillX1, oy1};
+                }
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Pixel-accurate white-card / modal-sheet snapper for axis-aligned digital phone and webpage
+     * screenshots: clamps strictly inside the white card sheet (never bleeding into dimmed modal
+     * scrims, top app/browser chrome, or bottom nav bars), excludes floating OS edge overlays
+     * (like the Android volume slider), preserves full card-width logos, and centers symmetrically.
+     */
+    private static int[] refineDigitalCardCrop(int[] lum, int w, int h,
+                                               int cx0, int cy0, int cx1, int cy1) {
+        // Verify box interior sits on a bright white digital card (p75 >= 235)
+        int[] hist = new int[256];
+        long tot = 0;
+        int ixStep = Math.max(1, (cx1 - cx0) / 32);
+        int iyStep = Math.max(1, (cy1 - cy0) / 32);
+        for (int y = cy0; y <= cy1; y += iyStep) {
+            int off = y * w;
+            for (int x = cx0; x <= cx1; x += ixStep) {
+                int v = lum[off + x];
+                if (v >= 0 && v < 256) { hist[v]++; tot++; }
+            }
+        }
+        if (tot == 0 || percentileFromHist(hist, tot, 75) < 235) return null;
+
+        // Pick a guaranteed-interior seedY (prefer primary 1D/2D symbology anchor inside the box)
+        int seedY = (cy0 + cy1) / 2;
+        int ancX0 = -1, ancY0 = -1, ancX1 = -1, ancY1 = -1;
+        List<int[]> anchors = findSymbologyAnchors(lum, w, h);
+        long bestAncArea = 0;
+        for (int[] a : anchors) {
+            int ix0 = Math.max(cx0, a[0]), iy0 = Math.max(cy0, a[1]);
+            int ix1 = Math.min(cx1, a[2]), iy1 = Math.min(cy1, a[3]);
+            if (ix1 >= ix0 && iy1 >= iy0) {
+                long inter = (long) (ix1 - ix0 + 1) * (iy1 - iy0 + 1);
+                long aArea = (long) (a[2] - a[0] + 1) * (a[3] - a[1] + 1);
+                if (aArea > bestAncArea && inter * 100L >= aArea * 40L) {
+                    bestAncArea = aArea;
+                    ancX0 = a[0]; ancY0 = a[1]; ancX1 = a[2]; ancY1 = a[3];
+                    seedY = (a[1] + a[3]) / 2;
+                }
+            }
+        }
+
+        // First-pass white-card vertical span [cardTop..cardBot] using center 60% width (immune to edge pills)
+        int probeX0 = (w * 20) / 100;
+        int probeX1 = (w * 80) / 100;
+        int probeW = Math.max(1, probeX1 - probeX0 + 1);
+
+        int cardTop = 0;
+        for (int y = seedY; y >= 0; y--) {
+            int off = y * w;
+            int wht = 0, div = 0, drk = 0;
+            for (int x = probeX0; x <= probeX1; x++) {
+                int v = lum[off + x];
+                if (v >= 238) wht++;
+                if (v >= 170 && v <= 244) div++;
+                if (v < 120) drk++;
+            }
+            if (wht * 100 < probeW * 15) {
+                int nonWhiteRows = 0;
+                for (int yy = Math.max(0, y - 7); yy <= y; yy++) {
+                    int o2 = yy * w, w2 = 0;
+                    for (int x = probeX0; x <= probeX1; x++) if (lum[o2 + x] >= 238) w2++;
+                    if (w2 * 100 < probeW * 25) nonWhiteRows++;
+                }
+                if (y <= 6 || nonWhiteRows >= 6) {
+                    cardTop = Math.min(seedY, y + 1);
+                    break;
+                }
+            }
+            // Full-width thin UI divider rule above card (e.g. top browser/app header border)
+            if (y < seedY - 24 && div * 100 >= probeW * 82 && drk * 100 <= probeW * 6 && y < (h * 42) / 100) {
+                cardTop = y + 1;
+                break;
+            }
+        }
+        int cardBot = h - 1;
+        for (int y = seedY; y < h; y++) {
+            int off = y * w;
+            int wht = 0, div = 0, drk = 0;
+            for (int x = probeX0; x <= probeX1; x++) {
+                int v = lum[off + x];
+                if (v >= 238) wht++;
+                if (v >= 170 && v <= 244) div++;
+                if (v < 120) drk++;
+            }
+            if (wht * 100 < probeW * 15) {
+                int nonWhiteRows = 0;
+                for (int yy = y; yy <= Math.min(h - 1, y + 7); yy++) {
+                    int o2 = yy * w, w2 = 0;
+                    for (int x = probeX0; x <= probeX1; x++) if (lum[o2 + x] >= 238) w2++;
+                    if (w2 * 100 < probeW * 25) nonWhiteRows++;
+                }
+                if (y >= h - 7 || nonWhiteRows >= 6) {
+                    cardBot = Math.max(seedY, y - 1);
+                    break;
+                }
+            }
+            // Full-width horizontal bottom-nav divider rule (e.g. Amazon Home/You/Cart/Browse bar)
+            if (y > seedY + 24 && y >= (h * 72) / 100 && div * 100 >= probeW * 82 && drk * 100 <= probeW * 6) {
+                cardBot = y - 1;
+                break;
+            }
+        }
+        // Trim Android bottom gesture handle pill in bottom 4% of screen (only when an actual centered pill exists)
+        int gestLimit = (h * 96) / 100;
+        if (cardBot > gestLimit && seedY < gestLimit - 24) {
+            int cxL = (w * 28) / 100, cxR = (w * 72) / 100;
+            int lm0 = (w * 8) / 100, lm1 = (w * 22) / 100;
+            int rm0 = (w * 78) / 100, rm1 = (w * 92) / 100;
+            int marginSpan = Math.max(1, (lm1 - lm0 + 1) + (rm1 - rm0 + 1));
+            int pillRows = 0;
+            for (int y = gestLimit + 1; y <= cardBot; y++) {
+                int off = y * w, cDark = 0, mWht = 0;
+                for (int x = cxL; x <= cxR; x++) if (lum[off + x] < 210) cDark++;
+                for (int x = lm0; x <= lm1; x++) if (lum[off + x] >= 238) mWht++;
+                for (int x = rm0; x <= rm1; x++) if (lum[off + x] >= 238) mWht++;
+                if (cDark >= 4 && cDark <= (w * 45) / 100 && mWht * 100 >= marginSpan * 85) {
+                    pillRows++;
+                }
+            }
+            if (pillRows >= 2) {
+                int blankRun = 0;
+                for (int y = gestLimit; y >= Math.max(seedY + 12, (h * 88) / 100); y--) {
+                    int off = y * w, ink = 0;
+                    for (int x = probeX0; x <= probeX1; x++) if (lum[off + x] < 226) ink++;
+                    if (ink < 3) {
+                        blankRun++;
+                    } else {
+                        if (blankRun >= 14) cardBot = y + 4;
+                        break;
+                    }
+                }
+            }
+        }
+        if (cardBot <= cardTop + 40) return null;
+
+        // Detect and exclude any floating OS edge overlay pill (Android volume slider)
+        int cardLeft = 0;
+        int cardRight = w - 1;
+        int[] edgePill = detectFloatingEdgeOverlayPill(lum, w, h, cardTop, cardBot);
+        boolean rightClampedByPill = false;
+        boolean leftClampedByPill = false;
+        if (edgePill != null) {
+            if (edgePill[0] > (w * 72) / 100) {
+                cardRight = Math.min(cardRight, edgePill[0] - 6);
+                rightClampedByPill = true;
+            } else if (edgePill[2] < (w * 28) / 100) {
+                cardLeft = Math.max(cardLeft, edgePill[2] + 6);
+                leftClampedByPill = true;
+            }
+        }
+        // Narrow left/right if dark desktop/webpage sidebars frame a centered white card
+        int cardH = cardBot - cardTop + 1;
+        int seedX = (ancX0 >= 0) ? (ancX0 + ancX1) / 2 : (cx0 + cx1) / 2;
+        seedX = Math.max(cardLeft, Math.min(cardRight, seedX));
+        for (int x = seedX; x >= cardLeft; x--) {
+            int wht = 0;
+            for (int y = cardTop; y <= cardBot; y += 2) if (lum[y * w + x] >= 235) wht++;
+            if (wht * 100 < (cardH / 2) * 35) { cardLeft = Math.min(seedX, x + 1); break; }
+        }
+        for (int x = seedX; x <= cardRight; x++) {
+            int wht = 0;
+            for (int y = cardTop; y <= cardBot; y += 2) if (lum[y * w + x] >= 235) wht++;
+            if (wht * 100 < (cardH / 2) * 35) { cardRight = Math.max(seedX, x - 1); break; }
+        }
+        if (cardRight <= cardLeft + 40) return null;
+
+        // Only use digital card snapping when the white card is clearly bounded (not a blank full page)
+        // OR when the raw box already crossed a scrim/nav/volume-pill boundary!
+        boolean clippedCard = (cardTop > 0) || (cardBot < h - 1) || rightClampedByPill || leftClampedByPill
+                || (cardLeft > 0) || (cardRight < w - 1);
+        if (!clippedCard) return null;
+
+        // Compute row ink across [cardLeft+4 .. cardRight-4] using thr=226 (includes red/gray brand circles!)
+        int scanX0 = Math.min(cardRight, cardLeft + 4);
+        int scanX1 = Math.max(scanX0, cardRight - 4);
+        int[] cuts = findIsolatedHorizontalCutLines(lum, w, h);
+        boolean[] isCut = new boolean[h];
+        for (int c = 0; 2 * c + 1 < cuts.length; c++) {
+            for (int y = Math.max(0, cuts[2 * c] - 3); y <= Math.min(h - 1, cuts[2 * c + 1] + 3); y++) {
+                isCut[y] = true;
+            }
+        }
+        long[] rowInkAll = new long[h];
+        for (int y = cardTop + 2; y <= cardBot - 2; y++) {
+            int base = y * w;
+            long c = 0;
+            for (int x = scanX0; x <= scanX1; x++) if (lum[base + x] < 226) c++;
+            rowInkAll[y] = c >= 3 ? c : 0;
+        }
+        long[] cleanRow = clearRunningHeadersFooters(rowInkAll);
+        for (int y = cardTop + 2; y <= cardBot - 2; y++) {
+            if (rowInkAll[y] > 0 && cleanRow[y] == 0) {
+                for (int yy = Math.max(0, y - 3); yy <= Math.min(h - 1, y + 3); yy++) {
+                    isCut[yy] = true;
+                }
+            }
+        }
+
+        int initY0 = Math.max(cardTop + 3, ancY0 >= 0 ? Math.min(ancY0, Math.max(cardTop + 3, cy0)) : cy0);
+        int initY1 = Math.min(cardBot - 3, ancY1 >= 0 ? Math.max(ancY1, Math.min(cardBot - 3, cy1)) : cy1);
+        if (initY1 <= initY0 + 16) {
+            initY0 = cardTop + 3;
+            initY1 = cardBot - 3;
+        }
+        int moatY = (cardH * 100 >= h * 85)
+                ? Math.max(18, h / 50)
+                : Math.max(24, Math.min(64, cardH / 10));
+        int ty0 = initY0;
+        int gap = 0;
+        for (int y = initY0; y >= cardTop + 3; y--) {
+            if (isCut[y]) break;
+            int off = y * w, ink = 0;
+            for (int x = scanX0; x <= scanX1; x++) if (lum[off + x] < 226) ink++;
+            if (ink >= 3) { ty0 = y; gap = 0; }
+            else if (++gap > moatY) break;
+        }
+        int ty1 = initY1;
+        gap = 0;
+        for (int y = initY1; y <= cardBot - 3; y++) {
+            if (isCut[y]) break;
+            int off = y * w, ink = 0;
+            for (int x = scanX0; x <= scanX1; x++) if (lum[off + x] < 226) ink++;
+            if (ink >= 3) { ty1 = y; gap = 0; }
+            else if (++gap > moatY) break;
+        }
+        // Trim any trailing blank rows inside [ty0..ty1]
+        while (ty0 < ty1) {
+            if (isCut[ty0]) { ty0++; continue; }
+            int off = ty0 * w, ink = 0;
+            for (int x = scanX0; x <= scanX1; x++) if (lum[off + x] < 226) ink++;
+            if (ink >= 3) break;
+            ty0++;
+        }
+        while (ty1 > ty0) {
+            if (isCut[ty1]) { ty1--; continue; }
+            int off = ty1 * w, ink = 0;
+            for (int x = scanX0; x <= scanX1; x++) if (lum[off + x] < 226) ink++;
+            if (ink >= 3) break;
+            ty1--;
+        }
+        if (ty1 <= ty0 + 24) return null;
+
+        // Full horizontal ink span across [ty0..ty1] inside [cardLeft+2..cardRight-2]
+        int tx0 = cardRight, tx1 = cardLeft;
+        for (int y = ty0; y <= ty1; y++) {
+            if (isCut[y]) continue;
+            int off = y * w;
+            for (int x = Math.min(cardRight, cardLeft + 2); x <= Math.max(cardLeft, cardRight - 2); x++) {
+                if (lum[off + x] < 226) {
+                    if (x < tx0) tx0 = x;
+                    if (x > tx1) tx1 = x;
+                }
+            }
+        }
+        if (tx1 <= tx0 + 24) return null;
+
+        int pad = Math.max(8, Math.min(14, w / 48));
+        int outX0 = Math.max(cardLeft, tx0 - pad);
+        int outX1 = Math.min(cardRight, tx1 + pad);
+        int outY0 = Math.max(cardTop, ty0 - pad);
+        int outY1 = Math.min(cardBot, ty1 + pad);
+
+        // Symmetric centering QoL for full-width mobile/webpage cards (keeps centered QR/return cards dead-center!)
+        if (!rightClampedByPill && !leftClampedByPill && cardLeft <= w / 20 && cardRight >= w - 1 - w / 20) {
+            int symMargin = Math.min(outX0, (w - 1) - outX1);
+            int symW = (w - 1 - symMargin) - symMargin + 1;
+            int rawW = outX1 - outX0 + 1;
+            if (symMargin >= 0 && symW <= (rawW * 135) / 100) {
+                outX0 = symMargin;
+                outX1 = w - 1 - symMargin;
+            }
+        }
+
+        int[] unioned = enforceBarcodeQuietZoneUnion(lum, w, h, new int[]{outX0, outY0, outX1, outY1});
+        unioned[0] = Math.max(cardLeft, unioned[0]);
+        unioned[1] = Math.max(cardTop, unioned[1]);
+        unioned[2] = Math.min(cardRight, unioned[2]);
+        unioned[3] = Math.min(cardBot, unioned[3]);
+        return unioned;
     }
 
     /** Computes Intersection-over-Union (0..1) between two inclusive boxes. */

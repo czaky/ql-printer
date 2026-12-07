@@ -176,12 +176,12 @@ def extract_features_stage_a(lum: np.ndarray) -> np.ndarray:
     gy = np.abs(v - vd)
     ink = 255 - v
 
-    # Fast exact vectorized integral-image path when sy == 1 and sx == 1 for every cell (h < 1280, w < 896)
+    # Fast exact vectorized integral-image path when sy == 1 and sx == 1 for every cell (h < 2560, w < 1792)
     y0s = (np.arange(STAGE_A_H, dtype=np.int32) * h) // STAGE_A_H
     y1s = np.minimum(h, np.maximum(y0s + 1, ((np.arange(STAGE_A_H, dtype=np.int32) + 1) * h) // STAGE_A_H))
     x0s = (np.arange(STAGE_A_W, dtype=np.int32) * w) // STAGE_A_W
     x1s = np.minimum(w, np.maximum(x0s + 1, ((np.arange(STAGE_A_W, dtype=np.int32) + 1) * w) // STAGE_A_W))
-    if int((y1s - y0s).max()) < 4 and int((x1s - x0s).max()) < 4:
+    if int((y1s - y0s).max()) < 8 and int((x1s - x0s).max()) < 8:
         def _box_mean(arr_i32):
             cs = np.zeros((h + 1, w + 1), dtype=np.int64)
             cs[1:, 1:] = np.cumsum(np.cumsum(arr_i32, axis=0), axis=1)
@@ -330,6 +330,10 @@ def load_corpus(root: str):
             ("rma", "labels_rma_slips", True, 320),
             ("docs", "extra_docs", False, 380),
             ("chopped", "bad_cases/chopped_barcodes", False, 300),
+            ("ss_neg", "phone_screenshots_neg", False, 576),
+            ("photo_neg", "phone_photos_neg", False, 480),
+            ("ui_mob", "ui_mobile_screens", False, 576),
+            ("ui_web", "ui_web_screens", False, 640),
         ]:
             d = os.path.join(root, sub)
             files = sorted(
@@ -341,6 +345,25 @@ def load_corpus(root: str):
             for idx, im in enumerate(imgs):
                 (va if (idx % 10 == 0) else tr).append(im)
             pools[key] = (tr, va)
+
+    ss_pos_tr, ss_pos_va = [], []
+    ss_ann_path = os.path.join(root, "phone_screenshots_pos", "annotations.json")
+    if os.path.exists(ss_ann_path):
+        with open(ss_ann_path, "r", encoding="utf-8") as f:
+            ss_ann = json.load(f)
+        for fname, meta in sorted(ss_ann.items()):
+            p = os.path.join(root, "phone_screenshots_pos", fname)
+            im = cv2.imread(p, cv2.IMREAD_GRAYSCALE)
+            if im is None:
+                continue
+            h, w = im.shape
+            tw, th = (864, 576) if w >= h else (576, 1152 if h > w * 1.65 else 864)
+            im_r = cv2.resize(im, (tw, th), interpolation=cv2.INTER_AREA)
+            b = meta["box"]
+            norm_box = (float(b[0]), float(b[1]), float(b[2]), float(b[3]), int(meta.get("kind", 1)))
+            entry = (im_r, norm_box)
+            (ss_pos_va if meta.get("val", False) else ss_pos_tr).append(entry)
+    pools["ss_pos"] = (ss_pos_tr, ss_pos_va)
 
     bad_tr, bad_va = [], []
     ann_path = os.path.join(root, "bad_cases", "teacher_annotations.json")
@@ -361,12 +384,16 @@ def load_corpus(root: str):
             (bad_va if (idx % 10 == 0) else bad_tr).append(entry)
     pools["bad_annotated"] = (bad_tr, bad_va)
 
-    tot = sum(len(a) + len(b) for k, (a, b) in pools.items() if k != "bad_annotated") + len(bad_tr) + len(bad_va)
-    print(f"Loaded Teacher-curated corpus ({tot} images in {time.time() - t0:.1f}s): "
+    tot = sum(len(a) + len(b) for k, (a, b) in pools.items() if k not in ("bad_annotated", "ss_pos")) + len(bad_tr) + len(bad_va) + len(ss_pos_tr) + len(ss_pos_va)
+    print(f"Loaded Teacher-curated + UI/Phone corpus ({tot} images in {time.time() - t0:.1f}s): "
           f"ship={len(pools['ship'][0])}/{len(pools['ship'][1])}, "
           f"rma={len(pools['rma'][0])}/{len(pools['rma'][1])}, "
           f"docs={len(pools['docs'][0])}/{len(pools['docs'][1])}, "
-          f"bad_teacher={len(bad_tr)}/{len(bad_va)}, chopped={len(pools['chopped'][0])} (train/val)", flush=True)
+          f"ss_pos={len(ss_pos_tr)}/{len(ss_pos_va)}, "
+          f"ss_neg={len(pools['ss_neg'][0])}/{len(pools['ss_neg'][1])}, "
+          f"photo_neg={len(pools['photo_neg'][0])}/{len(pools['photo_neg'][1])}, "
+          f"ui_mob={len(pools['ui_mob'][0])}, ui_web={len(pools['ui_web'][0])}, "
+          f"bad_teacher={len(bad_tr)}/{len(bad_va)}", flush=True)
     return pools
 
 
@@ -526,24 +553,504 @@ def _make_procedural_label(lw: int, lh: int, carrier: int, border_style: int, rn
     return lbl
 
 
-def generate_page_raw(rng: random.Random, pools, is_val: bool):
+def _draw_android_volume_slider(page: np.ndarray, rng: random.Random):
+    """Draws an authentic Android 14-17 vertical Volume Slider OSD pill on the right (or left) edge."""
+    ph, pw = page.shape
+    on_right = (rng.random() < 0.85)
+    pill_w = max(36, int(pw * rng.uniform(0.09, 0.14)))
+    pill_h = max(160, int(ph * rng.uniform(0.28, 0.44)))
+    y0 = rng.randint(int(ph * 0.24), max(int(ph * 0.25), int(ph * 0.68) - pill_h))
+    y1 = min(ph - 16, y0 + pill_h)
+    margin = rng.randint(4, max(5, pw // 45))
+    x0 = (pw - pill_w - margin) if on_right else margin
+    x1 = x0 + pill_w
+    rad = pill_w // 2
+    dark_bg = rng.randint(14, 48)
+    track_fg = rng.randint(175, 222)
+    # Dark rounded outer capsule
+    cv2.rectangle(page, (x0, y0 + rad), (x1, y1 - rad), dark_bg, -1)
+    cv2.circle(page, ((x0 + x1) // 2, y0 + rad), rad, dark_bg, -1)
+    cv2.circle(page, ((x0 + x1) // 2, y1 - rad), rad, dark_bg, -1)
+    # Top bell circle icon
+    cv2.circle(page, ((x0 + x1) // 2, y0 + rad), max(8, rad - 7), track_fg, -1)
+    # Inner vertical slider bar
+    bar_x0 = x0 + max(5, pill_w // 6)
+    bar_x1 = x1 - max(5, pill_w // 6)
+    bar_y0 = y0 + rad * 2 + 6
+    bar_y1 = y1 - rad * 2 - 4
+    if bar_y1 > bar_y0 + 24:
+        fill_y = rng.randint(bar_y0, bar_y1 - 12)
+        cv2.rectangle(page, (bar_x0, bar_y0), (bar_x1, bar_y1), min(255, dark_bg + 35), -1)
+        cv2.rectangle(page, (bar_x0, fill_y), (bar_x1, bar_y1), track_fg, -1)
+    # Bottom settings equalizer glyph
+    for k in range(-1, 2):
+        ey = y1 - rad + k * 6
+        cv2.line(page, (bar_x0 + 2, ey), (bar_x1 - 2, ey), track_fg, 2)
+
+
+def _draw_mobile_status_and_navbar(page: np.ndarray, rng: random.Random, draw_bottom_nav: bool = True):
+    """Draws authentic Android/iOS top status bar + optional search/URL bar + bottom tab/gesture bar."""
+    ph, pw = page.shape
+    # Top status bar (dark or green/tinted or white)
+    sb_h = max(28, int(ph * rng.uniform(0.032, 0.048)))
+    sb_bg = rng.choice([rng.randint(18, 65), rng.randint(70, 130), rng.randint(240, 255)])
+    sb_fg = 245 if sb_bg < 150 else 30
+    page[:sb_h, :] = sb_bg
+    cv2.putText(page, f"{rng.randint(1,12)}:{rng.randint(10,59)}", (18, sb_h - 8),
+                cv2.FONT_HERSHEY_SIMPLEX, 0.55, sb_fg, 1, cv2.LINE_AA)
+    cv2.rectangle(page, (pw - 64, sb_h // 3), (pw - 18, sb_h - 8), sb_fg, -1)
+
+    if draw_bottom_nav:
+        nav_h = max(54, int(ph * rng.uniform(0.070, 0.095)))
+        ny0 = ph - nav_h
+        page[ny0:, :] = rng.randint(246, 255)
+        # Thin full-width horizontal nav divider rule
+        page[ny0:ny0 + 2, :] = rng.randint(195, 228)
+        n_tabs = rng.choice([4, 5])
+        for t in range(n_tabs):
+            tx = int((t + 0.5) * pw / n_tabs)
+            cv2.rectangle(page, (tx - 12, ny0 + 10), (tx + 12, ny0 + 30), rng.randint(30, 85), 2)
+            cv2.line(page, (tx - 14, ny0 + 40), (tx + 14, ny0 + 40), rng.randint(50, 110), 2)
+        # Bottom gesture handle pill
+        gw = pw // 3
+        cv2.rectangle(page, ((pw - gw) // 2, ph - 10), ((pw + gw) // 2, ph - 6), rng.randint(70, 120), -1)
+        return sb_h, ny0
+    else:
+        gw = pw // 3
+        cv2.rectangle(page, ((pw - gw) // 2, ph - 10), ((pw + gw) // 2, ph - 6), rng.randint(70, 120), -1)
+        return sb_h, ph - 18
+
+
+def _draw_floating_ui_distractors(page: np.ndarray, rng: random.Random, card_top: int = 0):
+    """Draws realistic UI distractors (modal [X] close button, toast pill, scrollbar thumb)."""
+    ph, pw = page.shape
+    if card_top > 48 and rng.random() < 0.70:
+        # Modal [X] button perched on top-right scrim edge
+        bx = pw - rng.randint(44, 66)
+        by = card_top - rng.randint(18, 34)
+        cv2.rectangle(page, (bx - 22, by - 22), (bx + 22, by + 22), rng.randint(35, 75), -1)
+        cv2.rectangle(page, (bx - 22, by - 22), (bx + 22, by + 22), 245, 2)
+        cv2.line(page, (bx - 8, by - 8), (bx + 8, by + 8), 250, 2)
+        cv2.line(page, (bx - 8, by + 8), (bx + 8, by - 8), 250, 2)
+    if rng.random() < 0.25:
+        # Thin vertical scrollbar thumb on right edge
+        sy0 = rng.randint(ph // 6, ph // 2)
+        cv2.rectangle(page, (pw - 6, sy0), (pw - 2, min(ph - 20, sy0 + rng.randint(60, 160))), 165, -1)
+
+
+def _generate_screenshot_page(rng: random.Random, pools, is_val: bool):
     """
-    Generates a 576x864 or 864x576 uint8 page + normalized GT boxes (13-tuples):
+    Generates an authentic Mobile App Screenshot or Webpage Screenshot (primary QL-Printer use case!):
+      - Sub-mode A (40%): Mobile Modal Bottom-Sheet QR / Return Card (Amazon/Staples/UPS/Airline style)
+        with dimmed top backdrop (often containing a dimmed background QR!), [X] button, brand circle,
+        bold header, centered QR/RMA barcode, optional product thumbnail, bottom nav bar & 30% Volume Slider!
+      - Sub-mode B (30%): Mobile App / Browser Viewport containing shipping label or return slip + chrome + 25% Volume Slider.
+      - Sub-mode C (30%): Desktop / Mobile Webpage Screenshot (Mind2Web/ScreenSpot bg) with embedded label/QR card.
+    """
+    ship_pool = pools["ship"][1 if is_val else 0]
+    rma_pool = pools["rma"][1 if is_val else 0]
+    ui_mob = pools.get("ui_mob", ([], []))[1 if is_val else 0]
+    ui_web = pools.get("ui_web", ([], []))[1 if is_val else 0]
+
+    sub = rng.random()
+    if sub < 0.40:
+        # Sub-mode A: Mobile Modal Bottom-Sheet QR / Return Card (portrait 576x1152)
+        pw, ph = 576, 1152
+        if ui_mob:
+            bg = cv2.resize(ui_mob[rng.randrange(len(ui_mob))], (pw, ph), interpolation=cv2.INTER_AREA)
+        else:
+            bg = np.full((ph, pw), rng.randint(220, 250), dtype=np.uint8)
+            _draw_text_lines(bg, 32, 120, pw - 64, 12, rng)
+        sheet_y = rng.randint(int(ph * 0.36), int(ph * 0.56))
+        # Optionally draw a background QR code behind the dimmed scrim (model MUST ignore it!)
+        if rng.random() < 0.35:
+            _draw_qr(bg, rng.randint(pw // 2, pw - 140), max(80, sheet_y - 90), rng.randint(90, 130), rng)
+        dim_factor = rng.uniform(0.32, 0.58)
+        page = bg.copy()
+        page[:sheet_y, :] = np.clip(page[:sheet_y, :].astype(np.float32) * dim_factor, 15, 175).astype(np.uint8)
+        sb_h, nav_y = _draw_mobile_status_and_navbar(page, rng, draw_bottom_nav=(rng.random() < 0.80))
+        # White modal bottom sheet
+        page[sheet_y:nav_y, :] = 255
+        _draw_floating_ui_distractors(page, rng, card_top=sheet_y)
+
+        # Card content inside [sheet_y .. nav_y]
+        avail_h = max(240, nav_y - sheet_y - 24)
+        cur_y = sheet_y + rng.randint(18, 34)
+        left_x = rng.randint(20, 44)
+        # Optional brand circle logo on left (like Staples / UPS / Whole Foods circle)
+        has_logo = (rng.random() < 0.72)
+        text_x = left_x
+        if has_logo:
+            rad = rng.randint(22, 32)
+            cv2.circle(page, (left_x + rad, cur_y + rad), rad, rng.randint(150, 210), 2)
+            cv2.rectangle(page, (left_x + rad - 10, cur_y + rad - 8), (left_x + rad + 10, cur_y + rad + 8), rng.randint(50, 120), 2)
+            text_x = left_x + rad * 2 + 18
+        cv2.putText(page, rng.choice(["Drop off at Staples", "Return QR Code", "UPS Store Drop-Off", "Mobile Return Slip"]),
+                    (text_x, cur_y + 26), cv2.FONT_HERSHEY_SIMPLEX, 0.72, rng.randint(0, 35), 2, cv2.LINE_AA)
+        cv2.putText(page, rng.choice(["Return by Feb 1", "Show code at counter", "No box or label needed"]),
+                    (text_x, cur_y + 58), cv2.FONT_HERSHEY_SIMPLEX, 0.58, rng.randint(20, 75), 1, cv2.LINE_AA)
+        sym_y0 = cur_y + rng.randint(78, 108)
+        use_qr = (rng.random() < 0.75)
+        if use_qr:
+            qsz = min(avail_h // 2, rng.randint(156, 224))
+            qx0 = (pw - qsz) // 2
+            _draw_qr(page, qx0, sym_y0, qsz, rng)
+            sym_y1 = sym_y0 + qsz
+        else:
+            bw = int(pw * rng.uniform(0.62, 0.80))
+            bh = min(avail_h // 3, rng.randint(84, 130))
+            bx = (pw - bw) // 2
+            _draw_barcode_1d(page, bx, sym_y0, bw, bh, True, rng)
+            sym_y1 = sym_y0 + bh
+        cv2.putText(page, f"RMA #DJ{rng.randint(10,99)}CKH0RRMA",
+                    (pw // 2 - 115, min(nav_y - 18, sym_y1 + 32)),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.55, rng.randint(60, 120), 1, cv2.LINE_AA)
+        content_y1 = min(nav_y - 12, sym_y1 + 42)
+        if content_y1 + 110 < nav_y and rng.random() < 0.70:
+            # Dark product thumbnail card + item title (just like Amazon Obsidian case thumbnail!)
+            th_y0 = content_y1 + 18
+            th_x0 = rng.randint(70, 115)
+            cv2.rectangle(page, (th_x0, th_y0), (th_x0 + 96, th_y0 + 96), rng.randint(238, 248), -1)
+            cv2.rectangle(page, (th_x0 + 22, th_y0 + 12), (th_x0 + 74, th_y0 + 84), rng.randint(25, 65), -1)
+            _draw_text_lines(page, th_x0 + 114, th_y0 + 24, pw - th_x0 - 150, 3, rng)
+            content_y1 = min(nav_y - 12, th_y0 + 102)
+
+        # Clean GT box around the white modal card content (NEVER includes dimmed scrim or volume slider!)
+        bx0 = max(0.01, (left_x - 10) / pw)
+        bx1 = min(0.99, (pw - left_x + 10) / pw)
+        by0 = max(0.01, sheet_y / ph)
+        by1 = min(0.99, (content_y1 + 10) / ph)
+
+        # 30% chance: draw Android Volume Slider on right/left edge!
+        if rng.random() < 0.30:
+            _draw_android_volume_slider(page, rng)
+
+        qn = _rect_quad(bx0, by0, bx1, by1)
+        return page, [(bx0, by0, bx1, by1, 1, 0, 0.0, 0.0, 0.0, qn, 1.0, 0.0, _homography_grid_9x9(qn))]
+
+    elif sub < 0.70:
+        # Sub-mode B: Mobile Browser / Carrier App Screenshot (portrait 576x1152)
+        pw, ph = 576, 1152
+        page = np.full((ph, pw), rng.randint(245, 255), dtype=np.uint8)
+        sb_h, nav_y = _draw_mobile_status_and_navbar(page, rng, draw_bottom_nav=(rng.random() < 0.75))
+        # Browser / app URL header bar
+        hdr_h = rng.randint(46, 68)
+        hdr_y1 = sb_h + hdr_h
+        page[sb_h:hdr_y1, :] = rng.randint(232, 246)
+        cv2.rectangle(page, (22, sb_h + 10), (pw - 22, hdr_y1 - 10), 255, -1)
+        cv2.rectangle(page, (22, sb_h + 10), (pw - 22, hdr_y1 - 10), 195, 1)
+        cv2.putText(page, rng.choice(["amazon.com/returns/label", "usps.com/shipping", "ups.com/label-print"]),
+                    (36, hdr_y1 - 20), cv2.FONT_HERSHEY_SIMPLEX, 0.48, 85, 1, cv2.LINE_AA)
+        page[hdr_y1:hdr_y1 + 2, :] = 205
+
+        use_ship = (rng.random() < 0.65)
+        lbl = ship_pool[rng.randrange(len(ship_pool))] if use_ship else rma_pool[rng.randrange(len(rma_pool))]
+        kind = 0 if use_ship else 1
+        rot = rng.choice([0, 1, 3]) if use_ship else 0
+        sideways = rot in (1, 3)
+        bh_s, bw_s = lbl.shape
+        asp = (bh_s / max(1.0, bw_s)) if sideways else (bw_s / max(1.0, bh_s))
+        asp = max(0.50, min(2.2, asp))
+        dw = max(180, min(pw - 36, int(pw * rng.uniform(0.68, 0.92))))
+        dh = max(160, min(nav_y - hdr_y1 - 64, int(round(dw / asp))))
+        dw = max(180, min(pw - 36, int(round(dh * asp))))
+        lx = (pw - dw) // 2
+        ly = rng.randint(hdr_y1 + 24, max(hdr_y1 + 25, nav_y - dh - 24))
+        _blit(page, lbl, lx, ly, dw, dh, rot, multiply=False)
+        _draw_border(page, lx, ly, lx + dw - 1, ly + dh - 1, rng.randint(0, 2), rng)
+        if ly - hdr_y1 >= 90:
+            _draw_text_lines(page, 26, hdr_y1 + 22, pw - 52, min(3, (ly - hdr_y1 - 36) // 24), rng)
+        if nav_y - (ly + dh) >= 90:
+            _draw_text_lines(page, 26, ly + dh + 26, pw - 52, min(3, (nav_y - ly - dh - 36) // 24), rng)
+        if rng.random() < 0.25:
+            _draw_android_volume_slider(page, rng)
+        bx0, by0, bx1, by1 = lx / pw, ly / ph, (lx + dw) / pw, (ly + dh) / ph
+        qn = _rect_quad(bx0, by0, bx1, by1)
+        return page, [(bx0, by0, bx1, by1, kind, rot, 0.0, 0.0, 0.0, qn, 1.0, 0.0, _homography_grid_9x9(qn))]
+
+    else:
+        # Sub-mode C: Desktop / Mobile Webpage Screenshot (Mind2Web / ScreenSpot bg + embedded label/QR card)
+        landscape = (rng.random() < 0.60)
+        pw, ph = (864, 576) if landscape else (576, 864)
+        if ui_web:
+            page = cv2.resize(ui_web[rng.randrange(len(ui_web))], (pw, ph), interpolation=cv2.INTER_AREA)
+        else:
+            page = np.full((ph, pw), rng.randint(238, 252), dtype=np.uint8)
+            _draw_text_lines(page, 24, 90, pw - 48, 16, rng)
+        # Browser tab & URL bar chrome at top
+        chr_h = rng.randint(44, 62)
+        page[:chr_h, :] = rng.randint(215, 242)
+        cv2.rectangle(page, (56, 12), (pw - 56, chr_h - 10), 255, -1)
+        page[chr_h:chr_h + 2, :] = 185
+
+        use_ship = (rng.random() < 0.60)
+        lbl = ship_pool[rng.randrange(len(ship_pool))] if use_ship else rma_pool[rng.randrange(len(rma_pool))]
+        kind = 0 if use_ship else 1
+        rot = rng.choice([0, 1]) if use_ship else 0
+        sideways = rot in (1, 3)
+        bh_s, bw_s = lbl.shape
+        asp = (bh_s / max(1.0, bw_s)) if sideways else (bw_s / max(1.0, bh_s))
+        asp = max(0.55, min(2.2, asp))
+        dw = max(180, min(int(pw * 0.72), int(pw * rng.uniform(0.38, 0.68))))
+        dh = max(150, min(ph - chr_h - 48, int(round(dw / asp))))
+        dw = max(180, min(pw - 48, int(round(dh * asp))))
+        lx = rng.randint(24, max(25, pw - dw - 24))
+        ly = rng.randint(chr_h + 20, max(chr_h + 21, ph - dh - 20))
+        # White card backing with crisp border/shadow
+        cv2.rectangle(page, (max(0, lx - 10), max(chr_h + 2, ly - 10)),
+                      (min(pw - 1, lx + dw + 10), min(ph - 1, ly + dh + 10)), 255, -1)
+        _blit(page, lbl, lx, ly, dw, dh, rot, multiply=False)
+        _draw_border(page, lx, ly, lx + dw - 1, ly + dh - 1, rng.randint(1, 2), rng)
+        bx0, by0, bx1, by1 = lx / pw, ly / ph, (lx + dw) / pw, (ly + dh) / ph
+        qn = _rect_quad(bx0, by0, bx1, by1)
+        return page, [(bx0, by0, bx1, by1, kind, rot, 0.0, 0.0, 0.0, qn, 1.0, 0.0, _homography_grid_9x9(qn))]
+
+
+def _overlaps_boxes_core(ox0: int, oy0: int, ox1: int, oy1: int, pw: int, ph: int, boxes) -> bool:
+    """Returns True if overlay rect overlaps > 12% of any GT box's inner 75% core."""
+    for b in boxes:
+        bx0, by0, bx1, by1 = b[0] * pw, b[1] * ph, b[2] * pw, b[3] * ph
+        bw, bh = max(1.0, bx1 - bx0), max(1.0, by1 - by0)
+        cx0, cy0 = bx0 + 0.125 * bw, by0 + 0.125 * bh
+        cx1, cy1 = bx1 - 0.125 * bw, by1 - 0.125 * bh
+        ix0, iy0 = max(ox0, cx0), max(oy0, cy0)
+        ix1, iy1 = min(ox1, cx1), min(oy1, cy1)
+        if ix1 > ix0 and iy1 > iy0:
+            inter = (ix1 - ix0) * (iy1 - iy0)
+            core_a = max(1.0, (cx1 - cx0) * (cy1 - cy0))
+            if inter > 0.12 * core_a:
+                return True
+    return False
+
+
+def _apply_universal_overlays_and_distortions(page: np.ndarray, boxes, is_digital: bool, rng: random.Random):
+    """
+    Universal post-pass applied to ~78% of ALL generated pages (both positives AND hard negatives):
+      - Digital screens/webpages: random OS/browser UI overlays (Android volume slider, heads-up
+        notification banner, toast/cookie bar, Android bottom-left screenshot preview thumbnail,
+        floating FAB/chat bubble, scrollbar) + messaging-app JPEG artifacts + pinch-zoom DPI
+        resampling + Night-Light/dim-screen contrast shifts (keeping 0.0 deg / planar GT).
+      - Physical/camera/PDF pages: directional half-page shadows, packing-tape glare, 1D motion
+        or Gaussian defocus blur, CMOS sensor noise, JPEG artifacts, and margin clutter.
+      Applied symmetrically to 0-box negatives so overlays/distortions never act as class shortcuts.
+    """
+    if rng.random() > 0.78:
+        return page, boxes
+    ph, pw = page.shape
+    add_illum = 0.0
+    add_sharp = 0.0
+
+    if is_digital:
+        # 1. Random OS / Browser UI Overlays (~68% of digital pages)
+        if rng.random() < 0.68:
+            # 1a. Android vertical Volume Slider pill (right or left edge)
+            if rng.random() < 0.42:
+                _draw_android_volume_slider(page, rng)
+            # 1b. Top Heads-Up Notification Banner (floating rounded card near top)
+            if rng.random() < 0.35:
+                nh = rng.randint(52, 82)
+                ny0 = rng.randint(14, max(15, int(ph * 0.08)))
+                ny1 = min(ph - 12, ny0 + nh)
+                nx0, nx1 = rng.randint(14, 28), pw - rng.randint(14, 28)
+                if not _overlaps_boxes_core(nx0, ny0, nx1, ny1, pw, ph, boxes):
+                    bg = rng.choice([rng.randint(24, 58), rng.randint(238, 254)])
+                    fg = 235 if bg < 128 else 30
+                    cv2.rectangle(page, (nx0, ny0), (nx1, ny1), bg, -1)
+                    cv2.rectangle(page, (nx0, ny0), (nx1, ny1), 160 if bg >= 128 else 85, 1)
+                    cv2.circle(page, (nx0 + 26, (ny0 + ny1) // 2), 14, fg, -1)
+                    cv2.putText(page, rng.choice(["Messages • now", "Gmail • New order", "System • Screenshot"]),
+                                (nx0 + 50, ny0 + 24), cv2.FONT_HERSHEY_SIMPLEX, 0.46, fg, 1, cv2.LINE_AA)
+                    cv2.line(page, (nx0 + 50, ny0 + 42), (min(nx1 - 24, nx0 + 240), ny0 + 42), fg, 2)
+            # 1c. Bottom Toast / Snackbar / Cookie Consent Bar
+            if rng.random() < 0.35:
+                th = rng.randint(40, 68)
+                ty1 = ph - rng.randint(18, max(19, int(ph * 0.07)))
+                ty0 = max(12, ty1 - th)
+                tx0, tx1 = rng.randint(24, 80), pw - rng.randint(24, 80)
+                if not _overlaps_boxes_core(tx0, ty0, tx1, ty1, pw, ph, boxes):
+                    bg = rng.choice([rng.randint(28, 62), rng.randint(232, 248)])
+                    fg = 240 if bg < 128 else 35
+                    cv2.rectangle(page, (tx0, ty0), (tx1, ty1), bg, -1)
+                    cv2.putText(page, rng.choice(["Screenshot saved", "Accept all cookies", "Copied to clipboard"]),
+                                (tx0 + 18, (ty0 + ty1) // 2 + 5), cv2.FONT_HERSHEY_SIMPLEX, 0.48, fg, 1, cv2.LINE_AA)
+            # 1d. Bottom-Left Android Screenshot-Preview Floating Thumbnail
+            if rng.random() < 0.28:
+                tw, th = rng.randint(76, 118), rng.randint(110, 165)
+                tx0, ty1 = rng.randint(12, 24), ph - rng.randint(24, 52)
+                tx1, ty0 = min(pw - 12, tx0 + tw), max(12, ty1 - th)
+                if not _overlaps_boxes_core(tx0, ty0, tx1, ty1, pw, ph, boxes):
+                    cv2.rectangle(page, (tx0, ty0), (tx1, ty1), rng.randint(230, 250), -1)
+                    cv2.rectangle(page, (tx0, ty0), (tx1, ty1), rng.randint(40, 90), 2)
+                    _draw_text_lines(page, tx0 + 8, ty0 + 18, max(24, tw - 16), 3, rng)
+            # 1e. Floating FAB / Chat Bubble in lower-right or lower-left corner
+            if rng.random() < 0.30:
+                rad = rng.randint(20, 32)
+                fx = (pw - rad - rng.randint(12, 24)) if rng.random() < 0.75 else (rad + rng.randint(12, 24))
+                fy = ph - rad - rng.randint(68, 128)
+                if not _overlaps_boxes_core(fx - rad, fy - rad, fx + rad, fy + rad, pw, ph, boxes):
+                    bg = rng.randint(25, 115)
+                    cv2.circle(page, (fx, fy), rad, bg, -1)
+                    cv2.circle(page, (fx, fy), rad - 9, 245, 2)
+
+        # 2. Digital Distortions (~65% of digital pages: JPEG, fractional zoom resampling, screen tint)
+        if rng.random() < 0.45:
+            q = rng.randint(32, 82)
+            ok_j, enc = cv2.imencode(".jpg", page, [int(cv2.IMWRITE_JPEG_QUALITY), q])
+            if ok_j:
+                dec = cv2.imdecode(enc, cv2.IMREAD_GRAYSCALE)
+                if dec is not None and dec.shape == page.shape:
+                    page = dec
+        if rng.random() < 0.35:
+            sc = rng.uniform(0.58, 0.88)
+            sm = cv2.resize(page, (max(64, int(pw * sc)), max(64, int(ph * sc))), interpolation=cv2.INTER_AREA)
+            page = cv2.resize(sm, (pw, ph), interpolation=cv2.INTER_LINEAR)
+            add_sharp = max(add_sharp, min(1.0, (0.90 - sc) / 0.40))
+        if rng.random() < 0.40:
+            alpha = rng.uniform(0.84, 1.04)
+            beta = rng.uniform(-18.0, 12.0)
+            page = np.clip(page.astype(np.float32) * alpha + beta, 0, 255).astype(np.uint8)
+    else:
+        # Physical / Camera / PDF / Waybill Distortions & Clutter
+        if rng.random() < 0.42:
+            if rng.random() < 0.65:
+                lo = rng.randint(105, 175)
+                hi = rng.randint(220, 255)
+                ramp = (np.linspace(lo, hi, pw, dtype=np.float32)[None, :] / 255.0) if rng.random() < 0.5 \
+                    else (np.linspace(lo, hi, ph, dtype=np.float32)[:, None] / 255.0)
+                page = np.clip(page.astype(np.float32) * ramp, 0, 255).astype(np.uint8)
+                add_illum = max(add_illum, min(1.0, (255.0 - lo) / 145.0))
+            elif boxes:
+                b0 = boxes[0]
+                page = _add_tape_glare(page, int(b0[0] * pw), int(b0[1] * ph), int(b0[2] * pw), int(b0[3] * ph), rng)
+                add_illum = max(add_illum, 0.85)
+        if rng.random() < 0.42:
+            if rng.random() < 0.45:
+                # 1D directional motion-blur kernel (3 or 5 px)
+                ks = rng.choice([3, 5])
+                ker = np.zeros((ks, ks), dtype=np.float32)
+                if rng.random() < 0.5:
+                    ker[ks // 2, :] = 1.0 / ks
+                else:
+                    ker[:, ks // 2] = 1.0 / ks
+                page = cv2.filter2D(page, -1, ker)
+                add_sharp = max(add_sharp, 0.55 if ks == 3 else 0.80)
+            else:
+                sig = rng.uniform(0.75, 1.85)
+                page = cv2.GaussianBlur(page, (0, 0), sig)
+                add_sharp = max(add_sharp, min(1.0, sig / 2.0))
+        if rng.random() < 0.45:
+            # CMOS sensor noise and/or JPEG compression
+            if rng.random() < 0.60:
+                sigma = rng.uniform(2.5, 9.5)
+                noise = np.random.normal(0.0, sigma, page.shape).astype(np.float32)
+                page = np.clip(page.astype(np.float32) + noise, 0, 255).astype(np.uint8)
+            if rng.random() < 0.65:
+                q = rng.randint(35, 82)
+                ok_j, enc = cv2.imencode(".jpg", page, [int(cv2.IMWRITE_JPEG_QUALITY), q])
+                if ok_j:
+                    dec = cv2.imdecode(enc, cv2.IMREAD_GRAYSCALE)
+                    if dec is not None and dec.shape == page.shape:
+                        page = dec
+        if rng.random() < 0.35:
+            # Margin physical clutter (cardboard crease line or stamp circle outside GT core)
+            if rng.random() < 0.60:
+                sx = rng.randint(12, pw - 12)
+                cv2.line(page, (sx, 0), (max(0, min(pw - 1, sx + rng.randint(-30, 30))), ph - 1),
+                         rng.randint(135, 205), rng.randint(1, 3))
+            else:
+                cx, cy, rad = rng.randint(36, pw - 36), rng.randint(36, ph - 36), rng.randint(18, 34)
+                if not _overlaps_boxes_core(cx - rad, cy - rad, cx + rad, cy + rad, pw, ph, boxes):
+                    cv2.circle(page, (cx, cy), rad, rng.randint(110, 175), 2)
+
+    if boxes and (add_illum > 0.0 or add_sharp > 0.0):
+        boxes = [(b[0], b[1], b[2], b[3], b[4], b[5], b[6],
+                  max(float(b[7]), add_illum), max(float(b[8]), add_sharp),
+                  b[9], b[10], b[11], b[12]) for b in boxes]
+    return page, boxes
+
+
+def generate_page_raw(rng: random.Random, pools, is_val: bool):
+    page, boxes, is_digital = _generate_page_raw_core(rng, pools, is_val)
+    if not is_val:
+        page, boxes = _apply_universal_overlays_and_distortions(page, boxes, is_digital, rng)
+    return page, boxes
+
+
+def _generate_page_raw_core(rng: random.Random, pools, is_val: bool):
+    """
+    Generates a uint8 page + normalized GT boxes (13-tuples):
       (x0, y0, x1, y1, kind, orient_cls, gt_log_asp, gt_illum, gt_sharp,
        quad8_norm, has_exact_geom, gt_angle_deg, mesh9x9_norm)
-    where orient_cls in {0, 1, 2, 3} (0/90/180/270 deg CW), quad8_norm is
-    (qx0, qy0, qx1, qy1, qx2, qy2, qx3, qy3) ordered as (page-TL, page-TR, page-BR, page-BL),
-    has_exact_geom is 0.0 on axis-aligned bad_pool boxes and 1.0 on exact synthetic geometry,
-    and mesh9x9_norm is [9, 9, 2] normalized page coordinates (or None when has_exact_geom==0).
+    Primary distribution:
+      ~10% real user phone positive QR/label screenshots (with 25% synthetic Android volume slider!)
+      ~24% synthetic mobile app & webpage screenshots (modal sheets, browser chrome, volume slider)
+      ~18% hard-negative natural photos, plain documents & non-label UI/webpage screenshots (0 boxes!)
+      ~11% Teacher-curated bad_pool + ~12% 3D/curved camera parcels + ~25% digital carrier PDFs
     """
     ship_pool = pools["ship"][1 if is_val else 0]
     rma_pool = pools["rma"][1 if is_val else 0]
     doc_pool = pools["docs"][1 if is_val else 0]
     bad_pool = pools.get("bad_annotated", ([], []))[1 if is_val else 0]
     chopped_pool = pools.get("chopped", ([], []))[0]
+    ss_pos_pool = pools.get("ss_pos", ([], []))[1 if is_val else 0]
+    ss_neg_pool = pools.get("ss_neg", ([], []))[1 if is_val else 0]
+    photo_neg_pool = pools.get("photo_neg", ([], []))[1 if is_val else 0]
+    ui_mob_pool = pools.get("ui_mob", ([], []))[1 if is_val else 0]
+    ui_web_pool = pools.get("ui_web", ([], []))[1 if is_val else 0]
 
-    # 14% real Teacher-distilled bad cases (axis-aligned AABB only -> has_exact_geom = 0.0)
-    if bad_pool and rng.random() < 0.14:
+    r_branch = rng.random()
+
+    # 10% Real user phone positive screenshots (with optional flip & Android volume slider!)
+    if ss_pos_pool and r_branch < 0.10:
+        im_r, (bx0, by0, bx1, by1, kind) = ss_pos_pool[rng.randrange(len(ss_pos_pool))]
+        page = im_r.copy()
+        if rng.random() < 0.45:
+            page = np.flip(page, axis=1).copy()
+            bx0, bx1 = 1.0 - bx1, 1.0 - bx0
+        if rng.random() < 0.28:
+            _draw_android_volume_slider(page, rng)
+        ph, pw = page.shape
+        orient_cls = 1 if ((bx1 - bx0) * pw) > ((by1 - by0) * ph * 1.20) else 0
+        qn = _rect_quad(bx0, by0, bx1, by1)
+        return page, [(bx0, by0, bx1, by1, kind, orient_cls, 0.0, 0.0, 0.0,
+                       qn, 1.0, 0.0, _homography_grid_9x9(qn))], True
+
+    # 24% Synthetic Mobile App & Webpage Screenshots (modal sheets, browser chrome, Android volume slider)
+    if r_branch < 0.34:
+        pg, bxs = _generate_screenshot_page(rng, pools, is_val)
+        return pg, bxs, True
+
+    # 18% Hard-Negative Natural Photos, Non-Label Phone Screenshots, UI/Webpage Screens & Plain Docs (0 boxes!)
+    if r_branch < 0.52:
+        neg_r = rng.random()
+        if neg_r < 0.30 and photo_neg_pool:
+            im = photo_neg_pool[rng.randrange(len(photo_neg_pool))]
+            ph, pw = (576, 864) if im.shape[1] >= im.shape[0] else (864, 576)
+            page = cv2.resize(im, (pw, ph), interpolation=cv2.INTER_AREA)
+            if rng.random() < 0.5:
+                page = np.flip(page, axis=1).copy()
+            return page, [], False
+        elif neg_r < 0.55 and ss_neg_pool:
+            im = ss_neg_pool[rng.randrange(len(ss_neg_pool))]
+            ph, pw = (576, 864) if im.shape[1] >= im.shape[0] else (1152 if im.shape[0] > im.shape[1] * 1.65 else 864, 576)
+            page = cv2.resize(im, (pw, ph), interpolation=cv2.INTER_AREA)
+            return page, [], True
+        elif neg_r < 0.78 and ui_mob_pool:
+            im = ui_mob_pool[rng.randrange(len(ui_mob_pool))]
+            page = cv2.resize(im, (576, 1024), interpolation=cv2.INTER_AREA)
+            return page, [], True
+        elif neg_r < 0.92 and ui_web_pool:
+            im = ui_web_pool[rng.randrange(len(ui_web_pool))]
+            ph, pw = (576, 864) if im.shape[1] >= im.shape[0] else (864, 576)
+            page = cv2.resize(im, (pw, ph), interpolation=cv2.INTER_AREA)
+            return page, [], True
+        elif doc_pool:
+            im = doc_pool[rng.randrange(len(doc_pool))]
+            page = cv2.resize(im, (576, 864), interpolation=cv2.INTER_AREA)
+            return page, [], False
+
+    # 11% real Teacher-distilled bad cases (axis-aligned AABB only -> has_exact_geom = 0.0)
+    if bad_pool and r_branch < 0.63:
         im_r, (bx0, by0, bx1, by1, kind) = bad_pool[rng.randrange(len(bad_pool))]
         page = im_r.copy()
         if rng.random() < 0.5:
@@ -556,12 +1063,12 @@ def generate_page_raw(rng: random.Random, pools, is_val: bool):
         ph, pw = page.shape
         orient_cls = 1 if ((bx1 - bx0) * pw) > ((by1 - by0) * ph * 1.15) else 0
         return page, [(bx0, by0, bx1, by1, kind, orient_cls, 0.0, 0.90, 0.25,
-                       _rect_quad(bx0, by0, bx1, by1), 0.0, 0.0, None)]
+                       _rect_quad(bx0, by0, bx1, by1), 0.0, 0.0, None)], False
 
-    # ~14% synthetic dark-cardboard / poly-mailer / camera pages (0.163 * 0.86 = 14% overall):
+    # ~12% synthetic dark-cardboard / poly-mailer / camera pages:
     #   ~28% curved cylindrical poly-mailer + specular tape glare (exact 9x9 backward mesh)
     #   ~58% 3D keystone perspective + ~14% affine skew
-    if rng.random() < 0.163:
+    if r_branch < 0.75:
         landscape = rng.random() < 0.45
         pw, ph = (864, 576) if landscape else (576, 864)
         bg_lum = rng.randint(35, 165)
@@ -755,7 +1262,7 @@ def generate_page_raw(rng: random.Random, pools, is_val: bool):
                 bx1 = float(ordered[:, 0].max() / pw)
                 by1 = float(ordered[:, 1].max() / ph)
                 mesh_norm = _homography_grid_9x9(qn)
-            return page, [(bx0, by0, bx1, by1, kind, rot, 0.0, gt_illum, gt_sharp, qn, 1.0, gt_ang_deg, mesh_norm)]
+            return page, [(bx0, by0, bx1, by1, kind, rot, 0.0, gt_illum, gt_sharp, qn, 1.0, gt_ang_deg, mesh_norm)], False
 
     use_web = (rng.random() < 0.76)
     mode = rng.randint(0, 12) if use_web else rng.randint(0, 8)
@@ -1014,7 +1521,7 @@ def generate_page_raw(rng: random.Random, pools, is_val: bool):
                    float(b[6]), max(float(b[7]), gt_illum), max(float(b[8]), gt_sharp), b[9],
                    1.0, 0.0, _homography_grid_9x9(b[9]))
                   for b in boxes]
-    return page, norm_boxes
+    return page, norm_boxes, False
 
 
 # ---- Vectorized Stage-A Target Encoder (40x28 portrait, QFL binary class mask + LTRB) ----
@@ -1097,10 +1604,14 @@ class StageBCropDataset(IterableDataset):
         rng = random.Random(self.seed + wid * 100003 + int(time.time() * 1000) % 99991)
         doc_pool = self.pools["docs"][0]
         chop_pool = self.pools.get("chopped", ([], []))[0]
+        photo_neg = self.pools.get("photo_neg", ([], []))[0]
+        ss_neg = self.pools.get("ss_neg", ([], []))[0]
+        ui_mob = self.pools.get("ui_mob", ([], []))[0]
+        ui_web = self.pools.get("ui_web", ([], []))[0]
         while True:
             page, boxes = generate_page_raw(rng, self.pools, is_val=False)
             ph, pw = page.shape
-            if boxes and rng.random() < 0.78:
+            if boxes and rng.random() < 0.74:
                 b = boxes[rng.randrange(len(boxes))]
                 x0, y0, x1, y1 = b[0] * pw, b[1] * ph, b[2] * pw, b[3] * ph
                 bw, bh = max(16.0, x1 - x0), max(16.0, y1 - y0)
@@ -1156,15 +1667,26 @@ class StageBCropDataset(IterableDataset):
                 ])
             else:
                 r = rng.random()
-                if r < 0.55 and doc_pool:
-                    doc = doc_pool[rng.randrange(len(doc_pool))]
-                    dh, dw = doc.shape
+                neg_src = None
+                if r < 0.22 and photo_neg:
+                    neg_src = photo_neg[rng.randrange(len(photo_neg))]
+                elif r < 0.42 and ss_neg:
+                    neg_src = ss_neg[rng.randrange(len(ss_neg))]
+                elif r < 0.60 and ui_mob:
+                    neg_src = ui_mob[rng.randrange(len(ui_mob))]
+                elif r < 0.74 and ui_web:
+                    neg_src = ui_web[rng.randrange(len(ui_web))]
+                elif r < 0.86 and doc_pool:
+                    neg_src = doc_pool[rng.randrange(len(doc_pool))]
+
+                if neg_src is not None:
+                    dh, dw = neg_src.shape
                     cw = max(64, int(dw * rng.uniform(0.35, 0.95)))
                     ch = max(64, int(dh * rng.uniform(0.35, 0.95)))
                     cx = rng.randint(0, max(0, dw - cw))
                     cy = rng.randint(0, max(0, dh - ch))
-                    crop = cv2.resize(doc[cy:cy + ch, cx:cx + cw], (320, 320), interpolation=cv2.INTER_AREA)
-                elif r < 0.78 and chop_pool:
+                    crop = cv2.resize(neg_src[cy:cy + ch, cx:cx + cw], (320, 320), interpolation=cv2.INTER_AREA)
+                elif r < 0.94 and chop_pool:
                     fr = chop_pool[rng.randrange(len(chop_pool))]
                     fh, fw = fr.shape
                     strip = fr[fh * 2 // 3:, :fw // 2]
@@ -1175,6 +1697,8 @@ class StageBCropDataset(IterableDataset):
                     if rng.random() < 0.5:
                         cv2.rectangle(crop, (24, 24), (296, 296), rng.randint(30, 120), 1)
                     _draw_text_lines(crop, 28, 42, 260, rng.randint(6, 11), rng)
+                if rng.random() < 0.55:
+                    crop, _ = _apply_universal_overlays_and_distortions(crop, [], rng.random() < 0.55, rng)
                 feat = extract_features_exact(crop, STAGE_B_IN)
                 tgt = np.zeros((19 + MESH_CTRL * MESH_CTRL * 2,), dtype=np.float32)
             yield torch.from_numpy(feat), torch.from_numpy(tgt)
@@ -1958,8 +2482,9 @@ def main():
     pools = load_corpus(args.corpus)
 
     # ---- Stage A: Portrait 224x320x4 HWD + Pruned 15-Block MV3-Large + 96-ch RepVGG-PAN + Direct 6-ch QFL ----
+    mp_ctx = "fork" if (args.workers > 0 and os.name == "posix") else None
     ds_a = StageADataset(pools, seed=2026)
-    loader_a = DataLoader(ds_a, batch_size=args.batch_a, num_workers=args.workers, pin_memory=(device.type == "cuda"), persistent_workers=(args.workers > 0))
+    loader_a = DataLoader(ds_a, batch_size=args.batch_a, num_workers=args.workers, pin_memory=(device.type == "cuda"), persistent_workers=(args.workers > 0), multiprocessing_context=mp_ctx)
     it_a = iter(loader_a)
     bb_a_params = list(stage_a.blocks.parameters())
     bb_a_ids = {id(p) for p in bb_a_params}
@@ -1992,7 +2517,7 @@ def main():
 
     # ---- Stage B: MobileNetV3-Small +12% Crop-Zoom Decoupled AABB + 4-Corner Quad + 3x3 Quadratic Mesh ----
     ds_b = StageBCropDataset(pools, seed=9091)
-    loader_b = DataLoader(ds_b, batch_size=args.batch_b, num_workers=args.workers, pin_memory=(device.type == "cuda"), persistent_workers=(args.workers > 0))
+    loader_b = DataLoader(ds_b, batch_size=args.batch_b, num_workers=args.workers, pin_memory=(device.type == "cuda"), persistent_workers=(args.workers > 0), multiprocessing_context=mp_ctx)
     it_b = iter(loader_b)
     bb_b_params = list(stage_b.blocks.parameters()) + list(stage_b.last_conv.parameters())
     bb_b_ids = {id(p) for p in bb_b_params}

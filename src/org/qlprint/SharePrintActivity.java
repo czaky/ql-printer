@@ -94,6 +94,7 @@ public class SharePrintActivity extends Activity {
     private boolean suppressScopeSpinCallback = false;
     private Rasterizer.ScopeInspection lastScopeInfo = null;
     private int optHalftone;
+    private int autoDetectedHalftone = BrotherRaster.HALFTONE_AUTO;
     private boolean userChangedHalftone = false;
     private boolean suppressHalftoneCallback = false;
     private int optCutMode;
@@ -151,6 +152,7 @@ public class SharePrintActivity extends Activity {
         optCropMode = PrinterStore.readCropMode(prefs);
         optPrintScope = PrinterStore.readPrintScope(prefs);
         optHalftone = PrinterStore.readDefaultHalftoneMode(prefs);
+        autoDetectedHalftone = optHalftone;
         optCutMode = QlPrintService.readDefaultCutMode(prefs);
         optThresholdPct = PrinterStore.readThresholdPct(prefs);
         optGammaX100 = PrinterStore.readPhotoGammaX100(prefs);
@@ -600,6 +602,9 @@ public class SharePrintActivity extends Activity {
                         userPickedScope = true;
                         optPrintScope = pos;
                         previewLabelIndex = 0;
+                        if (!userChangedHalftone && PrinterStore.readDefaultHalftoneMode(prefs) == BrotherRaster.HALFTONE_AUTO) {
+                            setHalftoneProgrammatic(autoDetectedHalftone);
+                        }
                         refreshScopeChipHighlights();
                         rebuildPreviewAsync();
                     }
@@ -1238,13 +1243,14 @@ public class SharePrintActivity extends Activity {
         if (userChangedHalftone) return;
         if (PrinterStore.readDefaultHalftoneMode(prefs) != BrotherRaster.HALFTONE_AUTO) return;
         final int detected = Rasterizer.detectOptimalHalftone(bmp);
-        optHalftone = detected;
+        autoDetectedHalftone = BrotherRaster.HALFTONE_AUTO;
+        optHalftone = BrotherRaster.HALFTONE_AUTO;
         runOnUiThread(new Runnable() {
             @Override
             public void run() {
                 if (!UiHelper.isActivityAlive(SharePrintActivity.this)) return;
                 if (!userChangedHalftone) {
-                    setHalftoneProgrammatic(detected);
+                    setHalftoneProgrammatic(autoDetectedHalftone);
                 }
                 smartHint.setText(getString(R.string.smart_region_fmt,
                         UiHelper.localizeHalftoneMode(SharePrintActivity.this, detected)));
@@ -1295,11 +1301,7 @@ public class SharePrintActivity extends Activity {
                     });
                 }
                 if (!userChangedHalftone && PrinterStore.readDefaultHalftoneMode(prefs) == BrotherRaster.HALFTONE_AUTO) {
-                    if (scopeVal == BrotherRaster.SCOPE_BARCODE_QR_ONLY) {
-                        setHalftoneProgrammatic(BrotherRaster.HALFTONE_SHARP);
-                    } else if (scopeVal == BrotherRaster.SCOPE_FULL_PAGE && info.isPhoto) {
-                        setHalftoneProgrammatic(BrotherRaster.HALFTONE_AUTO);
-                    }
+                    setHalftoneProgrammatic(autoDetectedHalftone);
                 }
                 refreshScopeChipHighlights();
                 rebuildPreviewAsync();

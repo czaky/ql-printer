@@ -629,6 +629,75 @@ public class TestLabelNet {
         check("QLN7 warpMeshLuminance rectifies curved-cylinder 1D barcode back to hasBarcode1D == true",
                 BrotherRaster.hasBarcode1D(meshRect, hw, hh, 0, 0, hw - 1, hh - 1));
 
+        // 21. v3.3 Phone modal QR bottom-sheet screenshot + right-edge Android volume slider immunity
+        BufferedImage modalSs = new BufferedImage(640, 1280, BufferedImage.TYPE_INT_RGB);
+        Graphics2D gm = modalSs.createGraphics();
+        // Top dimmed modal scrim (y = 0..560) with dimmed background text
+        gm.setColor(new Color(108, 112, 110));
+        gm.fillRect(0, 0, 640, 560);
+        gm.setColor(new Color(30, 34, 32));
+        gm.setFont(new Font("SansSerif", Font.BOLD, 28));
+        gm.drawString("Drop off at any Staples", 40, 480);
+        // White modal bottom sheet (y = 560..1180)
+        gm.setColor(Color.WHITE);
+        gm.fillRect(0, 560, 640, 620);
+        // Left brand circle logo at x=24..88, y=585..649
+        gm.setColor(new Color(190, 60, 60));
+        gm.setStroke(new BasicStroke(3f));
+        gm.drawOval(24, 585, 64, 64);
+        gm.setColor(Color.BLACK);
+        gm.setFont(new Font("SansSerif", Font.BOLD, 26));
+        gm.drawString("Drop off at any Staples", 112, 616);
+        gm.setFont(new Font("SansSerif", Font.PLAIN, 22));
+        gm.drawString("Return by Feb 1", 112, 648);
+        drawQr(gm, 215, 700, 210, rnd);
+        gm.setFont(new Font("SansSerif", Font.PLAIN, 20));
+        gm.drawString("RMA #DJ42CKH0RRMA", 200, 950);
+        // Bottom nav divider rule at y=1180 + bottom tab icons
+        gm.setColor(new Color(220, 220, 220));
+        gm.fillRect(0, 1180, 640, 2);
+        gm.setColor(Color.WHITE);
+        gm.fillRect(0, 1182, 640, 98);
+        gm.setColor(new Color(50, 50, 50));
+        for (int t = 0; t < 4; t++) gm.drawRect(60 + t * 150, 1200, 32, 28);
+        gm.dispose();
+
+        int[] modalLum = toLum(modalSs);
+        check("v3.3 isAxisAlignedDigitalScreen true on phone modal screenshot",
+                BrotherRaster.isAxisAlignedDigitalScreen(modalLum, 640, 1280));
+        int[] modalSnap = BrotherRaster.refinePredictedLabelBox(modalLum, 640, 1280, 110, 540, 470, 1120);
+        check("v3.3 modal screenshot snaps strictly inside white sheet & keeps left logo ("
+                + Arrays.toString(modalSnap) + ")",
+                modalSnap[1] >= 560 && modalSnap[3] <= 1180 && modalSnap[0] <= 30 && modalSnap[2] >= 440);
+
+        // Add right-edge dark Android volume slider pill (x=548..628, y=420..980)
+        Graphics2D gv = modalSs.createGraphics();
+        gv.setColor(new Color(22, 24, 30));
+        gv.fillRoundRect(548, 420, 80, 560, 76, 76);
+        gv.setColor(new Color(185, 195, 235));
+        gv.fillRoundRect(560, 520, 56, 360, 24, 24);
+        gv.dispose();
+        int[] volLum = toLum(modalSs);
+        int[] volSnap = BrotherRaster.refinePredictedLabelBox(volLum, 640, 1280, 60, 430, 620, 1120);
+        check("v3.3 volume-slider screenshot stays axis-aligned (0 deg) & excludes volume pill ("
+                + Arrays.toString(volSnap) + ")",
+                BrotherRaster.isAxisAlignedDigitalScreen(volLum, 640, 1280)
+                        && BrotherRaster.estimateFineSkewDeg(volLum, 640, 1280, volSnap[0], volSnap[1], volSnap[2], volSnap[3]) == 0f
+                        && volSnap[1] >= 560 && volSnap[2] <= 544);
+
+        // 22. v3.3 Natural continuous-tone photo -> Smart Auto keeps Full Photo (no label extraction)
+        int[] natPhoto = new int[400 * 300];
+        for (int y = 0; y < 300; y++) {
+            for (int x = 0; x < 400; x++) {
+                int v = 55 + (y * 120) / 300 + (int) (32 * Math.sin(x * 0.04) * Math.cos(y * 0.03))
+                        + ((x * 17 + y * 31) & 7);
+                natPhoto[y * 400 + x] = Math.max(0, Math.min(255, v));
+            }
+        }
+        check("v3.3 natural continuous-tone photo is NOT digital screen & keeps Full Photo in Smart Auto",
+                !BrotherRaster.isAxisAlignedDigitalScreen(natPhoto, 400, 300)
+                        && BrotherRaster.shouldKeepFullPhotoInSmartAuto(natPhoto, 400, 300, null));
+
         System.out.println(fails == 0 ? "TestLabelNet: ALL PASSED" : fails + " FAILURES");
         if (fails > 0) System.exit(1);
     }
