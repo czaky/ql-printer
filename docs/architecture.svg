@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 400" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 420" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif">
   <defs>
     <marker id="arrow-fwd" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
       <path d="M0,0 L10,5 L0,10 z" fill="#475569"/>
@@ -8,84 +8,88 @@
     </marker>
   </defs>
 
-  <!-- Outer Card Frame (clean on both Light and Dark GitHub themes) -->
-  <rect x="1" y="1" width="958" height="398" rx="14" fill="#ffffff" stroke="#e2e8f0" stroke-width="1.5"/>
+  <!-- Outer Card Frame (crisp on both Light and Dark GitHub themes) -->
+  <rect x="1" y="1" width="978" height="418" rx="14" fill="#ffffff" stroke="#e2e8f0" stroke-width="1.5"/>
 
   <!-- Header -->
-  <text x="480" y="32" text-anchor="middle" font-size="18" font-weight="700" fill="#0f172a">QL-Printer (org.qlprint) — Architecture &amp; On-Device Pipeline</text>
-  <text x="480" y="51" text-anchor="middle" font-size="12" fill="#475569">Zero-cloud Android Print Service &amp; 1-Tap Share-to-Print for Brother QL Thermal Label Printers</text>
+  <text x="490" y="32" text-anchor="middle" font-size="18" font-weight="700" fill="#0f172a">QL-Printer (org.qlprint) — End-to-End On-Device Architecture</text>
+  <text x="490" y="51" text-anchor="middle" font-size="12" fill="#475569">Zero-Cloud Android Print Service, 1-Tap Share-to-Print &amp; Pure-Java Neural Label Extraction for Brother QL</text>
 
   <!-- Left Column: Two Entry Paths -->
   <g>
-    <!-- Path 1: System Print -->
-    <rect x="24" y="74" width="232" height="118" rx="12" fill="#eff6ff" stroke="#93c5fd" stroke-width="1.2"/>
-    <text x="140" y="100" text-anchor="middle" font-size="13" font-weight="700" fill="#1e3a8a">Android System Print</text>
-    <text x="140" y="120" text-anchor="middle" font-size="11.5" fill="#334155">Any App → Print (Chrome, PDF)</text>
-    <text x="140" y="138" text-anchor="middle" font-size="11.5" font-weight="600" fill="#1d4ed8">QlPrintService</text>
-    <text x="140" y="156" text-anchor="middle" font-size="11.5" fill="#475569">Roll &amp; die-cut sizes (mm / in)</text>
-    <text x="140" y="175" text-anchor="middle" font-size="10.5" fill="#64748b">en · de · es · pl · ru • DayNight</text>
+    <rect x="24" y="72" width="232" height="128" rx="12" fill="#eff6ff" stroke="#93c5fd" stroke-width="1.2"/>
+    <text x="140" y="96" text-anchor="middle" font-size="13" font-weight="700" fill="#1e3a8a">Android System Print</text>
+    <text x="140" y="116" text-anchor="middle" font-size="11.5" fill="#334155">Any App → Print (Chrome, PDF, Mail)</text>
+    <text x="140" y="135" text-anchor="middle" font-size="11.5" font-weight="600" fill="#1d4ed8">QlPrintService</text>
+    <text x="140" y="154" text-anchor="middle" font-size="11" fill="#475569">Live roll &amp; die-cut sizes (mm / in)</text>
+    <text x="140" y="171" text-anchor="middle" font-size="11" fill="#475569">Instant preview handoff or direct print</text>
+    <text x="140" y="189" text-anchor="middle" font-size="10.5" fill="#64748b">en · de · es · pl · ru • DayNight</text>
 
-    <!-- Path 2: Share / Print Label -->
-    <rect x="24" y="212" width="232" height="118" rx="12" fill="#ecfdf5" stroke="#6ee7b7" stroke-width="1.2"/>
-    <text x="140" y="238" text-anchor="middle" font-size="13" font-weight="700" fill="#14532d">Share / Print Label</text>
-    <text x="140" y="258" text-anchor="middle" font-size="11.5" fill="#334155">PDF, Photos, Web, Quick Text</text>
-    <text x="140" y="276" text-anchor="middle" font-size="11.5" font-weight="600" fill="#15803d">SharePrintActivity</text>
-    <text x="140" y="294" text-anchor="middle" font-size="11.5" fill="#475569">True-aspect preview &amp; rulers</text>
-    <text x="140" y="313" text-anchor="middle" font-size="10.5" fill="#166534">Dark green (light) · red (dark)</text>
+    <rect x="24" y="216" width="232" height="128" rx="12" fill="#ecfdf5" stroke="#6ee7b7" stroke-width="1.2"/>
+    <text x="140" y="240" text-anchor="middle" font-size="13" font-weight="700" fill="#14532d">1-Tap Share &amp; Quick Label</text>
+    <text x="140" y="260" text-anchor="middle" font-size="11.5" fill="#334155">PDF, Camera Photos, Screenshots,</text>
+    <text x="140" y="276" text-anchor="middle" font-size="11.5" fill="#334155">Webpages, Selected &amp; Quick Text</text>
+    <text x="140" y="296" text-anchor="middle" font-size="11.5" font-weight="600" fill="#15803d">SharePrintActivity</text>
+    <text x="140" y="314" text-anchor="middle" font-size="11" fill="#475569">True-aspect preview &amp; physical rulers</text>
+    <text x="140" y="331" text-anchor="middle" font-size="10.5" fill="#166534">Smart Scope chips • Pinned Print bar</text>
   </g>
 
   <!-- Arrows: Left -> Center -->
-  <line x1="256" y1="133" x2="290" y2="133" stroke="#475569" stroke-width="1.6" marker-end="url(#arrow-fwd)"/>
-  <line x1="256" y1="271" x2="290" y2="271" stroke="#475569" stroke-width="1.6" marker-end="url(#arrow-fwd)"/>
+  <line x1="256" y1="136" x2="290" y2="136" stroke="#475569" stroke-width="1.6" marker-end="url(#arrow-fwd)"/>
+  <line x1="256" y1="280" x2="290" y2="280" stroke="#475569" stroke-width="1.6" marker-end="url(#arrow-fwd)"/>
 
-  <!-- Center Column: Shared On-Device Processing Pipeline + Reprint Cache -->
+  <!-- Center Column: On-Device Pure-Java Engine + Atomic Reprint Cache -->
   <g>
-    <rect x="294" y="74" width="370" height="200" rx="12" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.2"/>
-    <text x="479" y="100" text-anchor="middle" font-size="13" font-weight="700" fill="#0f172a">On-Device Engine (Rasterizer + BrotherRaster)</text>
+    <rect x="294" y="72" width="384" height="214" rx="12" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.2"/>
+    <text x="486" y="96" text-anchor="middle" font-size="13" font-weight="700" fill="#0f172a">On-Device Engine (QlLabelNet + BrotherRaster + Rasterizer)</text>
 
-    <text x="312" y="124" font-size="11.5" fill="#334155">1 · 300 dpi render + camera shadow auto-leveling</text>
-    <text x="312" y="145" font-size="11.5" fill="#334155">2 · Untrimmed A4 auto-crop (2 mm) &amp; 2-up split</text>
-    <text x="312" y="166" font-size="11.5" fill="#334155">3 · Best-fit auto-orientation &amp; physical margins</text>
-    <text x="312" y="187" font-size="11.5" fill="#334155">4 · 16×16 adaptive halftone (sharp B/W + photo)</text>
-    <text x="312" y="208" font-size="11.5" fill="#334155">5 · ESC/P raster &amp; DK-22251 Black/Red encoder</text>
+    <text x="310" y="120" font-size="11.5" fill="#334155">1 · QLN8 neural + geometric Smart Auto extraction</text>
+    <text x="310" y="141" font-size="11.5" fill="#334155">2 · 3D homography, 9×9 mesh dewarp &amp; Sauvola lighting</text>
+    <text x="310" y="162" font-size="11.5" fill="#334155">3 · Best-fill orientation, 2-up split &amp; die-cut scaling</text>
+    <text x="310" y="183" font-size="11.5" fill="#334155">4 · 3-way halftone: Sharp B/W, Photo &amp; 16×16 Auto</text>
+    <text x="310" y="204" font-size="11.5" fill="#334155">5 · ESC/P raster &amp; DK-22251 Black+Red encoder</text>
 
-    <line x1="312" y1="223" x2="646" y2="223" stroke="#e2e8f0" stroke-width="1"/>
-    <text x="479" y="242" text-anchor="middle" font-size="11" font-weight="600" fill="#1d4ed8">Pure-Java core • Byte-verified vs. brother_ql</text>
-    <text x="479" y="260" text-anchor="middle" font-size="10.5" fill="#64748b">250 mm default cap (3 m opt-in) • Encoder failsafe</text>
+    <line x1="310" y1="220" x2="662" y2="220" stroke="#e2e8f0" stroke-width="1"/>
+    <text x="486" y="241" text-anchor="middle" font-size="11" font-weight="600" fill="#1d4ed8">Pure-Java core (0 native .so) • Byte-verified vs. brother_ql</text>
+    <text x="486" y="259" text-anchor="middle" font-size="10.5" fill="#64748b">7×7 glyph-pinned dithering • 250 mm default cap (3 m opt-in)</text>
+    <text x="486" y="275" text-anchor="middle" font-size="10.5" fill="#64748b">Leaves natural photos untouched • Pixel-exact 0° modal cards</text>
 
-    <!-- Reprint Last Cache -->
-    <rect x="294" y="288" width="370" height="42" rx="10" fill="#fefce8" stroke="#fde047" stroke-width="1.2"/>
-    <text x="479" y="313" text-anchor="middle" font-size="11.5" font-weight="600" fill="#854d0e">1-Tap Reprint Last (PrinterStore) • Pre-flight check</text>
+    <!-- Atomic Reprint Last Cache -->
+    <rect x="294" y="298" width="384" height="46" rx="10" fill="#fefce8" stroke="#fde047" stroke-width="1.2"/>
+    <text x="486" y="318" text-anchor="middle" font-size="11.5" font-weight="600" fill="#854d0e">1-Tap Reprint Last (PrinterStore / AtomicFile)</text>
+    <text x="486" y="335" text-anchor="middle" font-size="10.5" fill="#a16207">Pre-flight live sensor verification &amp; DHCP IP self-healing</text>
   </g>
 
   <!-- Bidirectional Arrows: Center <-> Right -->
-  <line x1="664" y1="150" x2="710" y2="150" stroke="#475569" stroke-width="1.6" marker-end="url(#arrow-fwd)"/>
-  <text x="687" y="141" text-anchor="middle" font-size="10" font-weight="600" fill="#475569">TCP 9100</text>
+  <line x1="678" y1="150" x2="724" y2="150" stroke="#475569" stroke-width="1.6" marker-end="url(#arrow-fwd)"/>
+  <text x="701" y="141" text-anchor="middle" font-size="10" font-weight="600" fill="#475569">TCP :9100</text>
 
-  <line x1="714" y1="248" x2="668" y2="248" stroke="#166534" stroke-width="1.6" stroke-dasharray="4,3" marker-end="url(#arrow-ret)"/>
-  <text x="691" y="239" text-anchor="middle" font-size="10" font-weight="600" fill="#166534">mDNS/IPP</text>
+  <line x1="728" y1="258" x2="682" y2="258" stroke="#166534" stroke-width="1.6" stroke-dasharray="4,3" marker-end="url(#arrow-ret)"/>
+  <text x="705" y="247" text-anchor="middle" font-size="9.5" font-weight="600" fill="#166534">mDNS / IPP</text>
+  <text x="705" y="272" text-anchor="middle" font-size="9.5" font-weight="600" fill="#166534">SNMP / HTTP</text>
 
   <!-- Right Column: Brother QL Hardware & Live Telemetry -->
   <g>
-    <rect x="714" y="74" width="222" height="256" rx="12" fill="#fff7ed" stroke="#fdba74" stroke-width="1.2"/>
-    <text x="825" y="102" text-anchor="middle" font-size="13.5" font-weight="700" fill="#9a3412">Brother QL Printer</text>
-    <text x="825" y="121" text-anchor="middle" font-size="11" fill="#7c2d12">QL-580N · 710W · 720NW</text>
-    <text x="825" y="137" text-anchor="middle" font-size="11" fill="#7c2d12">QL-810W · 820NWB · 1110NWB</text>
+    <rect x="728" y="72" width="228" height="272" rx="12" fill="#fff7ed" stroke="#fdba74" stroke-width="1.2"/>
+    <text x="842" y="98" text-anchor="middle" font-size="13.5" font-weight="700" fill="#9a3412">Brother QL Hardware</text>
+    <text x="842" y="117" text-anchor="middle" font-size="11" fill="#7c2d12">18 Models (QL-500 … 1115NWB)</text>
+    <text x="842" y="133" text-anchor="middle" font-size="10.5" fill="#9a3412">QL-580N · 710W · 720NW · 810W</text>
+    <text x="842" y="148" text-anchor="middle" font-size="10.5" fill="#9a3412">QL-820NWB · 1060N · 1110NWB</text>
 
-    <line x1="734" y1="152" x2="916" y2="152" stroke="#fed7aa" stroke-width="1"/>
-    <text x="825" y="172" text-anchor="middle" font-size="11.5" font-weight="700" fill="#0f172a">Print Output (TCP :9100)</text>
-    <text x="825" y="190" text-anchor="middle" font-size="11" fill="#475569">12–103 mm continuous rolls</text>
-    <text x="825" y="206" text-anchor="middle" font-size="11" fill="#475569">16 DK die-cut sizes &amp; cutter</text>
+    <line x1="746" y1="162" x2="938" y2="162" stroke="#fed7aa" stroke-width="1"/>
+    <text x="842" y="181" text-anchor="middle" font-size="11.5" font-weight="700" fill="#0f172a">Print Output (TCP :9100)</text>
+    <text x="842" y="199" text-anchor="middle" font-size="11" fill="#475569">12–103 mm continuous rolls</text>
+    <text x="842" y="215" text-anchor="middle" font-size="11" fill="#475569">16 DK die-cut sizes &amp; DK-22251</text>
 
-    <line x1="734" y1="221" x2="916" y2="221" stroke="#fed7aa" stroke-width="1"/>
-    <text x="825" y="241" text-anchor="middle" font-size="11.5" font-weight="700" fill="#166534">Discovery &amp; Live Sensors</text>
-    <text x="825" y="259" text-anchor="middle" font-size="11" fill="#475569">mDNS (:5353) + /24 LAN scan</text>
-    <text x="825" y="275" text-anchor="middle" font-size="11" fill="#475569">IPP (:631) / HTTP / TCP status</text>
-    <text x="825" y="291" text-anchor="middle" font-size="11" fill="#475569">Media size, cover &amp; jam alerts</text>
-    <text x="825" y="307" text-anchor="middle" font-size="11" fill="#475569">DHCP IP self-healing (UUID)</text>
+    <line x1="746" y1="229" x2="938" y2="229" stroke="#fed7aa" stroke-width="1"/>
+    <text x="842" y="248" text-anchor="middle" font-size="11.5" font-weight="700" fill="#166534">Discovery &amp; Fused Telemetry</text>
+    <text x="842" y="266" text-anchor="middle" font-size="11" fill="#475569">mDNS (:5353) + /24 LAN sweep</text>
+    <text x="842" y="282" text-anchor="middle" font-size="11" fill="#475569">IPP (:631) + SNMPv1 (:161) + HTTP</text>
+    <text x="842" y="298" text-anchor="middle" font-size="11" fill="#475569">22-state LED &amp; cover/jam alerts</text>
+    <text x="842" y="314" text-anchor="middle" font-size="11" fill="#475569">UUID DHCP IP self-healing</text>
   </g>
 
   <!-- Footer Summary Bar -->
-  <rect x="24" y="350" width="912" height="32" rx="8" fill="#f1f5f9" stroke="#e2e8f0" stroke-width="1"/>
-  <text x="480" y="370" text-anchor="middle" font-size="11.5" font-weight="600" fill="#334155">Direct Wi-Fi / LAN only  •  Zero external dependencies (~155 kB APK)  •  Android 5.0+  •  GPLv3</text>
+  <rect x="24" y="366" width="932" height="34" rx="8" fill="#f1f5f9" stroke="#e2e8f0" stroke-width="1"/>
+  <text x="490" y="387" text-anchor="middle" font-size="11.5" font-weight="600" fill="#334155">Direct Wi-Fi / LAN only  •  Zero external dependencies (~3.0 MB APK incl. 2.73 MiB QLN8 neural engine)  •  Android 5.0+  •  GPLv3</text>
 </svg>

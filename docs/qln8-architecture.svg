@@ -1,0 +1,90 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 460" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif">
+  <defs>
+    <marker id="arr-q" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M0,0 L10,5 L0,10 z" fill="#475569"/>
+    </marker>
+  </defs>
+
+  <rect x="1" y="1" width="978" height="458" rx="14" fill="#ffffff" stroke="#e2e8f0" stroke-width="1.5"/>
+  <text x="490" y="30" text-anchor="middle" font-size="17" font-weight="700" fill="#0f172a">QLN8 — Two-Stage Pure-Java ART-SDOT INT8 Neural Label &amp; Restoration Engine</text>
+  <text x="490" y="48" text-anchor="middle" font-size="11.5" fill="#475569">2,413,817 parameters • 2.73 MiB flat-NHWC binary (res/raw/ql_label_net.bin) • Zero native .so libraries</text>
+
+  <!-- ==================== STAGE A ==================== -->
+  <rect x="24" y="66" width="932" height="140" rx="12" fill="#eff6ff" stroke="#93c5fd" stroke-width="1.2"/>
+  <text x="40" y="86" font-size="12" font-weight="700" fill="#1e3a8a">STAGE A — COARSE PROPOSAL &amp; CLASS DETECTOR (224×320×4 Portrait / Zero-Copy Landscape Transpose → 28×40×6)</text>
+
+  <rect x="40" y="98" width="152" height="92" rx="8" fill="#ffffff" stroke="#bfdbfe" stroke-width="1"/>
+  <text x="116" y="118" text-anchor="middle" font-size="11" font-weight="700" fill="#0f172a">4-Ch Integer Pass</text>
+  <text x="116" y="135" text-anchor="middle" font-size="10" fill="#475569">224 × 320 × 4</text>
+  <text x="116" y="151" text-anchor="middle" font-size="9.5" fill="#64748b">[ink, |dCol|, |dRow|, lum]</text>
+  <text x="116" y="167" text-anchor="middle" font-size="9.5" fill="#1d4ed8">Lossless 2×2 Haar HWD</text>
+  <text x="116" y="181" text-anchor="middle" font-size="9.5" fill="#1d4ed8">→ 112 × 160 × 16</text>
+
+  <line x1="192" y1="144" x2="214" y2="144" stroke="#475569" stroke-width="1.5" marker-end="url(#arr-q)"/>
+
+  <rect x="218" y="98" width="212" height="92" rx="8" fill="#ffffff" stroke="#bfdbfe" stroke-width="1"/>
+  <text x="324" y="118" text-anchor="middle" font-size="11" font-weight="700" fill="#0f172a">MobileNetV3-Large Backbone</text>
+  <text x="324" y="136" text-anchor="middle" font-size="10" fill="#475569">15 inverted-residual blocks</text>
+  <text x="324" y="152" text-anchor="middle" font-size="9.5" fill="#64748b">Top-320 importance-pruned C4/C5</text>
+  <text x="324" y="168" text-anchor="middle" font-size="9.5" fill="#64748b">Multi-scale taps: C3, C4, C5</text>
+  <text x="324" y="182" text-anchor="middle" font-size="9.5" fill="#1d4ed8">1×1 INT8 SDOT • ReLU strides 2–8</text>
+
+  <line x1="430" y1="144" x2="452" y2="144" stroke="#475569" stroke-width="1.5" marker-end="url(#arr-q)"/>
+
+  <rect x="456" y="98" width="194" height="92" rx="8" fill="#ffffff" stroke="#bfdbfe" stroke-width="1"/>
+  <text x="553" y="118" text-anchor="middle" font-size="11" font-weight="700" fill="#0f172a">96-Ch RepVGG Lite-PAN</text>
+  <text x="553" y="136" text-anchor="middle" font-size="10" fill="#475569">lat5 → lat4 + pan4 → lat3 + pan3</text>
+  <text x="553" y="152" text-anchor="middle" font-size="9.5" fill="#64748b">RepVGG branches folded at export</text>
+  <text x="553" y="168" text-anchor="middle" font-size="9.5" fill="#64748b">Unified P3 feature map</text>
+  <text x="553" y="182" text-anchor="middle" font-size="9.5" fill="#1d4ed8">28 × 40 × 96 (stride 8)</text>
+
+  <line x1="650" y1="144" x2="672" y2="144" stroke="#475569" stroke-width="1.5" marker-end="url(#arr-q)"/>
+
+  <rect x="676" y="98" width="264" height="92" rx="8" fill="#ffffff" stroke="#bfdbfe" stroke-width="1"/>
+  <text x="808" y="118" text-anchor="middle" font-size="11" font-weight="700" fill="#0f172a">Direct 6-Ch QFL + IoU Head</text>
+  <text x="808" y="136" text-anchor="middle" font-size="10" fill="#475569">28 × 40 × 6 (zero Math.exp)</text>
+  <text x="808" y="152" text-anchor="middle" font-size="9.5" fill="#64748b">2 IoU-aware classes (Shipping, RMA Slip)</text>
+  <text x="808" y="167" text-anchor="middle" font-size="9.5" fill="#64748b">4 sigmoid LTRB distances + conf² NMS</text>
+  <text x="808" y="182" text-anchor="middle" font-size="9.5" fill="#1d4ed8">Ultra-tall (&gt;1.95:1) overlapping tiling</text>
+
+  <!-- Arrow Stage A -> Stage B -->
+  <line x1="490" y1="206" x2="490" y2="230" stroke="#475569" stroke-width="1.6" marker-end="url(#arr-q)"/>
+  <rect x="378" y="209" width="224" height="17" rx="8" fill="#fefce8" stroke="#fde047" stroke-width="0.9"/>
+  <text x="490" y="221" text-anchor="middle" font-size="9.5" font-weight="600" fill="#854d0e">+12% Context ROI Crop per Proposal</text>
+
+  <!-- ==================== STAGE B ==================== -->
+  <rect x="24" y="234" width="932" height="146" rx="12" fill="#ecfdf5" stroke="#6ee7b7" stroke-width="1.2"/>
+  <text x="40" y="254" font-size="12" font-weight="700" fill="#14532d">STAGE B — HIGH-RES CROP-ZOOM VERIFIER, 4-CORNER QUAD, 3×3→9×9 MESH &amp; RESTORATION (160×160×8 → 219)</text>
+
+  <rect x="40" y="266" width="168" height="98" rx="8" fill="#ffffff" stroke="#86efac" stroke-width="1"/>
+  <text x="124" y="286" text-anchor="middle" font-size="11" font-weight="700" fill="#0f172a">8-Ch Feature Tensor</text>
+  <text x="124" y="303" text-anchor="middle" font-size="10" fill="#475569">160 × 160 × 8</text>
+  <text x="124" y="319" text-anchor="middle" font-size="9.5" fill="#64748b">Ink, gradients, directional</text>
+  <text x="124" y="333" text-anchor="middle" font-size="9.5" fill="#64748b">anisotropy &amp; local</text>
+  <text x="124" y="347" text-anchor="middle" font-size="9.5" fill="#64748b">Laplacian sharpness</text>
+
+  <line x1="208" y1="315" x2="230" y2="315" stroke="#475569" stroke-width="1.5" marker-end="url(#arr-q)"/>
+
+  <rect x="234" y="266" width="210" height="98" rx="8" fill="#ffffff" stroke="#86efac" stroke-width="1"/>
+  <text x="339" y="286" text-anchor="middle" font-size="11" font-weight="700" fill="#0f172a">MobileNetV3-Small + Spatial</text>
+  <text x="339" y="304" text-anchor="middle" font-size="10" fill="#475569">11 inverted-residual blocks</text>
+  <text x="339" y="320" text-anchor="middle" font-size="9.5" fill="#64748b">Spatial-preserving 5×5×64</text>
+  <text x="339" y="335" text-anchor="middle" font-size="9.5" fill="#64748b">→ FC 384 (h-swish) → 219 FP32</text>
+  <text x="339" y="351" text-anchor="middle" font-size="9.5" fill="#15803d">1×1 INT8 SDOT throughout</text>
+
+  <line x1="444" y1="315" x2="466" y2="315" stroke="#475569" stroke-width="1.5" marker-end="url(#arr-q)"/>
+
+  <!-- 219-Logit Output Breakdown -->
+  <rect x="470" y="266" width="470" height="98" rx="8" fill="#ffffff" stroke="#86efac" stroke-width="1"/>
+  <text x="705" y="285" text-anchor="middle" font-size="11" font-weight="700" fill="#0f172a">219-Logit Multi-Task Output Head</text>
+
+  <text x="484" y="304" font-size="9.8" fill="#334155"><tspan font-weight="700" fill="#15803d">[0]</tspan> roiValid verifier   <tspan font-weight="700" fill="#15803d">[1..64]</tspan> 4×16-bin peak±2 DFL tight AABB</text>
+  <text x="484" y="321" font-size="9.8" fill="#334155"><tspan font-weight="700" fill="#15803d">[65..192]</tspan> 8×16-bin DFL 4-corner homography quad (TL, TR, BR, BL)</text>
+  <text x="484" y="338" font-size="9.8" fill="#334155"><tspan font-weight="700" fill="#15803d">[193..198]</tspan> 4-way orientation (0/90/180/270°), 25·tanh skew, logAspectFix</text>
+  <text x="484" y="355" font-size="9.8" fill="#334155"><tspan font-weight="700" fill="#15803d">[199..218]</tspan> illuminationNeed, sharpenNeed, 18-DoF 3×3 → 9×9 Lagrange mesh</text>
+
+  <!-- Runtime Engine Bar -->
+  <rect x="24" y="394" width="932" height="48" rx="10" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="1"/>
+  <text x="490" y="414" text-anchor="middle" font-size="11.5" font-weight="700" fill="#0f172a">Pure-Java Runtime: Flat-NHWC + Native byte[] INT8 Weights + Per-Worker byte[inCh] Dynamic Quantization</text>
+  <text x="490" y="432" text-anchor="middle" font-size="10.5" fill="#475569">Triggers Android ART ARMv8.2 SDOT SIMD (16 MACs/instruction) • ≤ 4 big.LITTLE prime/mid threads • 15 s idle core reclamation</text>
+</svg>

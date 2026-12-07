@@ -1,0 +1,92 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 470" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif">
+  <defs>
+    <marker id="arr-b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M0,0 L10,5 L0,10 z" fill="#475569"/>
+    </marker>
+  </defs>
+
+  <rect x="1" y="1" width="978" height="468" rx="14" fill="#ffffff" stroke="#e2e8f0" stroke-width="1.5"/>
+  <text x="490" y="30" text-anchor="middle" font-size="17" font-weight="700" fill="#0f172a">Software Design &amp; Strict Pure-Java Core Boundary</text>
+  <text x="490" y="48" text-anchor="middle" font-size="11.5" fill="#475569">All protocol encoding, halftoning, neural inference, and mDNS parsing live in zero-Android pure Java</text>
+
+  <!-- Tier 1: Android OS Integration & UI Layer -->
+  <rect x="24" y="64" width="932" height="100" rx="12" fill="#eff6ff" stroke="#93c5fd" stroke-width="1.2"/>
+  <text x="40" y="84" font-size="12" font-weight="700" fill="#1e3a8a">LAYER 1 — ANDROID OS INTEGRATION &amp; RESPONSIVE UI (API 21–35, ZERO THIRD-PARTY JARS)</text>
+
+  <rect x="40" y="95" width="172" height="56" rx="8" fill="#ffffff" stroke="#bfdbfe" stroke-width="1"/>
+  <text x="126" y="116" text-anchor="middle" font-size="11.5" font-weight="700" fill="#1d4ed8">QlPrintService</text>
+  <text x="126" y="132" text-anchor="middle" font-size="10" fill="#475569">PrintService, 3-tier preview</text>
+  <text x="126" y="144" text-anchor="middle" font-size="10" fill="#475569">handoff &amp; PrintActionReceiver</text>
+
+  <rect x="224" y="95" width="172" height="56" rx="8" fill="#ffffff" stroke="#bfdbfe" stroke-width="1"/>
+  <text x="310" y="116" text-anchor="middle" font-size="11.5" font-weight="700" fill="#1d4ed8">SharePrintActivity</text>
+  <text x="310" y="132" text-anchor="middle" font-size="10" fill="#475569">SEND / VIEW / PROCESS_TEXT</text>
+  <text x="310" y="144" text-anchor="middle" font-size="10" fill="#475569">EXIF decode &amp; WebView capture</text>
+
+  <rect x="408" y="95" width="172" height="56" rx="8" fill="#ffffff" stroke="#bfdbfe" stroke-width="1"/>
+  <text x="494" y="116" text-anchor="middle" font-size="11.5" font-weight="700" fill="#1d4ed8">SettingsActivity</text>
+  <text x="494" y="132" text-anchor="middle" font-size="10" fill="#475569">Live telemetry, Reprint Last,</text>
+  <text x="494" y="144" text-anchor="middle" font-size="10" fill="#475569">AddPrinter &amp; PrintOptions UI</text>
+
+  <rect x="592" y="95" width="172" height="56" rx="8" fill="#ffffff" stroke="#bfdbfe" stroke-width="1"/>
+  <text x="678" y="116" text-anchor="middle" font-size="11.5" font-weight="700" fill="#1d4ed8">LabelPreviewView</text>
+  <text x="678" y="132" text-anchor="middle" font-size="10" fill="#475569">True-aspect paper canvas &amp;</text>
+  <text x="678" y="144" text-anchor="middle" font-size="10" fill="#475569">zero-alloc physical rulers</text>
+
+  <rect x="776" y="95" width="164" height="56" rx="8" fill="#ffffff" stroke="#bfdbfe" stroke-width="1"/>
+  <text x="858" y="116" text-anchor="middle" font-size="11.5" font-weight="700" fill="#1d4ed8">UiHelper</text>
+  <text x="858" y="132" text-anchor="middle" font-size="10" fill="#475569">DayNight cards, font-scale,</text>
+  <text x="858" y="144" text-anchor="middle" font-size="10" fill="#475569">ICU Metric/Imperial &amp; i18n</text>
+
+  <!-- Down arrows Tier 1 -> Tier 2 -->
+  <line x1="210" y1="164" x2="210" y2="188" stroke="#475569" stroke-width="1.5" marker-end="url(#arr-b)"/>
+  <line x1="490" y1="164" x2="490" y2="188" stroke="#475569" stroke-width="1.5" marker-end="url(#arr-b)"/>
+  <line x1="770" y1="164" x2="770" y2="188" stroke="#475569" stroke-width="1.5" marker-end="url(#arr-b)"/>
+
+  <!-- Tier 2: Android Adaptation, Transport & Persistence -->
+  <rect x="24" y="190" width="932" height="92" rx="12" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.2"/>
+  <text x="40" y="210" font-size="12" font-weight="700" fill="#334155">LAYER 2 — ANDROID ADAPTATION, LAN TRANSPORT &amp; ATOMIC PERSISTENCE</text>
+
+  <rect x="40" y="220" width="218" height="50" rx="8" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/>
+  <text x="149" y="240" text-anchor="middle" font-size="11.5" font-weight="700" fill="#0f172a">Rasterizer</text>
+  <text x="149" y="256" text-anchor="middle" font-size="10" fill="#475569">PdfRenderer, StaticLayout, camera warp</text>
+
+  <rect x="270" y="220" width="218" height="50" rx="8" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/>
+  <text x="379" y="240" text-anchor="middle" font-size="11.5" font-weight="700" fill="#0f172a">LanDiscovery</text>
+  <text x="379" y="256" text-anchor="middle" font-size="10" fill="#475569">mDNS + /24 sweep, DHCP self-healing</text>
+
+  <rect x="500" y="220" width="212" height="50" rx="8" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/>
+  <text x="606" y="240" text-anchor="middle" font-size="11.5" font-weight="700" fill="#0f172a">QlNet</text>
+  <text x="606" y="256" text-anchor="middle" font-size="10" fill="#475569">TCP :9100, IPP :631, SNMP :161, HTTP</text>
+
+  <rect x="724" y="220" width="216" height="50" rx="8" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/>
+  <text x="832" y="240" text-anchor="middle" font-size="11.5" font-weight="700" fill="#0f172a">PrinterStore &amp; CrashLog</text>
+  <text x="832" y="256" text-anchor="middle" font-size="10" fill="#475569">AtomicFile cache, 256 KB log rotation</text>
+
+  <!-- Strict Pure-Java Boundary Divider -->
+  <line x1="24" y1="302" x2="956" y2="302" stroke="#16a34a" stroke-width="2" stroke-dasharray="7,5"/>
+  <rect x="286" y="290" width="408" height="23" rx="11" fill="#dcfce7" stroke="#86efac" stroke-width="1"/>
+  <text x="490" y="305" text-anchor="middle" font-size="10.5" font-weight="700" fill="#166534">ZERO-ANDROID / ZERO-AWT BOUNDARY — 100% JVM-TESTABLE CORE</text>
+
+  <!-- Tier 3: Pure-Java Core -->
+  <rect x="24" y="322" width="932" height="128" rx="12" fill="#ecfdf5" stroke="#6ee7b7" stroke-width="1.4"/>
+  <text x="40" y="342" font-size="12" font-weight="700" fill="#14532d">LAYER 3 — PURE-JAVA CORE ENGINE (CI-ENFORCED: 0 android.* &amp; 0 java.awt.* IMPORTS)</text>
+
+  <rect x="40" y="352" width="388" height="84" rx="8" fill="#ffffff" stroke="#86efac" stroke-width="1"/>
+  <text x="234" y="372" text-anchor="middle" font-size="12" font-weight="700" fill="#15803d">BrotherRaster</text>
+  <text x="54" y="390" font-size="10" fill="#334155">• ESC/P &amp; DK-22251 2-color encoder (byte-identical to brother_ql)</text>
+  <text x="54" y="405" font-size="10" fill="#334155">• 16×16 adaptive halftone, 7×7 ring-buffer glyph pins &amp; Sauvola</text>
+  <text x="54" y="420" font-size="10" fill="#334155">• 3×3 homography, 16.16 mesh warp, SNMP/IPP/HTTP 22-LED fusion</text>
+
+  <rect x="442" y="352" width="276" height="84" rx="8" fill="#ffffff" stroke="#86efac" stroke-width="1"/>
+  <text x="580" y="372" text-anchor="middle" font-size="12" font-weight="700" fill="#15803d">QlLabelNet (QLN8)</text>
+  <text x="456" y="390" font-size="10" fill="#334155">• Two-stage flat-NHWC neural detector</text>
+  <text x="456" y="405" font-size="10" fill="#334155">• Native byte[] ART ARMv8.2 SDOT INT8</text>
+  <text x="456" y="420" font-size="10" fill="#334155">• Idle-reclaiming ≤ 4-thread worker pool</text>
+
+  <rect x="732" y="352" width="208" height="84" rx="8" fill="#ffffff" stroke="#86efac" stroke-width="1"/>
+  <text x="836" y="372" text-anchor="middle" font-size="12" font-weight="700" fill="#15803d">QlMdns</text>
+  <text x="746" y="390" font-size="10" fill="#334155">• RFC 6762/6763 DNS-SD queries</text>
+  <text x="746" y="405" font-size="10" fill="#334155">• PTR / SRV / TXT / A parser</text>
+  <text x="746" y="420" font-size="10" fill="#334155">• Wi-Fi/LAN multicast filter</text>
+</svg>
