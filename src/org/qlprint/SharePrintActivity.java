@@ -20,6 +20,7 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.ParcelFileDescriptor;
+import android.os.SystemClock;
 import android.text.Editable;
 import android.text.InputType;
 import android.text.TextUtils;
@@ -96,6 +97,9 @@ public class SharePrintActivity extends Activity {
     private int optCropMode;
     private int optPrintScope;
     private boolean userPickedScope = false;
+    private boolean autoScopeEnabled = true;
+    private boolean mediaTransitionHold = false;
+    private long mediaHoldReleaseAtMs = 0L;
     private boolean suppressScopeSpinCallback = false;
     private Rasterizer.ScopeInspection lastScopeInfo = null;
     private int optHalftone;
@@ -168,6 +172,7 @@ public class SharePrintActivity extends Activity {
         selectedPrinter = PrinterStore.getDefaultPrinter(this);
 
         applyPendingPrintServiceJob();
+        autoScopeEnabled = !userPickedScope && (optPrintScope == BrotherRaster.SCOPE_SMART_AUTO);
         classifyIntent();
         if (savedInstanceState != null) {
             copies = Math.max(1, Math.min(99, savedInstanceState.getInt("copies", copies)));
@@ -175,6 +180,7 @@ public class SharePrintActivity extends Activity {
                     savedInstanceState.getInt("opt_rotation", optRotation)));
             optPrintScope = Math.max(0, Math.min(3, savedInstanceState.getInt("opt_print_scope", optPrintScope)));
             userPickedScope = savedInstanceState.getBoolean("user_picked_scope", userPickedScope);
+            autoScopeEnabled = savedInstanceState.getBoolean("auto_scope_enabled", autoScopeEnabled);
             optCropMode = Math.max(0, Math.min(2, savedInstanceState.getInt("opt_crop_mode", optCropMode)));
             optHalftone = Math.max(0, Math.min(2, savedInstanceState.getInt("opt_halftone", optHalftone)));
             userChangedHalftone = savedInstanceState.getBoolean("user_changed_halftone", userChangedHalftone);
@@ -208,6 +214,7 @@ public class SharePrintActivity extends Activity {
         out.putInt("opt_rotation", optRotation);
         out.putInt("opt_print_scope", optPrintScope);
         out.putBoolean("user_picked_scope", userPickedScope);
+        out.putBoolean("auto_scope_enabled", autoScopeEnabled);
         out.putInt("opt_crop_mode", optCropMode);
         out.putInt("opt_halftone", optHalftone);
         out.putBoolean("user_changed_halftone", userChangedHalftone);
@@ -962,6 +969,104 @@ public class SharePrintActivity extends Activity {
         }
     }
 
+    private void setPrintButtonEnabled(boolean enabled) {
+        if (printBtn == null) return;
+        printBtn.setEnabled(enabled);
+        printBtn.setTextColor(UiHelper.color(this,
+                enabled ? R.color.accent_text : R.color.text_secondary));
+        printBtn.setAlpha(enabled ? 1.0f : 0.72f);
+    }
+
+    private BrotherRaster.TargetGeometry resolveEntryGeometry(PrinterStore.PrinterEntry entry) {
+        String model = entry != null ? entry.model : "QL-1110NWB";
+        boolean dieCut = entry != null && entry.effectiveIsDieCut();
+        int rollMm = entry != null ? entry.effectiveRollMm() : 62;
+        BrotherRaster.DieCutSpec spec = dieCut
+                ? BrotherRaster.lookupDieCut(entry.effectiveDieCutId()) : null;
+        return BrotherRaster.resolveGeometry(model, dieCut, spec, rollMm);
+    }
+
+    private boolean isGeometrySmall(BrotherRaster.TargetGeometry geom) {
+        if (geom == null) return false;
+        int effTargetRows = optTargetRows > 0
+                ? optTargetRows : QlPrintService.milsToDots(QlPrintService.mmToMils(100));
+        int areaRows = geom.dieCut ? geom.fixedRows : effTargetRows;
+        return BrotherRaster.isSmallPrintMedium(geom.printablePx, areaRows, geom.dieCut, optAutoLength);
+    }
+
+    private boolean isCurrentMediumSmall() {
+        return isGeometrySmall(resolveEntryGeometry(selectedPrinter));
+    }
+
+    private int resolveRecommendedScope(Rasterizer.ScopeInspection info) {
+        if (info == null) return BrotherRaster.SCOPE_FULL_PAGE;
+        return BrotherRaster.recommendSmartScope(
+                info.keepPhoto, info.hasLabel, info.hasQr, isCurrentMediumSmall());
+    }
+
+    private void syncScopeSpinnerProgrammatic(int scopeVal) {
+        if (scopeSpinRef != null && scopeSpinRef.getSelectedItemPosition() != scopeVal) {
+            suppressScopeSpinCallback = true;
+            scopeSpinRef.setSelection(scopeVal);
+            uiHandler.post(new Runnable() {
+                @Override
+                public void run() {
+                    suppressScopeSpinCallback = false;
+                }
+            });
+        }
+    }
+
+    private void applySmartScopeForCurrentMedia() {
+        if (inputMode == MODE_TEXT || lastScopeInfo == null) return;
+        if (autoScopeEnabled && !userPickedScope) {
+            optPrintScope = resolveRecommendedScope(lastScopeInfo);
+            syncScopeSpinnerProgrammatic(optPrintScope);
+        }
+        populateScopeChips(lastScopeInfo);
+    }
+
+    private final Runnable deferredMediaScopeUpdate = new Runnable() {
+        @Override
+        public void run() {
+            if (!UiHelper.isActivityAlive(SharePrintActivity.this) || printJobInFlight) return;
+            applySmartScopeForCurrentMedia();
+            previewLabelIndex = 0;
+            if (inputMode == MODE_TEXT) renderTextAndPreview();
+            else rebuildPreviewAsync();
+        }
+    };
+
+    private final Runnable releaseMediaHoldRunnable = new Runnable() {
+        @Override
+        public void run() {
+            if (!UiHelper.isActivityAlive(SharePrintActivity.this)) return;
+            long now = SystemClock.uptimeMillis();
+            if (now < mediaHoldReleaseAtMs) {
+                uiHandler.postDelayed(this, mediaHoldReleaseAtMs - now);
+                return;
+            }
+            mediaTransitionHold = false;
+            if (!printJobInFlight) {
+                setPrintButtonEnabled(true);
+            }
+        }
+    };
+
+    private void triggerAutoDetectMediaTransition(boolean smallClassChanged) {
+        if (printJobInFlight) return;
+        mediaTransitionHold = true;
+        mediaHoldReleaseAtMs = SystemClock.uptimeMillis() + 1800L;
+        setPrintButtonEnabled(false);
+        if (smallClassChanged && autoScopeEnabled) {
+            userPickedScope = false;
+        }
+        uiHandler.removeCallbacks(deferredMediaScopeUpdate);
+        uiHandler.removeCallbacks(releaseMediaHoldRunnable);
+        uiHandler.postDelayed(deferredMediaScopeUpdate, 550L);
+        uiHandler.postDelayed(releaseMediaHoldRunnable, 1800L);
+    }
+
     private void populatePrinterSpinner() {
         if (printers.isEmpty()) {
             UiHelper.styleSpinner(this, printerSpin,
@@ -979,9 +1084,12 @@ public class SharePrintActivity extends Activity {
             @Override
             public void onItemSelected(AdapterView<?> parent, View view, int pos, long id) {
                 if (pos >= 0 && pos < printers.size()) {
-                    selectedPrinter = printers.get(pos);
+                    PrinterStore.PrinterEntry picked = printers.get(pos);
+                    if (selectedPrinter != null && picked.id.equals(selectedPrinter.id)) return;
+                    selectedPrinter = picked;
                     updateFitVisibility();
                     updatePrinterStatusUi();
+                    applySmartScopeForCurrentMedia();
                     refreshSensorAsync();
                     if (inputMode == MODE_TEXT) renderTextAndPreview();
                     else rebuildPreviewAsync();
@@ -1009,6 +1117,8 @@ public class SharePrintActivity extends Activity {
     }
 
     private void autoDiscoverPrintersAsync() {
+        final BrotherRaster.TargetGeometry prevGeom =
+                selectedPrinter != null ? resolveEntryGeometry(selectedPrinter) : null;
         UiHelper.applyLedStyle(this, mediaBadge, getString(R.string.pill_scanning),
                 BrotherRaster.LED_BLUE, BrotherRaster.BLINK_SLOW);
         new Thread(new Runnable() {
@@ -1026,8 +1136,19 @@ public class SharePrintActivity extends Activity {
                         updateFitVisibility();
                         if (selectedPrinter != null) {
                             updatePrinterStatusUi();
-                            if (inputMode == MODE_TEXT) renderTextAndPreview();
-                            else rebuildPreviewAsync();
+                            BrotherRaster.TargetGeometry nowGeom = resolveEntryGeometry(selectedPrinter);
+                            boolean geometryChanged = prevGeom != null
+                                    && (prevGeom.dieCut != nowGeom.dieCut
+                                    || prevGeom.printablePx != nowGeom.printablePx
+                                    || prevGeom.fixedRows != nowGeom.fixedRows);
+                            if (geometryChanged) {
+                                triggerAutoDetectMediaTransition(
+                                        isGeometrySmall(prevGeom) != isGeometrySmall(nowGeom));
+                            } else {
+                                applySmartScopeForCurrentMedia();
+                                if (inputMode == MODE_TEXT) renderTextAndPreview();
+                                else rebuildPreviewAsync();
+                            }
                         } else {
                             UiHelper.applyLedStyle(SharePrintActivity.this, mediaBadge,
                                     getString(R.string.pill_not_found),
@@ -1044,9 +1165,7 @@ public class SharePrintActivity extends Activity {
         final PrinterStore.PrinterEntry cur = selectedPrinter;
         if (cur == null || sensorPollInFlight) return;
         sensorPollInFlight = true;
-        final boolean prevDieCut = cur.effectiveIsDieCut();
-        final int prevRoll = cur.effectiveRollMm();
-        final String prevDcId = cur.effectiveDieCutId();
+        final BrotherRaster.TargetGeometry prevGeom = resolveEntryGeometry(cur);
         final boolean prevTwoColor = cur.effectiveTwoColor();
         final String prevModel = cur.model;
         final int timeoutMs = Math.min(1200, PrinterStore.readNetTimeoutMs(prefs));
@@ -1073,12 +1192,19 @@ public class SharePrintActivity extends Activity {
                             updatePrinterStatusUi();
                             updateFitVisibility();
                             PrinterStore.PrinterEntry now = selectedPrinter;
-                            boolean changed = now != null && (now.effectiveIsDieCut() != prevDieCut
-                                    || now.effectiveRollMm() != prevRoll
-                                    || !now.effectiveDieCutId().equals(prevDcId)
-                                    || now.effectiveTwoColor() != prevTwoColor
+                            BrotherRaster.TargetGeometry nowGeom =
+                                    now != null ? resolveEntryGeometry(now) : null;
+                            boolean geometryChanged = nowGeom != null
+                                    && (prevGeom.dieCut != nowGeom.dieCut
+                                    || prevGeom.printablePx != nowGeom.printablePx
+                                    || prevGeom.fixedRows != nowGeom.fixedRows);
+                            boolean otherChanged = now != null && !geometryChanged
+                                    && (now.effectiveTwoColor() != prevTwoColor
                                     || (now.model != null && !now.model.equals(prevModel)));
-                            if (changed) {
+                            if (geometryChanged) {
+                                triggerAutoDetectMediaTransition(
+                                        isGeometrySmall(prevGeom) != isGeometrySmall(nowGeom));
+                            } else if (otherChanged) {
                                 if (inputMode == MODE_TEXT) renderTextAndPreview();
                                 else rebuildPreviewAsync();
                             }
@@ -1377,22 +1503,27 @@ public class SharePrintActivity extends Activity {
         int cropMarginPx = Rasterizer.cropMarginMmToPx(PrinterStore.readCropMarginMm(prefs));
         final Rasterizer.ScopeInspection scopeInfo = Rasterizer.inspectScopes(bmp, cropMarginPx, optCropMode);
         lastScopeInfo = scopeInfo;
-        if (!userPickedScope && PrinterStore.readPrintScope(prefs) == BrotherRaster.SCOPE_SMART_AUTO) {
-            optPrintScope = scopeInfo.recommendedScope;
+        final int recScope = resolveRecommendedScope(scopeInfo);
+        if (autoScopeEnabled && !userPickedScope) {
+            optPrintScope = recScope;
         }
         runOnUiThread(new Runnable() {
             @Override
             public void run() {
                 if (UiHelper.isActivityAlive(SharePrintActivity.this)) {
+                    if (autoScopeEnabled && !userPickedScope) {
+                        optPrintScope = resolveRecommendedScope(scopeInfo);
+                        syncScopeSpinnerProgrammatic(optPrintScope);
+                    }
                     populateScopeChips(scopeInfo);
                 }
             }
         });
         if (userChangedHalftone) return;
         if (PrinterStore.readDefaultHalftoneMode(prefs) != BrotherRaster.HALFTONE_AUTO) return;
-        final int detected = (scopeInfo.hasLabel
-                && scopeInfo.recommendedScope == BrotherRaster.SCOPE_LABELS_ONLY
-                && scopeInfo.isPhoto)
+        final int detected = ((recScope == BrotherRaster.SCOPE_LABELS_ONLY
+                || recScope == BrotherRaster.SCOPE_BARCODE_QR_ONLY)
+                && scopeInfo.isPhoto && !scopeInfo.keepPhoto)
                 ? BrotherRaster.HALFTONE_SHARP
                 : Rasterizer.detectOptimalHalftone(bmp);
         autoDetectedHalftone = BrotherRaster.HALFTONE_AUTO;
@@ -1420,7 +1551,12 @@ public class SharePrintActivity extends Activity {
             return;
         }
         int fullLabelRes = info.isPhoto ? R.string.chip_scope_photo : R.string.chip_scope_full_page;
-        if (info.isPhoto) {
+        boolean preferQrFirst = isCurrentMediumSmall() && !info.keepPhoto && info.hasQr;
+        if (preferQrFirst) {
+            addScopeChip(getString(R.string.chip_scope_qr), BrotherRaster.SCOPE_BARCODE_QR_ONLY, info);
+            if (info.hasLabel) addScopeChip(getString(R.string.chip_scope_label), BrotherRaster.SCOPE_LABELS_ONLY, info);
+            addScopeChip(getString(fullLabelRes), BrotherRaster.SCOPE_FULL_PAGE, info);
+        } else if (info.isPhoto) {
             addScopeChip(getString(fullLabelRes), BrotherRaster.SCOPE_FULL_PAGE, info);
             if (info.hasLabel) addScopeChip(getString(R.string.chip_scope_label), BrotherRaster.SCOPE_LABELS_ONLY, info);
             if (info.hasQr) addScopeChip(getString(R.string.chip_scope_qr), BrotherRaster.SCOPE_BARCODE_QR_ONLY, info);
@@ -1442,16 +1578,7 @@ public class SharePrintActivity extends Activity {
                 userPickedScope = true;
                 optPrintScope = scopeVal;
                 previewLabelIndex = 0;
-                if (scopeSpinRef != null && scopeSpinRef.getSelectedItemPosition() != scopeVal) {
-                    suppressScopeSpinCallback = true;
-                    scopeSpinRef.setSelection(scopeVal);
-                    uiHandler.post(new Runnable() {
-                        @Override
-                        public void run() {
-                            suppressScopeSpinCallback = false;
-                        }
-                    });
-                }
+                syncScopeSpinnerProgrammatic(scopeVal);
                 if (!userChangedHalftone && PrinterStore.readDefaultHalftoneMode(prefs) == BrotherRaster.HALFTONE_AUTO) {
                     setHalftoneProgrammatic(autoDetectedHalftone);
                 }
@@ -1474,7 +1601,7 @@ public class SharePrintActivity extends Activity {
         if (scopeChipRow == null) return;
         int effScope = optPrintScope;
         if (effScope == BrotherRaster.SCOPE_SMART_AUTO && lastScopeInfo != null) {
-            effScope = lastScopeInfo.recommendedScope;
+            effScope = resolveRecommendedScope(lastScopeInfo);
         }
         for (int i = 0; i < scopeChipRow.getChildCount(); i++) {
             View child = scopeChipRow.getChildAt(i);
@@ -1626,6 +1753,13 @@ public class SharePrintActivity extends Activity {
                             currentPreviewBmp = bmp;
                             previewView.setLabel(bmp, paperWMm, paperLMm, printWMm, printHMm,
                                     dieCut, roundDc, hAxis, vAxis);
+                            if (mediaTransitionHold) {
+                                mediaHoldReleaseAtMs = Math.max(mediaHoldReleaseAtMs,
+                                        SystemClock.uptimeMillis() + 1100L);
+                                uiHandler.removeCallbacks(releaseMediaHoldRunnable);
+                                uiHandler.postDelayed(releaseMediaHoldRunnable,
+                                        Math.max(50L, mediaHoldReleaseAtMs - SystemClock.uptimeMillis()));
+                            }
                             if (pageCycleChip != null) {
                                 if (splitCount > 1) {
                                     pageCycleChip.setText(String.format(Locale.US, "%d/%d \u25B8",
@@ -1668,6 +1802,7 @@ public class SharePrintActivity extends Activity {
     }
 
     private void executePrint() {
+        if (printJobInFlight || mediaTransitionHold) return;
         final PrinterStore.PrinterEntry initial = selectedPrinter;
         if (initial == null) {
             Toast.makeText(this, getString(R.string.still_searching), Toast.LENGTH_SHORT).show();
@@ -1684,7 +1819,9 @@ public class SharePrintActivity extends Activity {
         }
         printJobInFlight = true;
         uiHandler.removeCallbacks(liveSensorPoll);
-        printBtn.setEnabled(false);
+        uiHandler.removeCallbacks(deferredMediaScopeUpdate);
+        uiHandler.removeCallbacks(releaseMediaHoldRunnable);
+        setPrintButtonEnabled(false);
         printBtn.setText(getString(R.string.btn_printing));
         if (mediaBadge != null) {
             UiHelper.applyStatusPill(this, mediaBadge,
@@ -1744,6 +1881,12 @@ public class SharePrintActivity extends Activity {
                     List<Rasterizer.PageRaster> rendered = new ArrayList<>();
 
                     int fitMode = dieCut ? optFitMode : BrotherRaster.FIT_BOTH;
+                    int effPrintScope = optPrintScope;
+                    if (autoScopeEnabled && !userPickedScope && lastScopeInfo != null) {
+                        effPrintScope = lastScopeInfo.recommendedScopeForMedia(
+                                geom.printablePx, dieCut ? geom.fixedRows : targetRows,
+                                dieCut, optAutoLength);
+                    }
 
                     if (inputMode == MODE_PDF && tempPdf != null) {
                         ParcelFileDescriptor pfd = ParcelFileDescriptor.open(
@@ -1758,7 +1901,7 @@ public class SharePrintActivity extends Activity {
                                             pg, geom.devicePx, geom.printablePx, geom.rightMargin, targetRows,
                                             geom.fixedRows, dieCut, th, optAutoLength, doCrop, doSplit,
                                             halftone, optRotation, rollMm, twoColor, fitMode,
-                                            cropMarginPx, tuning, optCropMode, optPrintScope));
+                                            cropMarginPx, tuning, optCropMode, effPrintScope));
                                 } finally {
                                     pg.close();
                                 }
@@ -1772,6 +1915,8 @@ public class SharePrintActivity extends Activity {
                         synchronized (cachedImages) {
                             files = new ArrayList<>(cachedImages);
                         }
+                        int imgScope = (files.size() > 1 && autoScopeEnabled && !userPickedScope)
+                                ? BrotherRaster.SCOPE_SMART_AUTO : effPrintScope;
                         for (File f : files) {
                             Bitmap bmp = decodeBitmapExifAware(f.getAbsolutePath());
                             if (bmp == null) continue;
@@ -1780,7 +1925,7 @@ public class SharePrintActivity extends Activity {
                                         bmp, geom.devicePx, geom.printablePx, geom.rightMargin, targetRows,
                                         geom.fixedRows, dieCut, th, optAutoLength, doCrop, doSplit,
                                         halftone, optRotation, rollMm, twoColor, fitMode,
-                                        cropMarginPx, tuning, optCropMode, optPrintScope));
+                                        cropMarginPx, tuning, optCropMode, imgScope));
                             } finally {
                                 bmp.recycle();
                             }
@@ -1790,7 +1935,7 @@ public class SharePrintActivity extends Activity {
                                 sourceBitmap, geom.devicePx, geom.printablePx, geom.rightMargin, targetRows,
                                 geom.fixedRows, dieCut, th, optAutoLength, doCrop, doSplit,
                                 halftone, optRotation, rollMm, twoColor, fitMode,
-                                cropMarginPx, tuning, optCropMode, optPrintScope));
+                                cropMarginPx, tuning, optCropMode, effPrintScope));
                     }
 
                     byte[] stream = Rasterizer.encodePages(rendered, copies, model, dieCut, geom.spec,
@@ -1811,7 +1956,7 @@ public class SharePrintActivity extends Activity {
                     @Override
                     public void run() {
                         if (!UiHelper.isActivityAlive(SharePrintActivity.this)) return;
-                        printBtn.setEnabled(true);
+                        setPrintButtonEnabled(!mediaTransitionHold);
                         printBtn.setText(getString(R.string.btn_print_label));
                         if (fErr == null) {
                             if (psJobToken != null) {

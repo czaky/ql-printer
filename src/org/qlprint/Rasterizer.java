@@ -281,22 +281,43 @@ public final class Rasterizer {
         public final boolean hasLabel;
         public final boolean hasQr;
         public final boolean hasBarcode;
+        public final boolean keepPhoto;
         public final int recommendedScope;
 
         public ScopeInspection(boolean isPhoto, boolean hasLabel, boolean hasQr,
                                boolean hasBarcode, int recommendedScope) {
+            this(isPhoto, hasLabel, hasQr, hasBarcode,
+                    isPhoto && recommendedScope == BrotherRaster.SCOPE_FULL_PAGE, recommendedScope);
+        }
+
+        public ScopeInspection(boolean isPhoto, boolean hasLabel, boolean hasQr,
+                               boolean hasBarcode, boolean keepPhoto, int recommendedScope) {
             this.isPhoto = isPhoto;
             this.hasLabel = hasLabel;
             this.hasQr = hasQr;
             this.hasBarcode = hasBarcode;
+            this.keepPhoto = keepPhoto;
             this.recommendedScope = recommendedScope;
+        }
+
+        public int recommendedScopeForMedia(int printablePx, int areaRows,
+                                            boolean dieCut, boolean autoLength) {
+            boolean small = BrotherRaster.isSmallPrintMedium(printablePx, areaRows, dieCut, autoLength);
+            return BrotherRaster.recommendSmartScope(keepPhoto, hasLabel, hasQr, small);
         }
     }
 
     /** Inspects an image/page to determine available choices (Photo/Full Page, Label, QR/Barcode). */
     public static ScopeInspection inspectScopes(Bitmap src, int cropMarginPx, int cropMode) {
+        return inspectScopes(src, cropMarginPx, cropMode, 1200, 1822, true, true);
+    }
+
+    /** Media-aware scope inspection: prefers QR Code over full Label on small tapes / compact media. */
+    public static ScopeInspection inspectScopes(Bitmap src, int cropMarginPx, int cropMode,
+                                                int printablePx, int areaRows,
+                                                boolean dieCut, boolean autoLength) {
         if (src == null || src.isRecycled() || src.getWidth() < 64 || src.getHeight() < 64) {
-            return new ScopeInspection(false, false, false, false, BrotherRaster.SCOPE_FULL_PAGE);
+            return new ScopeInspection(false, false, false, false, false, BrotherRaster.SCOPE_FULL_PAGE);
         }
         PageLum pl = subsampleForLayout(src);
         boolean isPhoto = BrotherRaster.isPredominantlyPhoto(pl.lum, pl.w, pl.h);
@@ -323,10 +344,9 @@ public final class Rasterizer {
         float neuralConf = (hArr[0] != null) ? hArr[0].confidence : -1f;
         boolean keepPhoto = BrotherRaster.shouldKeepFullPhotoInSmartAuto(
                 pl.lum, pl.w, pl.h, subCand, neuralConf);
-        int rec = keepPhoto
-                ? BrotherRaster.SCOPE_FULL_PAGE
-                : (hasLabel ? BrotherRaster.SCOPE_LABELS_ONLY : BrotherRaster.SCOPE_FULL_PAGE);
-        return new ScopeInspection(isPhoto, hasLabel, hasQr, hasBarcode, rec);
+        boolean smallMedium = BrotherRaster.isSmallPrintMedium(printablePx, areaRows, dieCut, autoLength);
+        int rec = BrotherRaster.recommendSmartScope(keepPhoto, hasLabel, hasQr, smallMedium);
+        return new ScopeInspection(isPhoto, hasLabel, hasQr, hasBarcode, keepPhoto, rec);
     }
 
     /** Detects a tight crop around only the primary 2D QR/Matrix code or 1D barcode (+ quiet zone). */
@@ -967,6 +987,20 @@ public final class Rasterizer {
                         halftoneMode, rotationMode, rollMm, twoColor, fitMode, tuning));
                 return out;
             }
+            int effAreaRows = dieCut ? fixedRows : targetRows;
+            if (BrotherRaster.isSmallPrintMedium(printablePx, effAreaRows, dieCut, autoLength)
+                    && BrotherRaster.hasMatrixCode2D(pl.lum, pl.w, pl.h, 0, 0, pl.w - 1, pl.h - 1)) {
+                int[] sym = BrotherRaster.detectSymbologyOnlyCrop(pl.lum, pl.w, pl.h, true);
+                if (sym != null) {
+                    int[] symCrop = mapSubRect(sym, pl.step, src.getWidth(), src.getHeight(), Math.max(0, cropMarginPx));
+                    int effHt = (halftoneMode == BrotherRaster.HALFTONE_AUTO)
+                            ? BrotherRaster.HALFTONE_SHARP : halftoneMode;
+                    out.add(renderBitmapWithCrop(src, symCrop, null, devicePx, printablePx, rightMargin,
+                            targetRows, fixedRows, dieCut, thresholdByte, autoLength,
+                            effHt, rotationMode, rollMm, twoColor, fitMode, tuning));
+                    return out;
+                }
+            }
         }
         if (crops.size() >= 2) {
             for (int i = 0; i < crops.size(); i++) {
@@ -1338,6 +1372,20 @@ public final class Rasterizer {
                         proxyCrops.clear();
                         proxyHints.clear();
                         proxyCrops.add(null);
+                    } else if (!(nativeLbl && Math.min(ptW, ptH) <= 72f * 2.7f)) {
+                        int effAreaRows = dieCut ? fixedRows : targetRows;
+                        if (BrotherRaster.isSmallPrintMedium(printablePx, effAreaRows, dieCut, autoLength)
+                                && BrotherRaster.hasMatrixCode2D(pl.lum, pl.w, pl.h, 0, 0, pl.w - 1, pl.h - 1)) {
+                            int[] sym = BrotherRaster.detectSymbologyOnlyCrop(pl.lum, pl.w, pl.h, true);
+                            if (sym != null) {
+                                proxyCrops.clear();
+                                proxyHints.clear();
+                                proxyCrops.add(mapSubRect(sym, pl.step, pw, ph, pMargin));
+                                if (effHalftone == BrotherRaster.HALFTONE_AUTO) {
+                                    effHalftone = BrotherRaster.HALFTONE_SHARP;
+                                }
+                            }
+                        }
                     }
                 }
             }

@@ -5,6 +5,14 @@ Archived APKs are stored under `releases/QL-Printer_v<Version>_code<Build>.apk`.
 
 ---
 
+## v3.3.5 (Build 49) — 2026-12-07
+- **Prefer `QR code` First on Small Tape & Compact Print Media (`BrotherRaster` / `Rasterizer` / `SharePrintActivity`):**
+  - Added pure-Java `BrotherRaster.isSmallPrintMedium` and `BrotherRaster.recommendSmartScope` classifying narrow rolls (`<= 54 mm` / `~2.1"`), compact square/round/short die-cuts (including `~2"×2"` `58×58 mm`, `23×23`, `24×24`, `29×42`, `39×48`, `52×29`, `62×29`, `29×90`, `38×90`, `17×54`, `17×87`, `102×51`), and short fixed-length continuous cuts (`<= ~2.6"`) vs full-label media (`62 mm` / `102–103 mm` auto-length rolls, `60×86`, `62×100`, `102×152`, `103×164 mm`)
+  - When a 2D QR/matrix code is present on small media (and the input is not a natural non-label photo), `SharePrintActivity` places the `QR code` chip first (`[QR code] [Label] [Full page]`) and pre-selects `QR code` automatically, and `Rasterizer` `SCOPE_SMART_AUTO` (both bitmap & vector PDF paths) extracts the crisp `HALFTONE_SHARP` QR code instead of shrinking a large label onto a `~2"×2"` sticker
+- **Mid-Dialog Auto-Detect Media-Change Safety Cooldown (`SharePrintActivity` / `bg_btn_primary.xml`):**
+  - Added a Day/Night-aware disabled gray state to `bg_btn_primary.xml` (`@color/stroke_card`) and `setPrintButtonEnabled`
+  - When live printer auto-detect (`refreshSensorAsync` / `autoDiscoverPrintersAsync`) arrives with a different print-media geometry mid-dialog, the `Print` button immediately grays out and disables **before** updating the scope (`Label` ↔ `QR code`) and preview (`550 ms` visual beat), and remains grayed out for `~1.8 s` total (and at least `1.1 s` after the updated preview renders) to prevent accidental mis-clicks on a changing layout
+
 ## v3.3.4 (Build 48) — 2026-12-07
 - **Fix False `90°` Auto-Rotation on Upright Portrait QR/Return Screenshots & Camera Stickers (`BrotherRaster` / `Rasterizer`):**
   - Tightened `detectDistortedLabelTransform` `24×24` cell and `48×48` window ink-density caps (`dark <= 275`, `totalDark <= 820`) and added per-window normalized directional energy consensus (`normRows` vs `normCols`) so dense 2D QR codes and dashed-border edge steps no longer dilute horizontal text-line orientation variance

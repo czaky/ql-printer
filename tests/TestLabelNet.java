@@ -807,6 +807,46 @@ public class TestLabelNet {
             check("v3.3.4 real portrait QR return screenshot stays 0 deg upright (no false 90 deg rotation)", okSsRot);
         }
 
+        // 26. v3.3.5 Small tape / compact print medium detection & QR-first Smart Scope priority
+        boolean smallRollsOk = true;
+        for (int mm : new int[]{12, 29, 38, 50, 54}) {
+            int px = BrotherRaster.rollParams(mm)[1];
+            if (!BrotherRaster.isSmallPrintMedium(px, 0, false, true)) smallRollsOk = false;
+        }
+        boolean fullRollsOk = !BrotherRaster.isSmallPrintMedium(BrotherRaster.rollParams(62)[1], 0, false, true)
+                && !BrotherRaster.isSmallPrintMedium(BrotherRaster.rollParams(102)[1], 0, false, true)
+                && !BrotherRaster.isSmallPrintMedium(BrotherRaster.rollParams(103)[1], 0, false, true)
+                && BrotherRaster.isSmallPrintMedium(BrotherRaster.rollParams(62)[1], 600, false, false)
+                && !BrotherRaster.isSmallPrintMedium(BrotherRaster.rollParams(62)[1], 1181, false, false);
+        String[] smallDcIds = {"12x12", "23x23", "24x24", "58x58", "17x54", "17x87",
+                "29x42", "39x48", "52x29", "62x29", "29x90", "38x90", "102x51"};
+        boolean smallDcOk = true;
+        for (String id : smallDcIds) {
+            BrotherRaster.DieCutSpec sp = BrotherRaster.lookupDieCut(id);
+            if (!BrotherRaster.isSmallPrintMedium(sp.printablePx, sp.rows, true, true)) smallDcOk = false;
+        }
+        String[] fullDcIds = {"60x86", "62x100", "102x152", "103x164"};
+        boolean fullDcOk = true;
+        for (String id : fullDcIds) {
+            BrotherRaster.DieCutSpec sp = BrotherRaster.lookupDieCut(id);
+            if (BrotherRaster.isSmallPrintMedium(sp.printablePx, sp.rows, true, true)) fullDcOk = false;
+        }
+        check("v3.3.5 isSmallPrintMedium classifies narrow rolls, ~2x2 & compact die-cuts vs full-label media",
+                smallRollsOk && fullRollsOk && smallDcOk && fullDcOk);
+
+        BrotherRaster.DieCutSpec dc58 = BrotherRaster.lookupDieCut("58x58");
+        BrotherRaster.DieCutSpec dc103 = BrotherRaster.lookupDieCut("103x164");
+        boolean small58 = BrotherRaster.isSmallPrintMedium(dc58.printablePx, dc58.rows, true, true);
+        boolean small103 = BrotherRaster.isSmallPrintMedium(dc103.printablePx, dc103.rows, true, true);
+        boolean small29 = BrotherRaster.isSmallPrintMedium(BrotherRaster.rollParams(29)[1], 0, false, true);
+        boolean scopeOk = BrotherRaster.recommendSmartScope(false, true, true, small58) == BrotherRaster.SCOPE_BARCODE_QR_ONLY
+                && BrotherRaster.recommendSmartScope(false, true, true, small29) == BrotherRaster.SCOPE_BARCODE_QR_ONLY
+                && BrotherRaster.recommendSmartScope(false, true, true, small103) == BrotherRaster.SCOPE_LABELS_ONLY
+                && BrotherRaster.recommendSmartScope(false, true, false, small58) == BrotherRaster.SCOPE_LABELS_ONLY
+                && BrotherRaster.recommendSmartScope(true, false, true, small58) == BrotherRaster.SCOPE_FULL_PAGE;
+        check("v3.3.5 recommendSmartScope prefers QR code on small media, Label on full media, Full Photo on photos",
+                scopeOk);
+
         System.out.println(fails == 0 ? "TestLabelNet: ALL PASSED" : fails + " FAILURES");
         if (fails > 0) System.exit(1);
     }

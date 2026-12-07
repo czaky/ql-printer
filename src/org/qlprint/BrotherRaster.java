@@ -1647,6 +1647,42 @@ public final class BrotherRaster {
     public static final int SCOPE_FULL_PAGE = 3;       // Print full uncropped page or photo
 
     /**
+     * Returns true when the target print medium is a small tape or compact die-cut/fixed-length
+     * sticker (narrow rolls <= 54 mm / ~2.1" with printablePx < 650, or die-cut / fixed-length
+     * media with short side < 650 dots [~2.17"] or long side <= 780 dots [~2.60"], such as
+     * 58x58 mm ~2.3"x2.3" round, 23x23, 24x24, 29x42, 39x48, 52x29, 62x29, 29x90, 38x90, 102x51).
+     *
+     * Full-label media (62 mm & 102/103 mm continuous rolls with auto-length, and 60x86,
+     * 62x100, 102x152, 103x164 mm die-cut labels) return false.
+     */
+    public static boolean isSmallPrintMedium(int printablePx, int areaRows,
+                                             boolean dieCut, boolean autoLength) {
+        if (printablePx <= 0) return false;
+        if (printablePx < 650) return true;
+        if (dieCut || !autoLength) {
+            if (areaRows <= 0) return false;
+            int minSide = Math.min(printablePx, areaRows);
+            int maxSide = Math.max(printablePx, areaRows);
+            if (minSide < 650 || maxSide <= 780) return true;
+        }
+        return false;
+    }
+
+    /**
+     * Recommends the default print scope for Smart (Auto) mode:
+     * - Natural non-label photos (keepPhoto == true) -> SCOPE_FULL_PAGE
+     * - Small tape / compact medium with a 2D QR/matrix code -> SCOPE_BARCODE_QR_ONLY
+     * - Detected shipping/return label -> SCOPE_LABELS_ONLY
+     * - Otherwise -> SCOPE_FULL_PAGE
+     */
+    public static int recommendSmartScope(boolean keepPhoto, boolean hasLabel,
+                                          boolean hasQr, boolean smallMedium) {
+        if (keepPhoto) return SCOPE_FULL_PAGE;
+        if (smallMedium && hasQr) return SCOPE_BARCODE_QR_ONLY;
+        return hasLabel ? SCOPE_LABELS_ONLY : SCOPE_FULL_PAGE;
+    }
+
+    /**
      * Returns true when rectangle {@code [x0..x1, y0..y1]} contains a genuine 2D matrix code
      * (QR Code, UPS MaxiCode, DataMatrix, or Aztec) — verified via compact isotropic bimodal
      * checkerboard clusters whose interior rows AND columns both maintain >= 6 transitions
