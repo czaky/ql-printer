@@ -1,12 +1,11 @@
 #!/usr/bin/env python3
 """
-Bad-to-Good Transformation Test Suite:
-Feeds real "bad cases" from tmp/ql_web_dataset/bad_cases/ (skewed cardboard waybills,
-dark/flash-glare upside-down camera barcode photos, chopped-edge-fragment clutter pages,
-and sideways/stretched live Amazon print screenshots) through the ACTUAL pure-Java
-org.qlprint.QlLabelNet + org.qlprint.BrotherRaster transformation pipeline, then audits
-every transformed thermal output with the 22.5 MB YOLOv8s-Barcode GPU Teacher and renders
-a visual Before -> After montage at scratch/bad_to_good_grid.png.
+Large-Scale (~890-image) Strictly Held-Out Bad-to-Good Transformation Benchmark:
+Feeds real & synthetic "bad cases" through the ACTUAL pure-Java org.qlprint.QlLabelNet +
+org.qlprint.BrotherRaster transformation pipeline, then audits every transformed thermal output
+in GPU batches with the 22.5 MB YOLOv8s-Barcode Teacher (plus strict 0-FP audit on 100 unseen
+hard-negative invoices/tables/plain docs) and renders a visual Before -> After montage at
+scratch/bad_to_good_grid.png.
 """
 
 import json
@@ -59,22 +58,32 @@ public class BadToGoodRunner {
         int idxCase = 0;
         for (String ln : lines) {
             String[] p = ln.split("\t");
-            if (p.length < 2) continue;
-            File inFile = new File(p[0]);
-            File outFile = new File(p[1]);
+            if (p.length < 3) continue;
+            String mode = p[0]; // "pos" or "neg"
+            File inFile = new File(p[1]);
+            File outFile = new File(p[2]);
             BufferedImage src = ImageIO.read(inFile);
             if (src == null) continue;
             int w = src.getWidth(), h = src.getHeight();
             int[] lum = toLum(src);
 
+            float thr = "neg".equals(mode) ? 0.45f : 0.38f;
             long t0 = System.nanoTime();
-            List<QlLabelNet.Detection> dets = net.predict(lum, w, h, 0.38f);
+            List<QlLabelNet.Detection> dets = net.predict(lum, w, h, thr);
             long dt = System.nanoTime() - t0;
             if (idxCase >= 2) {
                 sumPredictNs += dt;
                 timedCount++;
             }
             idxCase++;
+
+            if ("neg".equals(mode)) {
+                float topConf = dets.isEmpty() ? 0f : dets.get(0).confidence;
+                report.append(String.format(Locale.US, "%s\t0,0,0,0\t%.2f\t0\t0.0\t1.00\t%d%n",
+                        inFile.getName(), topConf, dets.size()));
+                continue;
+            }
+
             int[] box;
             float conf = 0f;
             float netAngle = 0f;
@@ -133,7 +142,6 @@ public class BadToGoodRunner {
             g.drawImage(cropped, at, null);
             g.dispose();
 
-            // Neural-guided shadow/blur restoration to crisp thermal B/W
             int[] tLum = toLum(transformed);
             int[] leveled = BrotherRaster.restoreLabelLuminance(tLum, outW, outH, netIllum, netSharp);
             BufferedImage bw = new BufferedImage(outW, outH, BufferedImage.TYPE_INT_RGB);
@@ -144,8 +152,8 @@ public class BadToGoodRunner {
                 }
             }
             ImageIO.write(bw, "png", outFile);
-            report.append(String.format(Locale.US, "%s\t%d,%d,%d,%d\t%.2f\t%d\t%.1f\t%.2f%n",
-                    inFile.getName(), box[0], box[1], box[2], box[3], conf, tf.rotDeg, fineSkew, aspFix));
+            report.append(String.format(Locale.US, "%s\t%d,%d,%d,%d\t%.2f\t%d\t%.1f\t%.2f\t%d%n",
+                    inFile.getName(), box[0], box[1], box[2], box[3], conf, tf.rotDeg, fineSkew, aspFix, dets.size()));
         }
         Files.write(Paths.get(args[1]), report.toString().getBytes(StandardCharsets.UTF_8));
         if (timedCount > 0) {
@@ -157,8 +165,22 @@ public class BadToGoodRunner {
 """
 
 
+def _load_bad_train_set():
+    """Exact set of relative paths used in training (idx % 10 != 0 in sorted teacher_annotations.json)."""
+    ann_path = os.path.join(DIR_BAD, "teacher_annotations.json")
+    train_rels = set()
+    if os.path.exists(ann_path):
+        with open(ann_path, "r", encoding="utf-8") as f:
+            ann = json.load(f)
+        for idx, (rel, _) in enumerate(sorted(ann.items())):
+            if idx % 10 != 0:
+                train_rels.add(rel)
+    return train_rels
+
+
 def main():
     bc_model = YOLO(os.path.join(DIR_REF, "YOLOV8s_Barcode_Detection.pt"))
+    bad_train = _load_bad_train_set()
     work = tempfile.mkdtemp(prefix="ql_b2g_")
     try:
         cls_dir = os.path.join(work, "cls")
@@ -171,46 +193,114 @@ def main():
             "src/org/qlprint/BrotherRaster.java", "src/org/qlprint/QlLabelNet.java", src_java
         ], check=True)
 
-        # Build test list across 4 bad-case suites
-        cases = []  # (suite, in_path, out_path)
+        # (suite, mode, tags, in_path, out_path)
+        cases = []
         out_dir = os.path.join(work, "out")
+        comp_dir = os.path.join(work, "comp")
         os.makedirs(out_dir)
+        os.makedirs(comp_dir)
 
-        # Suite 1: 20 real skewed cardboard-box waybills
+        # Suite 1: ALL 187 real skewed cardboard-box waybills (tagging unseen & legacy [:20])
         w_dir = os.path.join(DIR_BAD, "skewed_waybills")
-        for fn in sorted(os.listdir(w_dir))[:20]:
-            if fn.endswith(".jpg"):
-                cases.append(("skewed_waybill", os.path.join(w_dir, fn), os.path.join(out_dir, "wb_" + fn + ".png")))
+        wb_files = sorted(fn for fn in os.listdir(w_dir) if fn.endswith(".jpg"))
+        for idx, fn in enumerate(wb_files):
+            tags = ["skewed_waybill_all"]
+            if ("skewed_waybills/" + fn) not in bad_train:
+                tags.append("skewed_waybill_unseen")
+            if idx < 20:
+                tags.append("skewed_waybill_legacy20")
+            cases.append(("skewed_waybill", "pos", tags, os.path.join(w_dir, fn), os.path.join(out_dir, f"wb_{idx:03d}.png")))
 
-        # Suite 2: 20 real dark/glare/upside-down camera barcode photos
+        # Suite 2: ALL 300 real dark/glare/upside-down camera barcode photos
         g_dir = os.path.join(DIR_BAD, "raw_camera_glare")
-        for fn in sorted(os.listdir(g_dir))[:20]:
-            if fn.endswith(".jpg"):
-                cases.append(("dark_glare_cam", os.path.join(g_dir, fn), os.path.join(out_dir, "cam_" + fn + ".png")))
+        gl_files = sorted(fn for fn in os.listdir(g_dir) if fn.endswith(".jpg"))
+        for idx, fn in enumerate(gl_files):
+            tags = ["dark_glare_cam_all"]
+            if ("raw_camera_glare/" + fn) not in bad_train:
+                tags.append("dark_glare_cam_unseen")
+            if idx < 20:
+                tags.append("dark_glare_cam_legacy20")
+            cases.append(("dark_glare_cam", "pos", tags, os.path.join(g_dir, fn), os.path.join(out_dir, f"cam_{idx:03d}.png")))
 
-        # Suite 3: 15 synthetic pages with half-chopped edge barcode distractor + complete clean shipping label
-        ship_files = sorted(f for f in os.listdir(os.path.join(ROOT, "labels_shipping")) if f.endswith(".png"))
+        # Strictly held-out validation pools (idx % 10 == 0, never seen in training!)
+        ship_all = sorted(f for f in os.listdir(os.path.join(ROOT, "labels_shipping")) if f.endswith(".png"))
+        ship_val = [f for i, f in enumerate(ship_all) if i % 10 == 0]
+        doc_all = sorted(f for f in os.listdir(os.path.join(ROOT, "extra_docs")) if f.lower().endswith((".png", ".jpg", ".jpeg")))
+        doc_val = [f for i, f in enumerate(doc_all) if i % 10 == 0]
         chop_files = sorted(f for f in os.listdir(os.path.join(DIR_BAD, "chopped_barcodes")) if f.endswith(".png"))
         rng = random.Random(42)
-        comp_dir = os.path.join(work, "comp")
-        os.makedirs(comp_dir)
-        for i in range(15):
+
+        # Suite 3: 100 unseen chopped_vs_good pages (unseen label + chopped barcode edge distractor)
+        for i in range(100):
             page = np.full((640, 480, 3), 255, dtype=np.uint8)
             frag = cv2.imread(os.path.join(DIR_BAD, "chopped_barcodes", chop_files[i % len(chop_files)]))
-            lbl = cv2.imread(os.path.join(ROOT, "labels_shipping", ship_files[(i * 7) % len(ship_files)]))
+            lbl = cv2.imread(os.path.join(ROOT, "labels_shipping", ship_val[i % len(ship_val)]))
             if frag is None or lbl is None:
                 continue
             fh, fw = frag.shape[:2]
             strip = cv2.resize(frag[fh * 3 // 4:, :fw // 2], (140, 46))
             page[0:46, 20:160] = strip
-            # Place complete label rotated 90 CCW in center
             rot_lbl = cv2.resize(np.rot90(lbl, 1), (380, 260))
             page[220:480, 50:430] = rot_lbl
-            p_in = os.path.join(comp_dir, f"chop_vs_good_{i:02d}.png")
+            p_in = os.path.join(comp_dir, f"chop_vs_good_{i:03d}.png")
             cv2.imwrite(p_in, page)
-            cases.append(("chopped_vs_good", p_in, os.path.join(out_dir, f"cg_{i:02d}.png")))
+            cases.append(("chopped_vs_good", "pos", ["chopped_vs_good_unseen"], p_in, os.path.join(out_dir, f"cg_{i:03d}.png")))
 
-        # Suite 4: Live Amazon Page 1 & Page 2 phone screenshots
+        # Suite 4: 100 unseen physically squeezed labels (70 wide 1.55..2.05x + 30 narrow 0.52..0.70x)
+        for i in range(100):
+            lbl = cv2.imread(os.path.join(ROOT, "labels_shipping", ship_val[(i + 50) % len(ship_val)]))
+            if lbl is None:
+                continue
+            lh_s, lw_s = lbl.shape[:2]
+            if lw_s > lh_s:
+                lbl = np.rot90(lbl, 3)
+                lh_s, lw_s = lbl.shape[:2]
+            true_wh = lw_s / max(1.0, lh_s)
+            sq = rng.uniform(1.55, 2.05) if (i < 70) else rng.uniform(0.52, 0.70)
+            sq_wh = true_wh * sq
+            dw = min(430, max(160, int(round(260 * sq_wh))))
+            dh = max(140, min(460, int(round(dw / sq_wh))))
+            dw = min(430, max(140, int(round(dh * sq_wh))))
+            page = np.full((640, 480, 3), 255, dtype=np.uint8)
+            sq_lbl = cv2.resize(lbl, (dw, dh), interpolation=cv2.INTER_AREA)
+            if i % 3 == 0:
+                sq_lbl = cv2.GaussianBlur(sq_lbl, (3, 3), 1.0)
+            lx, ly = (480 - dw) // 2, (640 - dh) // 2
+            page[ly:ly + dh, lx:lx + dw] = sq_lbl
+            p_in = os.path.join(comp_dir, f"squeezed_{i:03d}.png")
+            cv2.imwrite(p_in, page)
+            cases.append(("squeezed_aspect", "pos", ["squeezed_aspect_unseen"], p_in, os.path.join(out_dir, f"sq_{i:03d}.png")))
+
+        # Suite 5: 100 unseen heavy shadow + tilt (+-14 deg) + blur scans
+        for i in range(100):
+            lbl = cv2.imread(os.path.join(ROOT, "labels_shipping", ship_val[(i + 105) % len(ship_val)]))
+            if lbl is None:
+                continue
+            page = np.full((640, 480, 3), 245, dtype=np.uint8)
+            dw, dh = 320, 420
+            resized = cv2.resize(lbl, (dw, dh), interpolation=cv2.INTER_AREA)
+            ang = rng.uniform(8.0, 15.0) * (1 if i % 2 == 0 else -1)
+            M = cv2.getRotationMatrix2D((dw / 2.0, dh / 2.0), ang, 1.0)
+            rot = cv2.warpAffine(resized, M, (dw, dh), borderValue=(245, 245, 245))
+            page[110:110 + dh, 80:80 + dw] = rot
+            ramp = np.linspace(0.45, 1.0, 480, dtype=np.float32)[None, :, None]
+            page = np.clip(page.astype(np.float32) * ramp, 0, 255).astype(np.uint8)
+            if i % 2 == 0:
+                page = cv2.GaussianBlur(page, (3, 3), 1.1)
+            p_in = os.path.join(comp_dir, f"shadow_blur_{i:03d}.png")
+            cv2.imwrite(p_in, page)
+            cases.append(("shadow_blur_skew", "pos", ["shadow_blur_skew_unseen"], p_in, os.path.join(out_dir, f"sb_{i:03d}.png")))
+
+        # Suite 6: 100 unseen hard-negative documents (invoices, tables, plain text -> expect 0 detections!)
+        for i in range(100):
+            doc = cv2.imread(os.path.join(ROOT, "extra_docs", doc_val[i % len(doc_val)]))
+            if doc is None:
+                continue
+            p_in = os.path.join(comp_dir, f"hard_neg_{i:03d}.png")
+            cv2.imwrite(p_in, cv2.resize(doc, (480, 640), interpolation=cv2.INTER_AREA))
+            cases.append(("hard_negatives", "neg", ["hard_negatives_unseen"], p_in, os.path.join(out_dir, f"neg_{i:03d}.png")))
+
+        # Suite 7: Live Amazon Page 1 & Page 2 phone screenshots (2 live Pixel 10 Pro captures)
         for tag, p_scr, y0 in [
             ("amazon_p1", "/home/a/.gemini/antigravity-cli/brain/2007aba7-b04e-4056-a71f-ee7f4d01e622/scratch/current_phone_screen.png", 652),
             ("amazon_p2", "/home/a/.gemini/antigravity-cli/brain/2007aba7-b04e-4056-a71f-ee7f4d01e622/scratch/amazon_page2_preview.png", 678),
@@ -218,28 +308,13 @@ def main():
             if os.path.exists(p_scr):
                 crop_in = os.path.join(comp_dir, f"{tag}.png")
                 Image.open(p_scr).convert("RGB").crop((96, y0, 96 + 1088, y0 + 1758)).save(crop_in)
-                cases.append(("live_amazon", crop_in, os.path.join(out_dir, f"{tag}_out.png")))
-
-        # Suite 5: 15 aspect-squeezed landscape/narrow shipping labels (+ mild blur/shadow)
-        for i in range(15):
-            lbl = cv2.imread(os.path.join(ROOT, "labels_shipping", ship_files[(i * 11 + 3) % len(ship_files)]))
-            if lbl is None:
-                continue
-            page = np.full((640, 480, 3), 255, dtype=np.uint8)
-            # Squeeze upright portrait label into wide landscape box (1.75x aspect distortion!)
-            sq_lbl = cv2.resize(lbl, (420, 260), interpolation=cv2.INTER_AREA)
-            if i % 3 == 0:
-                sq_lbl = cv2.GaussianBlur(sq_lbl, (3, 3), 1.0)
-            page[170:430, 30:450] = sq_lbl
-            p_in = os.path.join(comp_dir, f"squeezed_{i:02d}.png")
-            cv2.imwrite(p_in, page)
-            cases.append(("squeezed_aspect", p_in, os.path.join(out_dir, f"sq_{i:02d}.png")))
+                cases.append(("live_amazon_phone", "pos", ["live_amazon_phone"], crop_in, os.path.join(out_dir, f"{tag}_out.png")))
 
         pairs_txt = os.path.join(work, "pairs.txt")
         rep_txt = os.path.join(work, "report.txt")
         with open(pairs_txt, "w", encoding="utf-8") as f:
-            for _, inp, outp in cases:
-                f.write(f"{inp}\t{outp}\n")
+            for _, mode, _, inp, outp in cases:
+                f.write(f"{mode}\t{inp}\t{outp}\n")
 
         subprocess.run([
             "java", "-Djava.awt.headless=true", "-cp", cls_dir,
@@ -247,30 +322,54 @@ def main():
         ], check=True)
 
         rep_lines = open(rep_txt, encoding="utf-8").read().splitlines()
+
+        # Batch YOLOv8s-Barcode GPU audit for all positive transformed outputs (chunks of 32)
+        pos_indices = [i for i, c in enumerate(cases) if c[1] == "pos"]
+        bc_scores = {}
+        for start in range(0, len(pos_indices), 32):
+            batch_idx = pos_indices[start:start + 32]
+            batch_paths = [cases[i][4] for i in batch_idx]
+            results = bc_model.predict(batch_paths, imgsz=640, conf=0.35, device=0, verbose=False)
+            for ci, res in zip(batch_idx, results):
+                n_bc = len(res.boxes) if res.boxes is not None else 0
+                bc_scores[ci] = float(res.boxes.conf.max().item()) if n_bc > 0 else 0.0
+
         stats = {}
         montage_pairs = []
-        for (suite, inp, outp), rln in zip(cases, rep_lines):
+        for idx, ((suite, mode, tags, inp, outp), rln) in enumerate(zip(cases, rep_lines)):
             parts = rln.split("\t")
             conf = float(parts[2])
             skew = float(parts[4])
-            asp_fix = float(parts[5]) if len(parts) > 5 else 1.0
-            # Verify transformed output with YOLOv8s-Barcode GPU Teacher!
-            res = bc_model.predict(outp, imgsz=640, conf=0.35, device=0, verbose=False)[0]
-            n_bc = len(res.boxes) if res.boxes is not None else 0
-            max_bc = float(res.boxes.conf.max().item()) if n_bc > 0 else 0.0
-            ok = (n_bc > 0 and max_bc >= 0.45)
-            st = stats.setdefault(suite, [0, 0])
-            st[1] += 1
-            if ok:
-                st[0] += 1
-            if len([m for m in montage_pairs if m[0] == suite]) < 2:
-                montage_pairs.append((suite, inp, outp, f"conf={conf:.2f} skew={skew:+.1f} asp={asp_fix:.2f}x | TeacherBC={max_bc:.2f}"))
+            asp_fix = float(parts[5])
+            n_det = int(parts[6])
+            if mode == "neg":
+                ok = (n_det == 0)
+                cap_tail = f"dets={n_det}"
+            else:
+                max_bc = bc_scores.get(idx, 0.0)
+                ok = (max_bc >= 0.45)
+                cap_tail = f"TeacherBC={max_bc:.2f}"
+            for tg in tags:
+                st = stats.setdefault(tg, [0, 0])
+                st[1] += 1
+                if ok:
+                    st[0] += 1
+            if mode == "pos" and len([m for m in montage_pairs if m[0] == suite]) < 2:
+                montage_pairs.append((suite, inp, outp, f"conf={conf:.2f} skew={skew:+.1f} asp={asp_fix:.2f}x | {cap_tail}"))
 
-        print("=== Bad-to-Good Transformation Results (Audited by YOLOv8s-Barcode Teacher) ===")
-        for suite, (ok, tot) in stats.items():
-            print(f"  {suite:18s}: {ok:2d}/{tot:2d} ({100.0 * ok / max(1, tot):.1f}%) transformed into Teacher-verified thermal labels")
+        print(f"=== Large-Scale Bad-to-Good Results ({len(cases)} total cases, Audited by YOLOv8s-Barcode Teacher) ===")
+        order = [
+            "skewed_waybill_unseen", "skewed_waybill_all", "skewed_waybill_legacy20",
+            "dark_glare_cam_unseen", "dark_glare_cam_all", "dark_glare_cam_legacy20",
+            "chopped_vs_good_unseen", "squeezed_aspect_unseen", "shadow_blur_skew_unseen",
+            "hard_negatives_unseen", "live_amazon_phone",
+        ]
+        for tg in order:
+            if tg in stats:
+                ok, tot = stats[tg]
+                unit = "true-negative (0 FP)" if "negatives" in tg else "Teacher-verified thermal labels"
+                print(f"  {tg:25s}: {ok:3d}/{tot:3d} ({100.0 * ok / max(1, tot):5.1f}%) {unit}")
 
-        # Render Before -> After visual verification montage
         rows = len(montage_pairs)
         cell_w, cell_h = 340, 340
         grid = Image.new("RGB", (cell_w * 2 + 40, rows * (cell_h + 36) + 20), (242, 242, 242))

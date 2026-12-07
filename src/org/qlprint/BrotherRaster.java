@@ -552,7 +552,7 @@ public final class BrotherRaster {
             if (hasGeomDistort && geomFix >= 0.42f && geomFix <= 2.35f) {
                 return new AutoLayoutTransform(rot, true, true, geomFix);
             }
-            if (Math.abs(neuralAspectFix - 1.0f) >= 0.24f
+            if ((neuralAspectFix >= 1.18f || neuralAspectFix <= 0.84f)
                     && neuralAspectFix >= 0.45f && neuralAspectFix <= 2.30f) {
                 return new AutoLayoutTransform(rot, true, true, neuralAspectFix);
             }
@@ -566,6 +566,10 @@ public final class BrotherRaster {
             float geomFix = (rot == 90 || rot == 270) ? (1.0f / rawGeomFix) : rawGeomFix;
             if (hasGeomDistort && geomFix >= 0.42f && geomFix <= 2.35f) {
                 return new AutoLayoutTransform(rot, true, true, geomFix);
+            }
+            if ((neuralAspectFix >= 1.18f || neuralAspectFix <= 0.84f)
+                    && neuralAspectFix >= 0.45f && neuralAspectFix <= 2.30f) {
+                return new AutoLayoutTransform(rot, true, true, neuralAspectFix);
             }
             return new AutoLayoutTransform(rot, false, false, 1.0f);
         }
@@ -656,7 +660,7 @@ public final class BrotherRaster {
             if (hasGeomDistort && geomFix >= 0.42f && geomFix <= 2.35f) {
                 return new AutoLayoutTransform(rot, true, true, geomFix);
             }
-            if (Math.abs(neuralAspectFix - 1.0f) >= 0.24f
+            if ((neuralAspectFix >= 1.18f || neuralAspectFix <= 0.84f)
                     && neuralAspectFix >= 0.45f && neuralAspectFix <= 2.30f) {
                 return new AutoLayoutTransform(rot, true, true, neuralAspectFix);
             }
@@ -689,8 +693,8 @@ public final class BrotherRaster {
         boolean classicStretch = (p60 < 0.92f && corr > 1.22f && restored >= 1.02f && restored <= 2.10f)
                 || (p60 > 2.05f && corr < 0.82f && restored >= 1.02f && restored <= 1.95f);
         boolean landscapeSquash = textHorizontal && p60 < 0.90f && glyphFix >= 1.25f;
-        boolean neuralCorroborated = (p60 < 1.02f && neuralAspectFix >= 1.25f)
-                || (p60 > 1.88f && neuralAspectFix <= 0.80f);
+        boolean neuralCorroborated = (p60 < 1.08f && neuralAspectFix >= 1.18f)
+                || (p60 > 1.80f && neuralAspectFix <= 0.84f);
         if (classicStretch || landscapeSquash || neuralCorroborated) {
             float fusedFix = glyphFix;
             if ((glyphFix > 1.0f && neuralAspectFix > 1.08f)
@@ -2128,7 +2132,8 @@ public final class BrotherRaster {
         if (bCnt >= 16) {
             java.util.Arrays.sort(borderSample, 0, bCnt);
             borderMed = borderSample[bCnt / 2];
-            if (borderMed < 185) {
+            int borderP85 = borderSample[(bCnt * 85) / 100];
+            if (borderMed < 185 && borderP85 < 208) {
                 int[] inHist = new int[256];
                 int inTot = 0;
                 int ixStep = Math.max(1, (cx1 - cx0) / 32);
@@ -2173,8 +2178,10 @@ public final class BrotherRaster {
                                 if (x > bl1) bl1 = x;
                             }
                         }
-                        if (bl1 > bl0 + 24) {
-                            return enforceBarcodeQuietZoneUnion(lum, w, h, new int[]{bl0, bt0, bl1, bt1});
+                        if (bl1 > bl0 + 24
+                                && (bl1 - bl0 + 1) * 100 >= (cx1 - cx0 + 1) * 75
+                                && (bt1 - bt0 + 1) * 100 >= (cy1 - cy0 + 1) * 75) {
+                            return new int[]{bl0, bt0, bl1, bt1};
                         }
                     }
                 }
@@ -2284,8 +2291,8 @@ public final class BrotherRaster {
             outBox = new int[]{bx0, by0, bx1, by1};
         }
 
-        // 2c. Mandatory barcode & quiet-zone conservation union ("never silently clip a barcode")
-        return enforceBarcodeQuietZoneUnion(lum, w, h, outBox);
+        // 2c. Mandatory barcode & quiet-zone conservation union on paper pages ("never silently clip a barcode")
+        return (borderMed >= 185) ? enforceBarcodeQuietZoneUnion(lum, w, h, outBox) : outBox;
     }
 
     /**
@@ -4204,18 +4211,39 @@ public final class BrotherRaster {
                                               float illuminationNeed, float sharpenNeed) {
         if (lum == null || w <= 0 || h <= 0 || lum.length < w * h) return lum;
         int total = w * h;
-        int[] work;
-        if (w >= 96 && h >= 96 && illuminationNeed >= 0.55f) {
+        int rawP90 = 255;
+        boolean crispDigitalPdf = false;
+        if (illuminationNeed >= 0.55f || sharpenNeed >= 0.42f) {
             int[] hist = new int[256];
             int step = Math.max(1, total / 4096);
             long cnt = 0;
+            long bimodalCnt = 0;
+            long inkCnt = 0;
+            long midGrayCnt = 0;
             for (int i = 0; i < total; i += step) {
                 int v = lum[i];
-                hist[v < 0 ? 0 : (v > 255 ? 255 : v)]++;
+                if (v < 0) v = 0;
+                else if (v > 255) v = 255;
+                hist[v]++;
                 cnt++;
+                if (v <= 28 || v >= 245) bimodalCnt++;
+                if (v < 245) {
+                    inkCnt++;
+                    if (v >= 35 && v <= 220) midGrayCnt++;
+                }
             }
-            int p90 = percentileFromHist(hist, cnt, 90);
-            work = (p90 < 245) ? normalizeShadowSauvola(lum, w, h) : autoLevelPaper(lum, w, h);
+            rawP90 = percentileFromHist(hist, cnt, 90);
+            crispDigitalPdf = (rawP90 >= 248)
+                    && (bimodalCnt * 100L >= cnt * 82L)
+                    && (inkCnt == 0 || midGrayCnt * 100L < inkCnt * 22L);
+        }
+        if (crispDigitalPdf) {
+            return autoLevelPaper(lum, w, h);
+        }
+
+        int[] work;
+        if (w >= 96 && h >= 96 && illuminationNeed >= 0.50f) {
+            work = normalizeShadowSauvola(lum, w, h);
         } else {
             work = autoLevelPaper(lum, w, h);
         }

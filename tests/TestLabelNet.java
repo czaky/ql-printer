@@ -85,10 +85,10 @@ public class TestLabelNet {
     public static void main(String[] args) throws Exception {
         Random rnd = new Random(12345L);
 
-        // 1. Model file size & INT8 load check (QLN4: ~845 KB)
+        // 1. Model file size & INT8 load check (QLN5: ~4.8 MiB, < 10 MB)
         File modelFile = new File("res/raw/ql_label_net.bin");
-        check("Embedded QLN4 Mixed INT8-H model exists & 700..1000 KB (" + modelFile.length() + " bytes)",
-                modelFile.exists() && modelFile.length() > 700000 && modelFile.length() < 1000000);
+        check("Embedded QLN5 Mixed INT8-H model exists & 2..10 MB (" + modelFile.length() + " bytes)",
+                modelFile.exists() && modelFile.length() > 2000000 && modelFile.length() < 10000000);
         QlLabelNet net;
         try (FileInputStream fis = new FileInputStream(modelFile)) {
             net = QlLabelNet.load(fis);
@@ -282,7 +282,7 @@ public class TestLabelNet {
                         d.x0, d.y0, d.x1, d.y1, Arrays.toString(snap), d.confidence, d.rot90Prob, d.angleDeg, ms);
             }
             check("Live Amazon Page 1: QlLabelNet + edge snap matches exact UPS box & rot90=true", okP1);
-            check("QlLabelNet QLN4 inference latency < 850 ms (" + String.format(Locale.US, "%.1f ms", ms) + ")", ms < 850.0);
+            check("QlLabelNet QLN5 inference latency < 1000 ms (" + String.format(Locale.US, "%.1f ms", ms) + ")", ms < 1000.0);
         }
 
         File realP2 = new File("/home/a/.gemini/antigravity-cli/brain/2007aba7-b04e-4056-a71f-ee7f4d01e622/scratch/amazon_page2_preview.png");
@@ -533,6 +533,29 @@ public class TestLabelNet {
         check("QLN4 restoreLabelLuminance: shadowed + blurred barcode restored cleanly (quietZone="
                 + restored[20 * 480 + 420] + ")",
                 resWhiteOk && resBarOk);
+
+        // 18. QLN5 Bimodal Digital-PDF Gate: crisp vector PDF untouched; blurred barcode on white page sharpened
+        int[] crispLum = toLum(shadowLbl);
+        int[] crispExpected = BrotherRaster.autoLevelPaper(crispLum, 480, 320);
+        int[] crispRestored = BrotherRaster.restoreLabelLuminance(crispLum, 480, 320, 0.90f, 0.90f);
+        check("QLN5 restoreLabelLuminance: crisp bimodal vector PDF bypasses Sauvola & unsharp",
+                Arrays.equals(crispExpected, crispRestored));
+
+        int[] blurWhiteLum = new int[480 * 320];
+        System.arraycopy(crispLum, 0, blurWhiteLum, 0, crispLum.length);
+        for (int y = 1; y < 319; y++) {
+            for (int x = 1; x < 479; x++) {
+                blurWhiteLum[y * 480 + x] = (crispLum[y * 480 + x - 1]
+                        + 2 * crispLum[y * 480 + x] + crispLum[y * 480 + x + 1]) / 4;
+            }
+        }
+        int[] blurWhiteAuto = BrotherRaster.autoLevelPaper(blurWhiteLum, 480, 320);
+        int[] blurWhiteRestored = BrotherRaster.restoreLabelLuminance(blurWhiteLum, 480, 320, 0.10f, 0.85f);
+        boolean blurWhiteSharpened = !Arrays.equals(blurWhiteAuto, blurWhiteRestored);
+        boolean blurWhiteQuietOk = blurWhiteRestored[20 * 480 + 420] == 255;
+        boolean blurWhiteBarOk = BrotherRaster.hasBarcode1D(blurWhiteRestored, 480, 320, 20, 60, 460, 260);
+        check("QLN5 restoreLabelLuminance: blurred barcode on white page sharpened without ringing",
+                blurWhiteSharpened && blurWhiteQuietOk && blurWhiteBarOk);
 
         System.out.println(fails == 0 ? "TestLabelNet: ALL PASSED" : fails + " FAILURES");
         if (fails > 0) System.exit(1);
