@@ -85,9 +85,9 @@ public class TestLabelNet {
     public static void main(String[] args) throws Exception {
         Random rnd = new Random(12345L);
 
-        // 1. Model file size & INT8 load check (QLN7: ~5.0-5.5 MB, 1.5..10 MB)
+        // 1. Model file size & INT8 load check (QLN8: ~2.4-3.0 MB, 1.5..10 MB)
         File modelFile = new File("res/raw/ql_label_net.bin");
-        check("Embedded QLN7 Flat-NHWC Mixed INT8-H model exists & 1.5..10 MB (" + modelFile.length() + " bytes)",
+        check("Embedded QLN8 Flat-NHWC ART-SDOT INT8 model exists & 1.5..10 MB (" + modelFile.length() + " bytes)",
                 modelFile.exists() && modelFile.length() > 1500000 && modelFile.length() < 10000000);
         QlLabelNet net;
         try (FileInputStream fis = new FileInputStream(modelFile)) {

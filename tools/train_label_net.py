@@ -1,26 +1,29 @@
 #!/usr/bin/env python3
 """
-QLN7 (v3.1) Full Pretrained MobileNetV3-Large + 288x288 Haar Wavelet (HWD) + RepVGG-PAN +
-Normalized QFL/GFLv2 + Power-Spaced DFL + +12% Decoupled AABB/Quad/9x9 UVDoc Mesh QAT Trainer.
+QLN8 (v3.2) Portrait 224x320x4 ART-SDOT INT8 + Importance-Pruned MobileNetV3-Large + 96-ch RepVGG-PAN +
+Direct 6-ch QFL/IoU Head + Stage B +12% Decoupled AABB/Quad/3x3 Quadratic Mesh QAT Trainer.
 
-Stage A (288x288x8 -> 36x36x66):
-  Lossless 2x2 Haar Wavelet Downsampling (HWD on ch0 & ch4 -> 144x144x8 -> 1x1x16) fused into
-  stem + ALL 15 pretrained ImageNet-1K V2 MobileNetV3-Large blocks (features[1..15], c2..c5) +
-  lat5 (160->128) + RepVGG-folded Bi-directional Lite-PAN neck -> P3 36x36x128 +
-  FP32 Power-Spaced (gamma=1.5) 16-bin DFL + Normalized QFL + GFLv2 Top-4 Quality Head.
+Stage A (224x320x4 portrait / auto-transposed landscape -> 28x40x6):
+  Fast integer 4-ch features ([ink, |dCol|, |dRow|, rawLum]) + lossless 2x2 Haar Wavelet Downsampling
+  (112x160x16) -> 1x1x16 ReLU stem + 15-block pretrained ImageNet-1K V2 MobileNetV3-Large (no SE in
+  early stride-8 blocks b3..b5, top-320 BN-importance-pruned C4/C5 blocks b10..b14) +
+  96-ch RepVGG-folded Lite-PAN (lat5/lat4/pan4/lat3/pan3, ReLU) -> P3 28x40x96 ->
+  direct 6-ch FP32 QFL+IoU head (2 IoU-aware class logits + 4 sigmoid LTRB distances).
+  All quantized 1x1 pointwise layers use dynamic per-pixel symmetric INT8 activation STE QAT to match
+  Java QlLabelNet's native byte[] ART ARMv8.2 SDOT path.
 
-Stage B (160x160x8, +12% Context Padding -> 363 FP32 logits):
+Stage B (160x160x8, +12% Context Padding -> 219 FP32 logits):
   Pretrained ImageNet-1K MobileNetV3-Small backbone (features[0..12]) + spatial-preserving
-  5x5x64 NHWC -> 384 -> 363 FP32 head predicting:
+  5x5x64 NHWC -> 384 -> 219 FP32 head predicting:
     [0] roiValid,
     [1..64] 4x16-bin uniform DFL tight AABB (bx0, by0, bx1, by1) over [-0.06..1.06],
     [65..192] 8x16-bin uniform DFL 4-corner quad (TL, TR, BR, BL) masked on exact-geom only,
     [193..196] 4-class orientation softmax (0/90/180/270 deg CW),
     [197] fine skew residual angleDeg = 25 * tanh(z),
     [198] logAspectFix, [199] illuminationNeed, [200] sharpenNeed,
-    [201..362] 9x9 residual backward mesh displacement (du, dv) = 0.12 * tanh(z).
+    [201..218] 3x3 quadratic residual backward mesh displacement (du, dv) = 0.12 * tanh(z) (18 DoF).
 
-Exports self-describing QLN7 flat-NHWC Mixed INT8-H binary (~5.0-5.5 MB, quant_se for mid_ch>=240)
+Exports self-describing QLN8 flat-NHWC Mixed INT8 binary (~2.4-2.8 MB)
 to res/raw/ql_label_net.bin, bit-compatible with org.qlprint.QlLabelNet.load().
 """
 
@@ -42,26 +45,27 @@ import torch.nn.functional as F
 from torch.utils.data import IterableDataset, DataLoader
 import torchvision
 
-MAGIC_V7 = 0x514C4E37
-STAGE_A_IN = 288
+MAGIC_V8 = 0x514C4E38
+STAGE_A_W = 224
+STAGE_A_H = 320
+STAGE_A_CH = 4
+GRID_W = 28
+GRID_H = 40
 STAGE_B_IN = 160
 IN_CH = 8
-GRID = 36
 DFL_BINS = 16
+MESH_CTRL = 3
 MESH_N = 9
-STAGE_B_OUT = 363
+STAGE_B_OUT = 219
 
 ACT_NONE = 0
 ACT_RELU = 1
 ACT_HSWISH = 2
 
-# Power-spaced [0..1] DFL bin positions (gamma = 1.5)
-DFL_POS_NP = np.array([(b / 15.0) ** 1.5 for b in range(DFL_BINS)], dtype=np.float32)
-
-# Precomputed 36x36 grid centers for vectorized Stage-A target encoding
+# Precomputed 40x28 grid centers for vectorized Stage-A target encoding
 _GY, _GX = np.meshgrid(
-    (np.arange(GRID, dtype=np.float32) + 0.5) / GRID,
-    (np.arange(GRID, dtype=np.float32) + 0.5) / GRID,
+    (np.arange(GRID_H, dtype=np.float32) + 0.5) / GRID_H,
+    (np.arange(GRID_W, dtype=np.float32) + 0.5) / GRID_W,
     indexing="ij",
 )
 
@@ -69,6 +73,13 @@ _GY, _GX = np.meshgrid(
 _MESH_V, _MESH_U = np.meshgrid(
     np.linspace(0.0, 1.0, MESH_N, dtype=np.float32),
     np.linspace(0.0, 1.0, MESH_N, dtype=np.float32),
+    indexing="ij",
+)
+
+# Precomputed 3x3 control grid in [0..1] for quadratic residual mesh
+_CTRL_V, _CTRL_U = np.meshgrid(
+    np.linspace(0.0, 1.0, MESH_CTRL, dtype=np.float32),
+    np.linspace(0.0, 1.0, MESH_CTRL, dtype=np.float32),
     indexing="ij",
 )
 
@@ -139,7 +150,71 @@ def _hist_pct(hist: np.ndarray, total: int, pct: int) -> int:
     return min(255, idx)
 
 
-def extract_features_exact(lum: np.ndarray, out_size: int = STAGE_A_IN) -> np.ndarray:
+def extract_features_stage_a(lum: np.ndarray) -> np.ndarray:
+    """Extracts 4 x 320 x 224 float32 NCHW features matching Java QlLabelNet.extractFeaturesStageA."""
+    h, w = lum.shape
+    flat = lum.reshape(-1)
+    total_px = h * w
+    h_step = max(1, total_px // 8192)
+    sample = flat[::h_step]
+    hist = np.bincount(sample, minlength=256)
+    h_count = int(sample.size)
+    p02 = _hist_pct(hist, h_count, 2)
+    p90 = _hist_pct(hist, h_count, 90)
+    white_pt = max(160, p90 - 4)
+    black_pt = min(110, p02 + 4) if (p90 - p02 >= 50) else 0
+    span = max(40, white_pt - black_pt)
+
+    v = np.clip(((lum.astype(np.int32) - black_pt) * 255) // span, 0, 255)
+    vr = np.empty_like(v)
+    vr[:, :-1] = v[:, 1:]
+    vr[:, -1] = v[:, -1]
+    vd = np.empty_like(v)
+    vd[:-1, :] = v[1:, :]
+    vd[-1, :] = v[-1, :]
+    gx = np.abs(v - vr)
+    gy = np.abs(v - vd)
+    ink = 255 - v
+
+    # Fast exact vectorized integral-image path when sy == 1 and sx == 1 for every cell (h < 1280, w < 896)
+    y0s = (np.arange(STAGE_A_H, dtype=np.int32) * h) // STAGE_A_H
+    y1s = np.minimum(h, np.maximum(y0s + 1, ((np.arange(STAGE_A_H, dtype=np.int32) + 1) * h) // STAGE_A_H))
+    x0s = (np.arange(STAGE_A_W, dtype=np.int32) * w) // STAGE_A_W
+    x1s = np.minimum(w, np.maximum(x0s + 1, ((np.arange(STAGE_A_W, dtype=np.int32) + 1) * w) // STAGE_A_W))
+    if int((y1s - y0s).max()) < 4 and int((x1s - x0s).max()) < 4:
+        def _box_mean(arr_i32):
+            cs = np.zeros((h + 1, w + 1), dtype=np.int64)
+            cs[1:, 1:] = np.cumsum(np.cumsum(arr_i32, axis=0), axis=1)
+            s = cs[y1s[:, None], x1s[None, :]] - cs[y0s[:, None], x1s[None, :]] \
+                - cs[y1s[:, None], x0s[None, :]] + cs[y0s[:, None], x0s[None, :]]
+            cnt = (y1s - y0s)[:, None] * (x1s - x0s)[None, :]
+            return s.astype(np.float32) / np.maximum(1, cnt).astype(np.float32)
+
+        feat = np.empty((STAGE_A_CH, STAGE_A_H, STAGE_A_W), dtype=np.float32)
+        feat[0] = _box_mean(ink) * (1.0 / 255.0)
+        feat[1] = np.minimum(1.0, _box_mean(gx) * (2.5 / 255.0))
+        feat[2] = np.minimum(1.0, _box_mean(gy) * (2.5 / 255.0))
+        feat[3] = _box_mean(lum.astype(np.int32)) * (1.0 / 255.0)
+        return feat
+
+    feat = np.zeros((STAGE_A_CH, STAGE_A_H, STAGE_A_W), dtype=np.float32)
+    raw_i32 = lum.astype(np.int32)
+    for r in range(STAGE_A_H):
+        y0, y1 = int(y0s[r]), int(y1s[r])
+        sy = max(1, (y1 - y0) // 4)
+        ys = slice(y0, y1, sy)
+        for c in range(STAGE_A_W):
+            x0, x1 = int(x0s[c]), int(x1s[c])
+            sx = max(1, (x1 - x0) // 4)
+            xs = slice(x0, x1, sx)
+            feat[0, r, c] = float(ink[ys, xs].mean()) * (1.0 / 255.0)
+            feat[1, r, c] = min(1.0, float(gx[ys, xs].mean()) * (2.5 / 255.0))
+            feat[2, r, c] = min(1.0, float(gy[ys, xs].mean()) * (2.5 / 255.0))
+            feat[3, r, c] = float(raw_i32[ys, xs].mean()) * (1.0 / 255.0)
+    return feat
+
+
+def extract_features_exact(lum: np.ndarray, out_size: int = STAGE_B_IN) -> np.ndarray:
     """Extracts 8 x out_size x out_size float32 NCHW features matching Java QlLabelNet."""
     h, w = lum.shape
     flat = lum.reshape(-1)
@@ -467,8 +542,8 @@ def generate_page_raw(rng: random.Random, pools, is_val: bool):
     bad_pool = pools.get("bad_annotated", ([], []))[1 if is_val else 0]
     chopped_pool = pools.get("chopped", ([], []))[0]
 
-    # 12% real Teacher-distilled bad cases (axis-aligned AABB only -> has_exact_geom = 0.0)
-    if bad_pool and rng.random() < 0.12:
+    # 14% real Teacher-distilled bad cases (axis-aligned AABB only -> has_exact_geom = 0.0)
+    if bad_pool and rng.random() < 0.14:
         im_r, (bx0, by0, bx1, by1, kind) = bad_pool[rng.randrange(len(bad_pool))]
         page = im_r.copy()
         if rng.random() < 0.5:
@@ -483,10 +558,10 @@ def generate_page_raw(rng: random.Random, pools, is_val: bool):
         return page, [(bx0, by0, bx1, by1, kind, orient_cls, 0.0, 0.90, 0.25,
                        _rect_quad(bx0, by0, bx1, by1), 0.0, 0.0, None)]
 
-    # 24% synthetic dark-cardboard / poly-mailer / camera pages:
-    #   ~22% curved cylindrical poly-mailer + specular tape glare (exact 9x9 backward mesh)
-    #   ~64% 3D keystone perspective + ~14% affine skew
-    if rng.random() < 0.24:
+    # ~14% synthetic dark-cardboard / poly-mailer / camera pages (0.163 * 0.86 = 14% overall):
+    #   ~28% curved cylindrical poly-mailer + specular tape glare (exact 9x9 backward mesh)
+    #   ~58% 3D keystone perspective + ~14% affine skew
+    if rng.random() < 0.163:
         landscape = rng.random() < 0.45
         pw, ph = (864, 576) if landscape else (576, 864)
         bg_lum = rng.randint(35, 165)
@@ -513,7 +588,7 @@ def generate_page_raw(rng: random.Random, pools, is_val: bool):
         ordered = None
         mesh_norm = None
         gt_ang_deg = 0.0
-        if geom_r < 0.22:
+        if geom_r < 0.28:
             # Curved poly-mailer / cylindrical arc surface warp with exact 9x9 backward (u, v) mesh
             cx = rng.uniform(cw * 0.56 + 24, pw - cw * 0.56 - 24)
             cy = rng.uniform(ch * 0.56 + 24, ph - ch * 0.56 - 24)
@@ -942,16 +1017,16 @@ def generate_page_raw(rng: random.Random, pools, is_val: bool):
     return page, norm_boxes
 
 
-# ---- Vectorized Stage-A Target Encoder (32x32, QFL binary class mask + LTRB) ----
+# ---- Vectorized Stage-A Target Encoder (40x28 portrait, QFL binary class mask + LTRB) ----
 
 def encode_targets_stage_a(boxes):
-    cls_bin = np.zeros((2, GRID, GRID), dtype=np.float32)
-    pos_m = np.zeros((GRID, GRID), dtype=np.float32)
-    box_t = np.zeros((4, GRID, GRID), dtype=np.float32)
+    cls_bin = np.zeros((2, GRID_H, GRID_W), dtype=np.float32)
+    pos_m = np.zeros((GRID_H, GRID_W), dtype=np.float32)
+    box_t = np.zeros((4, GRID_H, GRID_W), dtype=np.float32)
     if not boxes:
         return cls_bin, pos_m, box_t
 
-    best_area = np.full((GRID, GRID), 1e9, dtype=np.float32)
+    best_area = np.full((GRID_H, GRID_W), 1e9, dtype=np.float32)
     for b in boxes:
         x0, y0, x1, y1, kind = b[0], b[1], b[2], b[3], int(b[4])
         bw = max(1e-4, x1 - x0)
@@ -995,7 +1070,11 @@ class StageADataset(IterableDataset):
         rng = random.Random(self.seed + wid * 100003 + int(time.time() * 1000) % 99991)
         while True:
             page, boxes = generate_page_raw(rng, self.pools, is_val=False)
-            feat = extract_features_exact(page, STAGE_A_IN)
+            # Portrait-canonical auto-transpose for landscape pages (matches Java QlLabelNet)
+            if page.shape[1] > page.shape[0]:
+                page = page.T.copy()
+                boxes = [(b[1], b[0], b[3], b[2], b[4]) for b in boxes]
+            feat = extract_features_stage_a(page)
             cls_bin, pos_m, box_t = encode_targets_stage_a(boxes)
             yield (
                 torch.from_numpy(feat),
@@ -1006,7 +1085,7 @@ class StageADataset(IterableDataset):
 
 
 class StageBCropDataset(IterableDataset):
-    """Generates 160x160x8 +12%-padded crop-zoom ROIs (78% jittered positives with AABB + masked quad/9x9 mesh, 22% hard negatives)."""
+    """Generates 160x160x8 +12%-padded crop-zoom ROIs (78% jittered positives with AABB + masked quad/3x3 quadratic mesh, 22% hard negatives)."""
     def __init__(self, pools, seed: int = 9091):
         super().__init__()
         self.pools = pools
@@ -1062,12 +1141,14 @@ class StageBCropDataset(IterableDataset):
                     mesh_rel[:, :, 0] = (mesh_norm[:, :, 0] * pw - zx0) / zw
                     mesh_rel[:, :, 1] = (mesh_norm[:, :, 1] * ph - zy0) / zh
                     base_grid = _homography_grid_9x9(q_rel)
-                    mesh_res = np.clip(mesh_rel - base_grid, -0.12, 0.12).reshape(-1)
+                    mesh_res_9 = np.clip(mesh_rel - base_grid, -0.12, 0.12)
+                    # Exact 3x3 control points at u, v in {0.0, 0.5, 1.0} (indices 0, 4, 8)
+                    mesh_res = mesh_res_9[0::4, 0::4, :].reshape(-1).astype(np.float32)
                 else:
-                    mesh_res = np.zeros((MESH_N * MESH_N * 2,), dtype=np.float32)
-                # tgt (181 floats):
+                    mesh_res = np.zeros((MESH_CTRL * MESH_CTRL * 2,), dtype=np.float32)
+                # tgt (37 floats):
                 # [0] valid, [1..4] aabb_rel, [5..12] quad_rel, [13] orient_cls,
-                # [14] gt_ang_norm, [15] log_asp, [16] illum, [17] sharp, [18] has_exact, [19..180] mesh_res
+                # [14] gt_ang_norm, [15] log_asp, [16] illum, [17] sharp, [18] has_exact, [19..36] mesh_res_3x3
                 tgt = np.concatenate([
                     np.array([1.0, *aabb_rel, *q_rel, float(b[5]), gt_ang_norm,
                               float(b[6]), float(b[7]), float(b[8]), has_exact], dtype=np.float32),
@@ -1095,7 +1176,7 @@ class StageBCropDataset(IterableDataset):
                         cv2.rectangle(crop, (24, 24), (296, 296), rng.randint(30, 120), 1)
                     _draw_text_lines(crop, 28, 42, 260, rng.randint(6, 11), rng)
                 feat = extract_features_exact(crop, STAGE_B_IN)
-                tgt = np.zeros((19 + MESH_N * MESH_N * 2,), dtype=np.float32)
+                tgt = np.zeros((19 + MESH_CTRL * MESH_CTRL * 2,), dtype=np.float32)
             yield torch.from_numpy(feat), torch.from_numpy(tgt)
 
 
@@ -1167,6 +1248,16 @@ class FoldedConvNormAct(nn.Module):
                 scale = max_abs / 127.0
                 w_q = torch.clamp(torch.round(w_f / scale), -127.0, 127.0) * scale
                 w_f = w_f + (w_q - w_f).detach()
+                # Dynamic per-pixel symmetric INT8 activation STE matching Java byte[] ART-SDOT 1x1 path
+                if self.k == 1 and self.stride == 1 and self.pad == 0 and self.groups == 1:
+                    x_max = x.detach().abs().amax(dim=1, keepdim=True)
+                    x_sc = x_max.clamp(min=1e-8) / 127.0
+                    x_q = torch.where(
+                        x_max > 1e-8,
+                        torch.clamp(torch.round(x / x_sc), -127.0, 127.0) * x_sc,
+                        torch.zeros_like(x),
+                    )
+                    x = x + (x_q - x).detach()
             y = F.conv2d(x, w_f, b_f, self.stride, self.pad, 1, self.groups)
             return _apply_act(y, self.act)
         y = self.conv(x)
@@ -1215,7 +1306,7 @@ class FoldedMV3Block(nn.Module):
         return out
 
     @classmethod
-    def from_torchvision(cls, tv_blk):
+    def from_torchvision(cls, tv_blk, drop_se: bool = False, act_override: int = None):
         subs = list(tv_blk.block)
         idx = 0
         first = subs[0]
@@ -1227,13 +1318,13 @@ class FoldedMV3Block(nn.Module):
         dw = subs[idx]
         k = dw[0].kernel_size[0]
         stride = dw[0].stride[0]
-        act = ACT_HSWISH if isinstance(dw[-1], nn.Hardswish) else ACT_RELU
+        act = act_override if act_override is not None else (ACT_HSWISH if isinstance(dw[-1], nn.Hardswish) else ACT_RELU)
         idx += 1
         se_mod = None
         se_ch = 0
         if idx < len(subs) and type(subs[idx]).__name__ == "SqueezeExcitation":
             se_mod = subs[idx]
-            se_ch = se_mod.fc1.out_channels
+            se_ch = 0 if drop_se else se_mod.fc1.out_channels
             idx += 1
         proj = subs[idx]
         out_ch = proj[0].out_channels
@@ -1242,7 +1333,7 @@ class FoldedMV3Block(nn.Module):
             if blk.has_expand:
                 blk.pw_expand.copy_from_torchvision_cna(subs[0])
             blk.dw_conv.copy_from_torchvision_cna(dw)
-            if blk.has_se:
+            if blk.has_se and se_mod is not None:
                 blk.se_fc1.conv.weight.copy_(se_mod.fc1.weight)
                 blk.se_fc1.conv.bias.copy_(se_mod.fc1.bias)
                 blk.se_fc2.conv.weight.copy_(se_mod.fc2.weight)
@@ -1251,39 +1342,78 @@ class FoldedMV3Block(nn.Module):
         return blk
 
     @classmethod
-    def from_torchvision_sliced(cls, tv_blk, mid_ch: int, out_ch: int, se_ch: int, residual: bool = False):
-        """Creates a compact FoldedMV3Block initialized by slicing pretrained channels from tv_blk."""
+    def from_torchvision_pruned(cls, tv_blk, in_idx, mid_ch: int, out_ch: int, se_ch: int,
+                                residual: bool = False, out_idx_override=None):
+        """Creates a compact FoldedMV3Block initialized via Top-K BN-scale importance pruning."""
         subs = list(tv_blk.block)
         exp, dw, se_mod, proj = subs[0], subs[1], subs[2], subs[3]
-        in_ch = exp[0].in_channels
+        in_ch = len(in_idx) if in_idx is not None else exp[0].in_channels
+        if in_idx is None:
+            in_idx = torch.arange(in_ch, dtype=torch.long)
         k = dw[0].kernel_size[0]
         stride = dw[0].stride[0]
         act = ACT_HSWISH if isinstance(dw[-1], nn.Hardswish) else ACT_RELU
+
+        # Rank mid channels by |bn.weight| / sqrt(bn.running_var + eps) of depthwise BN
+        dw_imp = dw[1].weight.detach().abs() * torch.rsqrt(dw[1].running_var.detach() + dw[1].eps)
+        mid_idx = torch.sort(torch.topk(dw_imp, mid_ch, largest=True).indices).values
+
+        # Rank output channels by project BN importance (or reuse in_idx on residual blocks)
+        if out_idx_override is not None:
+            out_idx = out_idx_override
+        else:
+            pr_imp = proj[1].weight.detach().abs() * torch.rsqrt(proj[1].running_var.detach() + proj[1].eps)
+            out_idx = torch.sort(torch.topk(pr_imp, out_ch, largest=True).indices).values
+
+        # Rank SE squeeze channels by L1 norm on selected mid channels
+        se_imp = se_mod.fc1.weight.detach()[:, mid_idx].abs().sum(dim=(1, 2, 3))
+        se_idx = torch.sort(torch.topk(se_imp, se_ch, largest=True).indices).values if se_ch > 0 else None
+
         blk = cls(in_ch, mid_ch, out_ch, k, stride, act, se_ch=se_ch, residual=residual)
         with torch.no_grad():
-            blk.pw_expand.conv.weight.copy_(exp[0].weight[:mid_ch, :in_ch])
-            blk.pw_expand.bn.weight.copy_(exp[1].weight[:mid_ch])
-            blk.pw_expand.bn.bias.copy_(exp[1].bias[:mid_ch])
-            blk.pw_expand.bn.running_mean.copy_(exp[1].running_mean[:mid_ch])
-            blk.pw_expand.bn.running_var.copy_(exp[1].running_var[:mid_ch])
+            blk.pw_expand.conv.weight.copy_(exp[0].weight[mid_idx][:, in_idx])
+            blk.pw_expand.bn.weight.copy_(exp[1].weight[mid_idx])
+            blk.pw_expand.bn.bias.copy_(exp[1].bias[mid_idx])
+            blk.pw_expand.bn.running_mean.copy_(exp[1].running_mean[mid_idx])
+            blk.pw_expand.bn.running_var.copy_(exp[1].running_var[mid_idx])
 
-            blk.dw_conv.conv.weight.copy_(dw[0].weight[:mid_ch])
-            blk.dw_conv.bn.weight.copy_(dw[1].weight[:mid_ch])
-            blk.dw_conv.bn.bias.copy_(dw[1].bias[:mid_ch])
-            blk.dw_conv.bn.running_mean.copy_(dw[1].running_mean[:mid_ch])
-            blk.dw_conv.bn.running_var.copy_(dw[1].running_var[:mid_ch])
+            blk.dw_conv.conv.weight.copy_(dw[0].weight[mid_idx])
+            blk.dw_conv.bn.weight.copy_(dw[1].weight[mid_idx])
+            blk.dw_conv.bn.bias.copy_(dw[1].bias[mid_idx])
+            blk.dw_conv.bn.running_mean.copy_(dw[1].running_mean[mid_idx])
+            blk.dw_conv.bn.running_var.copy_(dw[1].running_var[mid_idx])
 
-            blk.se_fc1.conv.weight.copy_(se_mod.fc1.weight[:se_ch, :mid_ch])
-            blk.se_fc1.conv.bias.copy_(se_mod.fc1.bias[:se_ch])
-            blk.se_fc2.conv.weight.copy_(se_mod.fc2.weight[:mid_ch, :se_ch])
-            blk.se_fc2.conv.bias.copy_(se_mod.fc2.bias[:mid_ch])
+            if blk.has_se and se_idx is not None:
+                blk.se_fc1.conv.weight.copy_(se_mod.fc1.weight[se_idx][:, mid_idx])
+                blk.se_fc1.conv.bias.copy_(se_mod.fc1.bias[se_idx])
+                blk.se_fc2.conv.weight.copy_(se_mod.fc2.weight[mid_idx][:, se_idx])
+                blk.se_fc2.conv.bias.copy_(se_mod.fc2.bias[mid_idx])
 
-            blk.pw_project.conv.weight.copy_(proj[0].weight[:out_ch, :mid_ch])
-            blk.pw_project.bn.weight.copy_(proj[1].weight[:out_ch])
-            blk.pw_project.bn.bias.copy_(proj[1].bias[:out_ch])
-            blk.pw_project.bn.running_mean.copy_(proj[1].running_mean[:out_ch])
-            blk.pw_project.bn.running_var.copy_(proj[1].running_var[:out_ch])
-        return blk
+            blk.pw_project.conv.weight.copy_(proj[0].weight[out_idx][:, mid_idx])
+            blk.pw_project.bn.weight.copy_(proj[1].weight[out_idx])
+            blk.pw_project.bn.bias.copy_(proj[1].bias[out_idx])
+            blk.pw_project.bn.running_mean.copy_(proj[1].running_mean[out_idx])
+            blk.pw_project.bn.running_var.copy_(proj[1].running_var[out_idx])
+        return blk, out_idx
+
+
+def _adapt_stem_hwd_4ch(tv_stem_cna) -> FoldedConvNormAct:
+    """Analytically initializes 1x1 (16->16 ReLU) HWD stem from pretrained ImageNet 3x3 RGB stem."""
+    stem = FoldedConvNormAct(16, 16, 1, stride=1, groups=1, pad=0, act=ACT_RELU, use_bn=True, quantize=True)
+    with torch.no_grad():
+        w_rgb = tv_stem_cna[0].weight  # [16, 3, 3, 3]
+        nn.init.normal_(stem.conv.weight, std=0.02)
+        w_gray = w_rgb[:, 0] / 0.229 + w_rgb[:, 1] / 0.224 + w_rgb[:, 2] / 0.225  # [16, 3, 3]
+        # ch3 (rawLum) occupies HWD channels 12 (LL), 13 (LH), 14 (HL), 15 (HH)
+        stem.conv.weight[:, 12, 0, 0].copy_(w_gray.sum(dim=(1, 2)))
+        stem.conv.weight[:, 13, 0, 0].copy_(w_gray[:, 0, :].sum(dim=1) - w_gray[:, 2, :].sum(dim=1))
+        stem.conv.weight[:, 14, 0, 0].copy_(w_gray[:, :, 0].sum(dim=1) - w_gray[:, :, 2].sum(dim=1))
+        shift = (w_rgb[:, 0] * (0.485 / 0.229) + w_rgb[:, 1] * (0.456 / 0.224) + w_rgb[:, 2] * (0.406 / 0.225)).sum(dim=(1, 2))
+        stem.bn.weight.copy_(tv_stem_cna[1].weight)
+        stem.bn.bias.copy_(tv_stem_cna[1].bias)
+        stem.bn.running_mean.copy_(tv_stem_cna[1].running_mean + shift)
+        stem.bn.running_var.copy_(tv_stem_cna[1].running_var)
+    return stem
 
 
 def _adapt_stem_8ch(tv_stem_cna) -> FoldedConvNormAct:
@@ -1302,89 +1432,83 @@ def _adapt_stem_8ch(tv_stem_cna) -> FoldedConvNormAct:
     return stem
 
 
-def _haar_wavelet_2x2(x: torch.Tensor) -> torch.Tensor:
-    """Lossless 2x2 Haar Wavelet Downsampling on ch0 & ch4: [B, 8, 288, 288] -> [B, 8, 144, 144]."""
-    c0 = x[:, 0:1]
-    c4 = x[:, 4:5]
-    a0, b0 = c0[:, :, 0::2, 0::2], c0[:, :, 0::2, 1::2]
-    c0_, d0 = c0[:, :, 1::2, 0::2], c0[:, :, 1::2, 1::2]
-    a4, b4 = c4[:, :, 0::2, 0::2], c4[:, :, 0::2, 1::2]
-    c4_, d4 = c4[:, :, 1::2, 0::2], c4[:, :, 1::2, 1::2]
-    return torch.cat([
-        0.25 * (a0 + b0 + c0_ + d0),
-        0.25 * (a0 + b0 - c0_ - d0),
-        0.25 * (a0 - b0 + c0_ - d0),
-        0.25 * (a0 - b0 - c0_ + d0),
-        0.25 * (a4 + b4 + c4_ + d4),
-        0.25 * (a4 + b4 - c4_ - d4),
-        0.25 * (a4 - b4 + c4_ - d4),
-        0.25 * (a4 - b4 - c4_ + d4),
-    ], dim=1)
+def _haar_wavelet_2x2_4ch(x: torch.Tensor) -> torch.Tensor:
+    """Lossless 2x2 Haar Wavelet Downsampling across all 4 channels: [B, 4, 320, 224] -> [B, 16, 160, 112]."""
+    out = []
+    for c in range(STAGE_A_CH):
+        ch = x[:, c:c + 1]
+        a = ch[:, :, 0::2, 0::2]
+        b = ch[:, :, 0::2, 1::2]
+        cc = ch[:, :, 1::2, 0::2]
+        d = ch[:, :, 1::2, 1::2]
+        out.extend([
+            0.25 * (a + b + cc + d),
+            0.25 * (a + b - cc - d),
+            0.25 * (a - b + cc - d),
+            0.25 * (a - b - cc + d),
+        ])
+    return torch.cat(out, dim=1)
 
 
 class StageANet(nn.Module):
-    """Full 15-Block MobileNetV3-Large + 288x288 HWD + RepVGG-PAN + Power-DFL + GFLv2 (288x288x8 -> 36x36x66)."""
+    """QLN8 Portrait 224x320x4 HWD + Importance-Pruned 15-Block MV3-Large + 96-ch RepVGG-PAN + Direct 6-ch QFL Head."""
     def __init__(self, pretrained: bool = True):
         super().__init__()
         tv = torchvision.models.mobilenet_v3_large(weights="DEFAULT" if pretrained else None)
-        self.stem = _adapt_stem_8ch(tv.features[0])
-        self.hwd_proj = FoldedConvNormAct(8, 16, 1, 1, 1, 0, ACT_HSWISH, use_bn=True, quantize=True)
-        nn.init.normal_(self.hwd_proj.conv.weight, std=0.02)
-        self.blocks = nn.ModuleList([FoldedMV3Block.from_torchvision(tv.features[i]) for i in range(1, 16)])
-        self.lat5 = FoldedConvNormAct(160, 128, 1, 1, 1, 0, ACT_HSWISH, use_bn=True, quantize=True)
-        self.lat4 = FoldedConvNormAct(112, 128, 1, 1, 1, 0, ACT_HSWISH, use_bn=True, quantize=True)
-        self.pan4 = FoldedMV3Block(128, 256, 128, 3, 1, ACT_HSWISH, se_ch=32, residual=True, repvgg_dw=True)
-        self.lat3 = FoldedConvNormAct(40, 128, 1, 1, 1, 0, ACT_HSWISH, use_bn=True, quantize=True)
-        self.down2_dw = FoldedConvNormAct(24, 24, 3, 2, 24, 1, ACT_HSWISH, use_bn=True, quantize=True)
-        self.down2_pw = FoldedConvNormAct(24, 128, 1, 1, 1, 0, ACT_HSWISH, use_bn=True, quantize=True)
-        self.pan3a = FoldedMV3Block(128, 256, 128, 5, 1, ACT_HSWISH, se_ch=32, residual=True, repvgg_dw=True)
-        self.pan3b = FoldedMV3Block(128, 256, 128, 5, 1, ACT_HSWISH, se_ch=32, residual=True, repvgg_dw=True)
-        self.head = FoldedConvNormAct(128, 66, 1, 1, 1, 0, ACT_NONE, use_bn=False, quantize=False)
-        self.gfl_fc1 = FoldedConvNormAct(16, 32, 1, 1, 1, 0, ACT_RELU, use_bn=False, quantize=False)
-        self.gfl_fc2 = FoldedConvNormAct(32, 2, 1, 1, 1, 0, ACT_NONE, use_bn=False, quantize=False)
+        self.stem = _adapt_stem_hwd_4ch(tv.features[0])
+        blks = []
+        # b0..b2: stride 2-4 (ReLU, no SE)
+        for i in range(1, 4):
+            blks.append(FoldedMV3Block.from_torchvision(tv.features[i], drop_se=True, act_override=ACT_RELU))
+        # b3..b5: stride 8 (ReLU, drop early SE for ARM speed)
+        for i in range(4, 7):
+            blks.append(FoldedMV3Block.from_torchvision(tv.features[i], drop_se=True, act_override=ACT_RELU))
+        # b6..b9: stride 16 (keep pretrained HSwish, no SE)
+        for i in range(7, 11):
+            blks.append(FoldedMV3Block.from_torchvision(tv.features[i]))
+        # b10..b14: Top-320 BN-scale importance-pruned C4 (96ch) & C5 (128ch) with se=32
+        b10, idx10 = FoldedMV3Block.from_torchvision_pruned(tv.features[11], None, 320, 96, 32, residual=False)
+        b11, idx11 = FoldedMV3Block.from_torchvision_pruned(tv.features[12], idx10, 320, 96, 32, residual=True, out_idx_override=idx10)
+        b12, idx12 = FoldedMV3Block.from_torchvision_pruned(tv.features[13], idx11, 320, 128, 32, residual=False)
+        b13, idx13 = FoldedMV3Block.from_torchvision_pruned(tv.features[14], idx12, 320, 128, 32, residual=True, out_idx_override=idx12)
+        b14, _ = FoldedMV3Block.from_torchvision_pruned(tv.features[15], idx13, 320, 128, 32, residual=True, out_idx_override=idx13)
+        blks.extend([b10, b11, b12, b13, b14])
+        self.blocks = nn.ModuleList(blks)
+
+        # Streamlined 96-ch RepVGG-folded Lite-PAN (C5->C4->C3, ReLU, no SE)
+        self.lat5 = FoldedConvNormAct(128, 96, 1, 1, 1, 0, ACT_RELU, use_bn=True, quantize=True)
+        self.lat4 = FoldedConvNormAct(96, 96, 1, 1, 1, 0, ACT_RELU, use_bn=True, quantize=True)
+        self.pan4 = FoldedMV3Block(96, 128, 96, 3, 1, ACT_RELU, se_ch=0, residual=True, repvgg_dw=True)
+        self.lat3 = FoldedConvNormAct(40, 96, 1, 1, 1, 0, ACT_RELU, use_bn=True, quantize=True)
+        self.pan3 = FoldedMV3Block(96, 128, 96, 5, 1, ACT_RELU, se_ch=0, residual=True, repvgg_dw=True)
+        self.head = FoldedConvNormAct(96, 6, 1, 1, 1, 0, ACT_NONE, use_bn=False, quantize=False)
         nn.init.normal_(self.head.conv.weight, std=0.02)
         nn.init.zeros_(self.head.conv.bias)
         nn.init.constant_(self.head.conv.bias[0], -2.2)
         nn.init.constant_(self.head.conv.bias[1], -2.2)
-        nn.init.normal_(self.gfl_fc1.conv.weight, std=0.05)
-        nn.init.zeros_(self.gfl_fc1.conv.bias)
-        nn.init.normal_(self.gfl_fc2.conv.weight, std=0.01)
-        nn.init.zeros_(self.gfl_fc2.conv.bias)
 
     def forward(self, x):
-        hwd = _haar_wavelet_2x2(x)
-        x = self.stem(x) + self.hwd_proj(hwd)  # 144x144x16
-        c2 = c3 = c4 = c5 = None
+        hwd = _haar_wavelet_2x2_4ch(x)   # [B, 16, 160, 112]
+        x = self.stem(hwd)               # [B, 16, 160, 112]
+        c3 = c4 = c5 = None
         for i, b in enumerate(self.blocks):
             x = b(x)
-            if i == 2:
-                c2 = x   # 72x72x24
-            elif i == 5:
-                c3 = x   # 36x36x40
+            if i == 5:
+                c3 = x   # [B, 40, 40, 28]
             elif i == 11:
-                c4 = x   # 18x18x112
+                c4 = x   # [B, 96, 20, 14]
             elif i == 14:
-                c5 = x   # 9x9x160
+                c5 = x   # [B, 128, 10, 7]
         l5 = self.lat5(c5)
         l4 = self.lat4(c4)
         p4 = self.pan4(F.interpolate(l5, scale_factor=2, mode="nearest") + l4)
         l3 = self.lat3(c3)
-        d2 = self.down2_pw(self.down2_dw(c2))
-        p3 = self.pan3a(F.interpolate(p4, scale_factor=2, mode="nearest") + l3 + d2)
-        p3 = self.pan3b(p3)
-        raw = self.head(p3)  # [B, 66, 36, 36]
-
-        # GFLv2 top-4 sorted DFL softmax probability quality refinement (16 -> 32 ReLU -> 2)
-        bsz = raw.shape[0]
-        dfl = raw[:, 2:66].reshape(bsz, 4, DFL_BINS, GRID, GRID)
-        probs = F.softmax(dfl, dim=2)
-        top4 = torch.topk(probs, 4, dim=2, sorted=True).values.reshape(bsz, 16, GRID, GRID)
-        q_delta = self.gfl_fc2(self.gfl_fc1(top4))
-        return torch.cat([raw[:, 0:2] + q_delta, raw[:, 2:66]], dim=1)
+        p3 = self.pan3(F.interpolate(p4, scale_factor=2, mode="nearest") + l3)
+        return self.head(p3)             # [B, 6, 40, 28]
 
 
 class StageBNet(nn.Module):
-    """Pretrained MobileNetV3-Small +12% Crop-Zoom Decoupled AABB + 4-Corner Quad + 9x9 UVDoc Mesh (160x160x8 -> 363)."""
+    """Pretrained MobileNetV3-Small +12% Crop-Zoom Decoupled AABB + 4-Corner Quad + 3x3 Quadratic Mesh (160x160x8 -> 219)."""
     def __init__(self, pretrained: bool = True):
         super().__init__()
         tv = torchvision.models.mobilenet_v3_small(weights="DEFAULT" if pretrained else None)
@@ -1480,25 +1604,19 @@ def _write_mv3_block(f, blk: FoldedMV3Block):
     _write_conv_op(f, blk.pw_project)
 
 
-def export_qln7(stage_a: StageANet, stage_b: StageBNet, out_path: str) -> int:
+def export_qln8(stage_a: StageANet, stage_b: StageBNet, out_path: str) -> int:
     os.makedirs(os.path.dirname(out_path), exist_ok=True)
     with open(out_path, "wb") as f:
-        f.write(struct.pack(">I", MAGIC_V7))
+        f.write(struct.pack(">I", MAGIC_V8))
         _write_conv_op(f, stage_a.stem)
-        _write_conv_op(f, stage_a.hwd_proj)
         for blk in stage_a.blocks:
             _write_mv3_block(f, blk)
         _write_conv_op(f, stage_a.lat5)
         _write_conv_op(f, stage_a.lat4)
         _write_mv3_block(f, stage_a.pan4)
         _write_conv_op(f, stage_a.lat3)
-        _write_conv_op(f, stage_a.down2_dw)
-        _write_conv_op(f, stage_a.down2_pw)
-        _write_mv3_block(f, stage_a.pan3a)
-        _write_mv3_block(f, stage_a.pan3b)
+        _write_mv3_block(f, stage_a.pan3)
         _write_conv_op(f, stage_a.head)
-        _write_conv_op(f, stage_a.gfl_fc1)
-        _write_conv_op(f, stage_a.gfl_fc2)
 
         _write_conv_op(f, stage_b.stem)
         for blk in stage_b.blocks:
@@ -1510,7 +1628,7 @@ def export_qln7(stage_a: StageANet, stage_b: StageBNet, out_path: str) -> int:
     return os.path.getsize(out_path)
 
 
-# ---- Power-Spaced & Uniform 16-bin DFL + QFL + Stage A & B Losses ----
+# ---- Uniform 16-bin DFL (Stage B) + Direct QFL/IoU (Stage A) Losses ----
 
 def _dfl_uniform_loss_and_decode(logits_16: torch.Tensor, target_01: torch.Tensor):
     bins = torch.linspace(0.0, 1.0, DFL_BINS, device=logits_16.device, dtype=logits_16.dtype)
@@ -1527,52 +1645,30 @@ def _dfl_uniform_loss_and_decode(logits_16: torch.Tensor, target_01: torch.Tenso
     return wl * ce_l + wr * ce_r, decoded
 
 
-def _dfl_power_loss_and_decode(logits_16: torch.Tensor, target_01: torch.Tensor):
-    """Exact piecewise-linear interval target loss over power-spaced bins DFL_POS[b] = (b/15)^1.5."""
-    pos = torch.tensor(DFL_POS_NP, device=logits_16.device, dtype=logits_16.dtype)
-    probs = F.softmax(logits_16, dim=-1)
-    decoded = (probs * pos).sum(dim=-1)
-    t = target_01.clamp(0.0, 1.0 - 1e-6)
-    # Find k such that pos[k] <= t <= pos[k+1]
-    k = (torch.searchsorted(pos, t.contiguous(), right=True) - 1).clamp(0, DFL_BINS - 2)
-    k1 = k + 1
-    p_lo = pos[k]
-    p_hi = pos[k1]
-    wr = ((t - p_lo) / (p_hi - p_lo).clamp(min=1e-6)).clamp(0.0, 1.0)
-    wl = 1.0 - wr
-    log_p = F.log_softmax(logits_16, dim=-1)
-    ce_l = -log_p.gather(-1, k.unsqueeze(-1)).squeeze(-1)
-    ce_r = -log_p.gather(-1, k1.unsqueeze(-1)).squeeze(-1)
-    return wl * ce_l + wr * ce_r, decoded
-
-
 def compute_stage_a_loss(logits, cls_bin, pos_m, box_t):
     pos_sum = pos_m.sum(dim=(1, 2)).clamp(min=1.0)
     w_norm = pos_m / pos_sum[:, None, None]
 
-    # 1. Power-spaced 16-bin DFL + Differentiable -log(IoU) + Smooth-L1
-    dfl_logits = logits[:, 2:66].reshape(logits.shape[0], 4, DFL_BINS, GRID, GRID).permute(0, 1, 3, 4, 2)
-    dfl_ce, p_box = _dfl_power_loss_and_decode(dfl_logits, box_t)
-    loss_dfl = (dfl_ce.sum(dim=1) * w_norm).sum(dim=(1, 2)).mean() * 1.2
-
+    # 1. Direct Sigmoid LTRB + Differentiable -log(IoU) + Smooth-L1
+    p_box = torch.sigmoid(logits[:, 2:6])
     pl, pt, pr, pb = p_box[:, 0], p_box[:, 1], p_box[:, 2], p_box[:, 3]
     tl, tt, tr, tb = box_t[:, 0], box_t[:, 1], box_t[:, 2], box_t[:, 3]
     inter = (torch.minimum(pl, tl) + torch.minimum(pr, tr)) * (torch.minimum(pt, tt) + torch.minimum(pb, tb))
     union = ((pl + pr) * (pt + pb) + (tl + tr) * (tt + tb) - inter).clamp(min=1e-5)
     iou = (inter / union).clamp(min=1e-4, max=1.0)
-    loss_iou = (-torch.log(iou) * w_norm).sum(dim=(1, 2)).mean() * 3.5
-    loss_l1 = (F.smooth_l1_loss(p_box, box_t, beta=0.03, reduction="none").sum(dim=1) * w_norm).sum(dim=(1, 2)).mean() * 5.0
+    loss_iou = (-torch.log(iou) * w_norm).sum(dim=(1, 2)).mean() * 4.0
+    loss_l1 = (F.smooth_l1_loss(p_box, box_t, beta=0.03, reduction="none").sum(dim=1) * w_norm).sum(dim=(1, 2)).mean() * 6.0
 
-    # 2. Normalized Quality Focal Loss (QFL): sum over (C, H, W) / num_pos.clamp(min=4.0), 1.25x hard-bg weight
+    # 2. Normalized Quality Focal Loss (QFL): sum over (C, H, W) / num_pos.clamp(min=4.0), 1.35x hard-bg weight
     q_target = cls_bin * iou.detach().unsqueeze(1)
     p_cls = torch.sigmoid(logits[:, 0:2])
     qfl_w = (q_target - p_cls).abs().pow(2.0)
-    hard_bg = torch.where((q_target == 0) & (p_cls > 0.35), 1.25, 1.0)
+    hard_bg = torch.where((q_target == 0) & (p_cls > 0.35), 1.35, 1.0)
     bce = F.binary_cross_entropy_with_logits(logits[:, 0:2], q_target, reduction="none")
     num_pos = (q_target > 0).float().sum(dim=(1, 2, 3)).clamp(min=4.0)
     loss_qfl = ((bce * qfl_w * hard_bg).sum(dim=(1, 2, 3)) / num_pos).mean() * 1.5
 
-    return loss_qfl + loss_dfl + loss_iou + loss_l1
+    return loss_qfl + loss_iou + loss_l1
 
 
 def compute_stage_b_loss(logits, tgt):
@@ -1623,22 +1719,21 @@ def compute_stage_b_loss(logits, tgt):
 
         loss_ang = F.smooth_l1_loss(torch.tanh(le[:, 197]), te[:, 14], beta=0.05) * 2.5
 
-        pred_res = 0.12 * torch.tanh(le[:, 201:363]).reshape(-1, MESH_N, MESH_N, 2)
-        gt_res = te[:, 19:181].reshape(-1, MESH_N, MESH_N, 2)
+        pred_res = 0.12 * torch.tanh(le[:, 201:219]).reshape(-1, MESH_CTRL, MESH_CTRL, 2)
+        gt_res = te[:, 19:37].reshape(-1, MESH_CTRL, MESH_CTRL, 2)
         loss_mesh_l1 = F.l1_loss(pred_res, gt_res) * 14.0
-        # Discrete second-order Laplacian straightness penalty (3x weight on planar samples!)
-        lap_x = pred_res[:, :, 2:, :] - 2.0 * pred_res[:, :, 1:-1, :] + pred_res[:, :, :-2, :]
-        lap_y = pred_res[:, 2:, :, :] - 2.0 * pred_res[:, 1:-1, :, :] + pred_res[:, :-2, :, :]
-        lap_per = lap_x.abs().mean(dim=(1, 2, 3)) + lap_y.abs().mean(dim=(1, 2, 3))
+        # Collinearity / straightness penalty on 3x3 control grid (4x weight on planar targets!)
+        col_x = (pred_res[:, :, 0, :] + pred_res[:, :, 2, :] - 2.0 * pred_res[:, :, 1, :]).abs().mean(dim=(1, 2))
+        col_y = (pred_res[:, 0, :, :] + pred_res[:, 2, :, :] - 2.0 * pred_res[:, 1, :, :]).abs().mean(dim=(1, 2))
         is_planar = (gt_res.abs().amax(dim=(1, 2, 3)) < 1e-4)
-        lap_w = torch.where(is_planar, 3.0, 1.0)
-        loss_mesh_lap = (lap_per * lap_w).mean() * 6.0
-        loss_mesh = loss_mesh_l1 + loss_mesh_lap
+        col_w = torch.where(is_planar, 4.0, 1.0)
+        loss_mesh_col = ((col_x + col_y) * col_w).mean() * 6.0
+        loss_mesh = loss_mesh_l1 + loss_mesh_col
 
-    # 3. 4-Class Orientation Cross-Entropy (0/90/180/270 deg CW) + Aspect + Restoration
+    # 3. 4-Class Orientation Cross-Entropy (0/90/180/270 deg CW) + Boosted Aspect + Restoration
     orient_t = tp[:, 13].long().clamp(0, 3)
     loss_ori = F.cross_entropy(lp[:, 193:197], orient_t) * 1.8
-    loss_asp = F.smooth_l1_loss(torch.tanh(lp[:, 198]), tp[:, 15], beta=0.06) * 3.5
+    loss_asp = F.smooth_l1_loss(torch.tanh(lp[:, 198]), tp[:, 15], beta=0.06) * 5.0
     loss_ill = F.binary_cross_entropy_with_logits(lp[:, 199], tp[:, 16]) * 0.9
     loss_shp = F.binary_cross_entropy_with_logits(lp[:, 200], tp[:, 17]) * 0.9
     return (loss_val + loss_aabb_dfl + loss_aabb_l1 + loss_aabb_iou
@@ -1657,11 +1752,11 @@ def _box_iou_np(a, b):
     return inter / max(1e-6, ua)
 
 
-def _decode_dfl_np(arr_16: np.ndarray, power: bool = False) -> np.ndarray:
+def _decode_dfl_np(arr_16: np.ndarray) -> np.ndarray:
     m = arr_16.max(axis=0, keepdims=True)
     e = np.exp(arr_16 - m)
     p = e / np.maximum(1e-7, e.sum(axis=0, keepdims=True))
-    bins = (DFL_POS_NP if power else np.linspace(0.0, 1.0, DFL_BINS, dtype=np.float32)).reshape(
+    bins = np.linspace(0.0, 1.0, DFL_BINS, dtype=np.float32).reshape(
         (DFL_BINS,) + (1,) * (arr_16.ndim - 1)
     )
     return (p * bins).sum(axis=0)
@@ -1670,25 +1765,27 @@ def _decode_dfl_np(arr_16: np.ndarray, power: bool = False) -> np.ndarray:
 @torch.no_grad()
 def predict_two_stage(stage_a: StageANet, stage_b: StageBNet, page: np.ndarray, device, conf_thr: float = 0.45):
     ph, pw = page.shape
-    feat_a = extract_features_exact(page, STAGE_A_IN)
-    la = stage_a(torch.from_numpy(feat_a)[None].to(device))[0].cpu().numpy()  # [66, 32, 32]
-    sig = 1.0 / (1.0 + np.exp(-np.clip(la[:2], -16.0, 16.0)))
+    transpose = (pw > ph)
+    feat_a = extract_features_stage_a(page.T.copy() if transpose else page)
+    la = stage_a(torch.from_numpy(feat_a)[None].to(device))[0].cpu().numpy()  # [6, 40, 28]
+    sig = 1.0 / (1.0 + np.exp(-np.clip(la, -16.0, 16.0)))
     score_map = np.maximum(sig[0], sig[1])
     pre_thr = conf_thr * 0.65
     ys, xs = np.where(score_map >= pre_thr)
     if len(ys) == 0:
         return []
-    dl = _decode_dfl_np(la[2:18], power=True)
-    dt = _decode_dfl_np(la[18:34], power=True)
-    dr = _decode_dfl_np(la[34:50], power=True)
-    db = _decode_dfl_np(la[50:66], power=True)
+    dl, dt, dr, db = sig[2], sig[3], sig[4], sig[5]
     raw = []
     for gy, gx in zip(ys, xs):
-        cx, cy = (gx + 0.5) / GRID, (gy + 0.5) / GRID
-        x0 = max(0.0, cx - float(dl[gy, gx]))
-        y0 = max(0.0, cy - float(dt[gy, gx]))
-        x1 = min(1.0, cx + float(dr[gy, gx]))
-        y1 = min(1.0, cy + float(db[gy, gx]))
+        cx, cy = (gx + 0.5) / GRID_W, (gy + 0.5) / GRID_H
+        nx0 = max(0.0, cx - float(dl[gy, gx]))
+        ny0 = max(0.0, cy - float(dt[gy, gx]))
+        nx1 = min(1.0, cx + float(dr[gy, gx]))
+        ny1 = min(1.0, cy + float(db[gy, gx]))
+        if transpose:
+            x0, y0, x1, y1 = ny0, nx0, ny1, nx1
+        else:
+            x0, y0, x1, y1 = nx0, ny0, nx1, ny1
         if (x1 - x0) < (1.0 / 12.0) or (y1 - y0) < (1.0 / 14.0):
             continue
         kind = 0 if sig[0, gy, gx] >= sig[1, gy, gx] else 1
@@ -1753,7 +1850,7 @@ def predict_two_stage(stage_a: StageANet, stage_b: StageBNet, page: np.ndarray, 
 
 
 @torch.no_grad()
-def evaluate_two_stage(stage_a: StageANet, stage_b: StageBNet, pools, device, n_pages: int = 600, label: str = "QLN7"):
+def evaluate_two_stage(stage_a: StageANet, stage_b: StageBNet, pools, device, n_pages: int = 600, label: str = "QLN8"):
     stage_a.eval()
     stage_b.eval()
     rng = random.Random(777777)
@@ -1832,22 +1929,22 @@ def main():
     stage_b = StageBNet(pretrained=True).to(device)
     n_a = sum(p.numel() for p in stage_a.parameters())
     n_b = sum(p.numel() for p in stage_b.parameters())
-    print(f"QLN7 Architecture: Stage A (Full 15-Blk MV3-Large+288 HWD+RepVGG-PAN+GFLv2)={n_a:,} params, "
-          f"Stage B (MV3-Small +12% Decoupled AABB/Quad/9x9 Mesh)={n_b:,} params, Total={n_a + n_b:,} params", flush=True)
+    print(f"QLN8 Architecture: Stage A (224x320x4 HWD + Pruned 15-Blk MV3-Large + 96ch RepVGG-PAN + 6ch QFL)={n_a:,} params, "
+          f"Stage B (MV3-Small +12% Decoupled AABB/Quad/3x3 Mesh)={n_b:,} params, Total={n_a + n_b:,} params", flush=True)
 
     if args.smoke_test:
         set_qat_frozen(stage_a, True)
         set_qat_frozen(stage_b, True)
         stage_a.eval()
         stage_b.eval()
-        nbytes = export_qln7(stage_a, stage_b, args.out)
-        print(f"Smoke-test exported QLN7: {args.out} ({nbytes} bytes / {nbytes / (1024*1024):.2f} MB)", flush=True)
+        nbytes = export_qln8(stage_a, stage_b, args.out)
+        print(f"Smoke-test exported QLN8: {args.out} ({nbytes} bytes / {nbytes / (1024*1024):.2f} MB)", flush=True)
         with torch.no_grad():
-            xa = torch.linspace(0.0, 1.0, IN_CH * STAGE_A_IN * STAGE_A_IN, dtype=torch.float32).reshape(1, IN_CH, STAGE_A_IN, STAGE_A_IN).to(device)
+            xa = torch.linspace(0.0, 1.0, STAGE_A_CH * STAGE_A_H * STAGE_A_W, dtype=torch.float32).reshape(1, STAGE_A_CH, STAGE_A_H, STAGE_A_W).to(device)
             xb = torch.linspace(0.0, 1.0, IN_CH * STAGE_B_IN * STAGE_B_IN, dtype=torch.float32).reshape(1, IN_CH, STAGE_B_IN, STAGE_B_IN).to(device)
-            ya_nchw = stage_a(xa)[0].cpu().numpy()  # [66, 36, 36]
-            ya_nhwc = np.ascontiguousarray(ya_nchw.transpose(1, 2, 0)).reshape(-1)  # [36*36*66]
-            yb = stage_b(xb)[0].cpu().numpy().reshape(-1)  # [363]
+            ya_nchw = stage_a(xa)[0].cpu().numpy()  # [6, 40, 28]
+            ya_nhwc = np.ascontiguousarray(ya_nchw.transpose(1, 2, 0)).reshape(-1)  # [40*28*6]
+            yb = stage_b(xb)[0].cpu().numpy().reshape(-1)  # [219]
             print("PARITY_A_NHWC:", " ".join(f"{v:.6f}" for v in ya_nhwc[:8]))
             print("PARITY_B:", " ".join(f"{v:.6f}" for v in yb[:8]))
             if args.parity_dir:
@@ -1860,7 +1957,7 @@ def main():
 
     pools = load_corpus(args.corpus)
 
-    # ---- Stage A: Full 15-Block MV3-Large + 288x288 HWD + RepVGG-PAN + Normalized QFL + GFLv2 ----
+    # ---- Stage A: Portrait 224x320x4 HWD + Pruned 15-Block MV3-Large + 96-ch RepVGG-PAN + Direct 6-ch QFL ----
     ds_a = StageADataset(pools, seed=2026)
     loader_a = DataLoader(ds_a, batch_size=args.batch_a, num_workers=args.workers, pin_memory=(device.type == "cuda"), persistent_workers=(args.workers > 0))
     it_a = iter(loader_a)
@@ -1873,13 +1970,13 @@ def main():
     ], weight_decay=1e-4)
     sched_a = torch.optim.lr_scheduler.CosineAnnealingLR(opt_a, T_max=args.stage_a_steps, eta_min=3e-5)
     qat_step_a = int(args.stage_a_steps * 0.70)
-    print(f"\n[Stage A/2] Training QLN7 MV3-Large+288 HWD+RepVGG-PAN+QFL/GFLv2 ({args.stage_a_steps} steps x {args.batch_a}, QAT freeze @{qat_step_a})...", flush=True)
+    print(f"\n[Stage A/2] Training QLN8 224x320x4 ART-SDOT MV3-Large+96ch RepVGG-PAN ({args.stage_a_steps} steps x {args.batch_a}, QAT freeze @{qat_step_a})...", flush=True)
     t0 = time.time()
     stage_a.train()
     for step in range(1, args.stage_a_steps + 1):
         if step == qat_step_a:
             set_qat_frozen(stage_a, True)
-            print(f"  [Stage A] step {step}: Switched to RepVGG+BN-folded INT8 STE QAT!", flush=True)
+            print(f"  [Stage A] step {step}: Switched to RepVGG+BN-folded Dynamic INT8 STE QAT!", flush=True)
         feat, cls_bin, pos_m, box_t = [x.to(device, non_blocking=True) for x in next(it_a)]
         opt_a.zero_grad(set_to_none=True)
         logits = stage_a(feat)
@@ -1893,7 +1990,7 @@ def main():
                   f"lr={sched_a.get_last_lr()[1]:.5f}  elapsed={time.time() - t0:.1f}s", flush=True)
     del loader_a, it_a
 
-    # ---- Stage B: MobileNetV3-Small +12% Crop-Zoom Decoupled AABB + 4-Corner Quad + 9x9 UVDoc Mesh ----
+    # ---- Stage B: MobileNetV3-Small +12% Crop-Zoom Decoupled AABB + 4-Corner Quad + 3x3 Quadratic Mesh ----
     ds_b = StageBCropDataset(pools, seed=9091)
     loader_b = DataLoader(ds_b, batch_size=args.batch_b, num_workers=args.workers, pin_memory=(device.type == "cuda"), persistent_workers=(args.workers > 0))
     it_b = iter(loader_b)
@@ -1906,13 +2003,13 @@ def main():
     ], weight_decay=1e-4)
     sched_b = torch.optim.lr_scheduler.CosineAnnealingLR(opt_b, T_max=args.stage_b_steps, eta_min=3e-5)
     qat_step_b = int(args.stage_b_steps * 0.70)
-    print(f"\n[Stage B/2] Training QLN7 MV3-Small +12% Decoupled AABB/Quad/9x9 Mesh ({args.stage_b_steps} steps x {args.batch_b}, QAT freeze @{qat_step_b})...", flush=True)
+    print(f"\n[Stage B/2] Training QLN8 MV3-Small +12% Decoupled AABB/Quad/3x3 Mesh ({args.stage_b_steps} steps x {args.batch_b}, QAT freeze @{qat_step_b})...", flush=True)
     t1 = time.time()
     stage_b.train()
     for step in range(1, args.stage_b_steps + 1):
         if step == qat_step_b:
             set_qat_frozen(stage_b, True)
-            print(f"  [Stage B] step {step}: Switched to BN-folded INT8 STE QAT!", flush=True)
+            print(f"  [Stage B] step {step}: Switched to BN-folded Dynamic INT8 STE QAT!", flush=True)
         feat, tgt = [x.to(device, non_blocking=True) for x in next(it_b)]
         opt_b.zero_grad(set_to_none=True)
         logits = stage_b(feat)
@@ -1928,10 +2025,10 @@ def main():
 
     set_qat_frozen(stage_a, True)
     set_qat_frozen(stage_b, True)
-    nbytes = export_qln7(stage_a, stage_b, args.out)
-    print(f"\nSaved QLN7 Flat-NHWC Mixed INT8-H model: {args.out} ({nbytes} bytes / {nbytes / (1024*1024):.2f} MB)", flush=True)
+    nbytes = export_qln8(stage_a, stage_b, args.out)
+    print(f"\nSaved QLN8 Flat-NHWC ART-SDOT INT8 model: {args.out} ({nbytes} bytes / {nbytes / (1024*1024):.2f} MB)", flush=True)
     if args.eval_pages > 0:
-        evaluate_two_stage(stage_a, stage_b, pools, device, n_pages=args.eval_pages, label="QLN7 Two-Stage QAT")
+        evaluate_two_stage(stage_a, stage_b, pools, device, n_pages=args.eval_pages, label="QLN8 Two-Stage QAT")
 
     for name, path, y_off in [
         ("Live Amazon P1", "/home/a/.gemini/antigravity-cli/brain/2007aba7-b04e-4056-a71f-ee7f4d01e622/scratch/current_phone_screen.png", 652),
