@@ -127,42 +127,304 @@ public final class BrotherRaster {
         return rotated > asIs;
     }
 
-    /** Result of automatic content-aware rotation and aspect-restoration analysis. */
+    /** Result of automatic content-aware rotation and continuous aspect-restoration analysis. */
     public static final class AutoLayoutTransform {
         public final int rotDeg;
         public final boolean autoStretch;
         public final boolean detectedRotatedStretch;
+        public final float aspectFix;
 
         public AutoLayoutTransform(int rotDeg, boolean autoStretch, boolean detectedRotatedStretch) {
+            this(rotDeg, autoStretch, detectedRotatedStretch, 1.0f);
+        }
+
+        public AutoLayoutTransform(int rotDeg, boolean autoStretch,
+                                   boolean detectedRotatedStretch, float aspectFix) {
             this.rotDeg = rotDeg;
             this.autoStretch = autoStretch;
             this.detectedRotatedStretch = detectedRotatedStretch;
+            this.aspectFix = aspectFix;
         }
     }
 
+    private static boolean matchFinder11311(int r0, int r1, int r2, int r3, int r4) {
+        int tot = r0 + r1 + r2 + r3 + r4;
+        if (tot < 14) return false;
+        float u = tot / 7.0f;
+        return r0 >= 0.45f * u && r0 <= 1.65f * u
+                && r1 >= 0.45f * u && r1 <= 1.65f * u
+                && r2 >= 2.10f * u && r2 <= 4.10f * u
+                && r3 >= 0.45f * u && r3 <= 1.65f * u
+                && r4 >= 0.45f * u && r4 <= 1.65f * u;
+    }
+
+    private static boolean hasHorizFinderAt(int[] lum, int w, int h, int cx, int y, int expW, int thr) {
+        if (y < 0 || y >= h || cx < 2 || cx >= w - 2) return false;
+        int row = y * w;
+        if (lum[row + cx] >= thr) return false;
+        int xL = cx;
+        while (xL > 0 && lum[row + xL - 1] < thr) xL--;
+        int xR = cx;
+        while (xR + 1 < w && lum[row + xR + 1] < thr) xR++;
+        int r2 = xR - xL + 1;
+        int l1End = xL - 1, l1Start = l1End;
+        while (l1Start >= 0 && lum[row + l1Start] >= thr) l1Start--;
+        int r1 = l1End - l1Start;
+        int d0End = l1Start, d0Start = d0End;
+        while (d0Start >= 0 && lum[row + d0Start] < thr) d0Start--;
+        int r0 = d0End - d0Start;
+        int l3Start = xR + 1, l3End = l3Start;
+        while (l3End < w && lum[row + l3End] >= thr) l3End++;
+        int r3 = l3End - l3Start;
+        int d4Start = l3End, d4End = d4Start;
+        while (d4End < w && lum[row + d4End] < thr) d4End++;
+        int r4 = d4End - d4Start;
+        int tot = r0 + r1 + r2 + r3 + r4;
+        return matchFinder11311(r0, r1, r2, r3, r4) && Math.abs(tot - expW) <= Math.max(4, expW / 4);
+    }
+
+    private static int findVertFinderSpan(int[] lum, int w, int h, int cx, int y, int maxSpan, int thr) {
+        if (cx < 0 || cx >= w || y < 2 || y >= h - 2) return -1;
+        if (lum[y * w + cx] >= thr) return -1;
+        int yT = y;
+        while (yT > 0 && lum[(yT - 1) * w + cx] < thr) yT--;
+        int yB = y;
+        while (yB + 1 < h && lum[(yB + 1) * w + cx] < thr) yB++;
+        int r2 = yB - yT + 1;
+        int l1End = yT - 1, l1Start = l1End;
+        while (l1Start >= 0 && lum[l1Start * w + cx] >= thr) l1Start--;
+        int r1 = l1End - l1Start;
+        int d0End = l1Start, d0Start = d0End;
+        while (d0Start >= 0 && lum[d0Start * w + cx] < thr) d0Start--;
+        int r0 = d0End - d0Start;
+        int l3Start = yB + 1, l3End = l3Start;
+        while (l3End < h && lum[l3End * w + cx] >= thr) l3End++;
+        int r3 = l3End - l3Start;
+        int d4Start = l3End, d4End = d4Start;
+        while (d4End < h && lum[d4End * w + cx] < thr) d4End++;
+        int r4 = d4End - d4Start;
+        int tot = r0 + r1 + r2 + r3 + r4;
+        if (tot > maxSpan || !matchFinder11311(r0, r1, r2, r3, r4)) return -1;
+        int cy = (yT + yB) / 2;
+        if (Math.abs(cy - y) > Math.max(4, tot / 4)) return -1;
+        return tot;
+    }
+
     /**
-     * Detects when a shipping/return label (e.g. from Amazon) was rotated 90 degrees and
-     * anisotropically stretched into the orthogonal page aspect ratio, defeating pure
-     * dimension-based {@link #shouldRotateToFill}.
+     * Measures exact physical aspect-ratio distortion from 1:1 geometric invariants inside a label:
+     *   1. Squeezed-invariant QR 1:1:3:1:1 finder patterns (works up to 2.3x squeeze, zero text needed)
+     *   2. Concentric multi-ring bullseyes / ellipses (e.g. UPS MaxiCode)
      *
-     * Uses three independent physical checks so normal upright labels, valid unstretched
-     * sideways 4x6 carrier labels, landscape slides, and photos are never altered:
-     *   1. Masks 1D barcode / border-rule cells and measures text-line projection variance
-     *      (horizontal vs vertical white inter-line corridors) in 2D text windows.
-     *   2. Measures the 60th-percentile 2D character glyph aspect ratio
-     *      (cap-height perpendicular to text baseline / advance width along baseline).
-     *      In any unstretched font (upright or native sideways 4x6), this ratio is ~1.25..1.70;
-     *      in a 90-deg rotated + aspect-stretched label, it collapses below 0.92.
-     *   3. Self-consistency check: confirms that rotating to align text upright and applying
-     *      stretch scaling to the target label restores glyph proportions into [1.02, 2.10].
+     * Returns the raw-frame vertical multiplier {@code fw / fh} needed to restore 1:1 square/circle
+     * proportions (e.g. > 1.0 when horizontally wide / vertically squashed), or 1.0f if none found.
+     */
+    public static float estimateGeometricAspectFix(int[] lum, int w, int h) {
+        if (lum == null || w < 64 || h < 64 || lum.length < w * h) return 1.0f;
+        int[] hist = new int[256];
+        int total = w * h;
+        int hStep = Math.max(1, total / 4096);
+        long hCnt = 0;
+        int minV = 255;
+        for (int i = 0; i < total; i += hStep) {
+            int v = lum[i];
+            if (v < 0) v = 0;
+            else if (v > 255) v = 255;
+            if (v < minV) minV = v;
+            hist[v]++;
+            hCnt++;
+        }
+        int p92 = percentileFromHist(hist, hCnt, 92);
+        if (p92 - minV < 55) return 1.0f;
+        int thr = Math.max(85, Math.min(200, (minV + p92) / 2));
+
+        int maxSym = Math.max(48, Math.min(w, h) / 2);
+        float[] qrRatios = new float[64];
+        int qrCnt = 0;
+        int[] runs = new int[5];
+
+        // Cue A: QR 1:1:3:1:1 finder pattern cross-scanner (scale-invariant per axis)
+        for (int y = 4; y < h - 4 && qrCnt < qrRatios.length; y += 2) {
+            int row = y * w;
+            int x = 0;
+            while (x < w && lum[row + x] >= thr) x++;
+            while (x < w) {
+                int start = x;
+                int state = 0;
+                boolean ok = true;
+                for (int s = 0; s < 5; s++) {
+                    boolean wantDark = (s % 2 == 0);
+                    int s0 = x;
+                    while (x < w && ((lum[row + x] < thr) == wantDark)) x++;
+                    runs[s] = x - s0;
+                    if (runs[s] <= 0) { ok = false; break; }
+                    state++;
+                }
+                if (ok && state == 5) {
+                    int fw = runs[0] + runs[1] + runs[2] + runs[3] + runs[4];
+                    if (fw >= 14 && fw <= maxSym
+                            && matchFinder11311(runs[0], runs[1], runs[2], runs[3], runs[4])) {
+                        int cx = start + runs[0] + runs[1] + runs[2] / 2;
+                        int fh = findVertFinderSpan(lum, w, h, cx, y, maxSym, thr);
+                        if (fh >= 14) {
+                            float ratio = fw / (float) fh;
+                            if (ratio >= 0.42f && ratio <= 2.35f) {
+                                int offY = Math.max(2, fh / 10);
+                                int offX = Math.max(2, fw / 10);
+                                boolean hOk = hasHorizFinderAt(lum, w, h, cx, y - offY, fw, thr)
+                                        && hasHorizFinderAt(lum, w, h, cx, y + offY, fw, thr);
+                                int fhL = findVertFinderSpan(lum, w, h, cx - offX, y, maxSym, thr);
+                                int fhR = findVertFinderSpan(lum, w, h, cx + offX, y, maxSym, thr);
+                                if (hOk && fhL >= 14 && fhR >= 14
+                                        && Math.abs(fhL - fh) <= Math.max(4, fh / 5)
+                                        && Math.abs(fhR - fh) <= Math.max(4, fh / 5)) {
+                                    qrRatios[qrCnt++] = ratio;
+                                }
+                            }
+                        }
+                    }
+                    // Advance by sliding 2 runs so overlapping finder candidates aren't missed
+                    x = start + runs[0] + runs[1];
+                } else {
+                    while (x < w && lum[row + x] >= thr) x++;
+                }
+            }
+        }
+        if (qrCnt >= 2) {
+            java.util.Arrays.sort(qrRatios, 0, qrCnt);
+            float med = qrRatios[qrCnt / 2];
+            int inliers = 0;
+            for (int i = 0; i < qrCnt; i++) {
+                if (Math.abs(qrRatios[i] - med) <= Math.max(0.10f, med * 0.10f)) inliers++;
+            }
+            if (inliers >= 2) {
+                return Math.abs(med - 1.0f) >= 0.08f ? med : 1.0f;
+            }
+        }
+
+        // Cue B: Concentric multi-ring bullseye / ellipse scanner (e.g. UPS MaxiCode)
+        float[] ringRatios = new float[32];
+        int ringCnt = 0;
+        for (int y = 8; y < h - 8 && ringCnt < ringRatios.length; y += 3) {
+            int row = y * w;
+            int x = 0;
+            while (x < w && lum[row + x] >= thr) x++;
+            while (x < w) {
+                int start = x;
+                boolean ok = true;
+                for (int s = 0; s < 5; s++) {
+                    boolean wantDark = (s % 2 == 0);
+                    int s0 = x;
+                    while (x < w && ((lum[row + x] < thr) == wantDark)) x++;
+                    runs[s] = x - s0;
+                    if (runs[s] <= 0) { ok = false; break; }
+                }
+                if (ok) {
+                    int fw = runs[0] + runs[1] + runs[2] + runs[3] + runs[4];
+                    if (fw >= 22 && fw <= maxSym
+                            && runs[0] >= 2 && runs[1] >= 2 && runs[2] >= 3 && runs[3] >= 2 && runs[4] >= 2
+                            && Math.abs(runs[0] - runs[4]) <= Math.max(3, (runs[0] + runs[4]) / 3)
+                            && Math.abs(runs[1] - runs[3]) <= Math.max(3, (runs[1] + runs[3]) / 3)) {
+                        int cx = start + runs[0] + runs[1] + runs[2] / 2;
+                        // Trace vertical 5-run concentric pattern through (cx, y)
+                        int yT = y;
+                        while (yT > 0 && lum[(yT - 1) * w + cx] < thr) yT--;
+                        int yB = y;
+                        while (yB + 1 < h && lum[(yB + 1) * w + cx] < thr) yB++;
+                        int v2 = yB - yT + 1;
+                        int l1e = yT - 1, l1s = l1e;
+                        while (l1s >= 0 && lum[l1s * w + cx] >= thr) l1s--;
+                        int v1 = l1e - l1s;
+                        int d0e = l1s, d0s = d0e;
+                        while (d0s >= 0 && lum[d0s * w + cx] < thr) d0s--;
+                        int v0 = d0e - d0s;
+                        int l3s = yB + 1, l3e = l3s;
+                        while (l3e < h && lum[l3e * w + cx] >= thr) l3e++;
+                        int v3 = l3e - l3s;
+                        int d4s = l3e, d4e = d4s;
+                        while (d4e < h && lum[d4e * w + cx] < thr) d4e++;
+                        int v4 = d4e - d4s;
+                        int fh = v0 + v1 + v2 + v3 + v4;
+                        int cy = (yT + yB) / 2;
+                        if (fh >= 22 && fh <= maxSym && Math.abs(cy - y) <= Math.max(3, fh / 6)
+                                && v0 >= 2 && v1 >= 2 && v2 >= 3 && v3 >= 2 && v4 >= 2
+                                && Math.abs(v0 - v4) <= Math.max(3, (v0 + v4) / 3)
+                                && Math.abs(v1 - v3) <= Math.max(3, (v1 + v3) / 3)) {
+                            float ratio = fw / (float) fh;
+                            if (ratio >= 0.42f && ratio <= 2.35f) {
+                                // Diagonal ellipse check: outer ring at 45 deg hits dark & inner gap hits light
+                                float rx = (fw - runs[0]) * 0.5f;
+                                float ry = (fh - v0) * 0.5f;
+                                float irx = (runs[2] + runs[1]) * 0.5f;
+                                float iry = (v2 + v1) * 0.5f;
+                                int diagRingDark = 0;
+                                int diagGapLight = 0;
+                                final float c45 = 0.7071f;
+                                for (int sgnX = -1; sgnX <= 1; sgnX += 2) {
+                                    for (int sgnY = -1; sgnY <= 1; sgnY += 2) {
+                                        int ox = Math.round(cx + sgnX * rx * c45);
+                                        int oy = Math.round(cy + sgnY * ry * c45);
+                                        int ix = Math.round(cx + sgnX * irx * c45);
+                                        int iy = Math.round(cy + sgnY * iry * c45);
+                                        if (ox >= 0 && ox < w && oy >= 0 && oy < h && lum[oy * w + ox] < thr) {
+                                            diagRingDark++;
+                                        }
+                                        if (ix >= 0 && ix < w && iy >= 0 && iy < h && lum[iy * w + ix] >= thr) {
+                                            diagGapLight++;
+                                        }
+                                    }
+                                }
+                                if (diagRingDark >= 3 && diagGapLight >= 3) {
+                                    ringRatios[ringCnt++] = ratio;
+                                }
+                            }
+                        }
+                    }
+                    x = start + runs[0] + runs[1];
+                } else {
+                    while (x < w && lum[row + x] >= thr) x++;
+                }
+            }
+        }
+        if (ringCnt >= 2) {
+            java.util.Arrays.sort(ringRatios, 0, ringCnt);
+            float med = ringRatios[ringCnt / 2];
+            int inliers = 0;
+            for (int i = 0; i < ringCnt; i++) {
+                if (Math.abs(ringRatios[i] - med) <= Math.max(0.10f, med * 0.10f)) inliers++;
+            }
+            if (inliers >= 2) {
+                return Math.abs(med - 1.0f) >= 0.08f ? med : 1.0f;
+            }
+        }
+        return 1.0f;
+    }
+
+    /**
+     * Detects when a shipping/return label (e.g. from Amazon) was rotated 90 degrees and/or
+     * anisotropically squeezed into the wrong aspect ratio, defeating pure dimension-based
+     * {@link #shouldRotateToFill}.
      */
     public static AutoLayoutTransform detectRotatedStretchedLabel(int[] lum, int w, int h,
                                                                   int printablePx, int targetRows,
                                                                   boolean dieCut) {
+        return detectDistortedLabelTransform(lum, w, h, printablePx, targetRows, dieCut, -1f, -1f, 1.0f);
+    }
+
+    /**
+     * Unified geometric + neural distortion detector: fuses 1:1 QR/bullseye invariants,
+     * 2D text-line & glyph aspect analysis, and QLN4 orientation/aspect predictions to recover
+     * exact 4-way rotation (0/90/180/270) and continuous intrinsic {@code aspectFix}.
+     */
+    public static AutoLayoutTransform detectDistortedLabelTransform(int[] lum, int w, int h,
+                                                                    int printablePx, int targetRows,
+                                                                    boolean dieCut,
+                                                                    float neuralRot90Prob,
+                                                                    float neuralRot180Prob,
+                                                                    float neuralAspectFix) {
         int stdRot = shouldRotateToFill(w, h, printablePx, targetRows) ? 90 : 0;
         if (lum == null || w < 64 || h < 64 || lum.length < w * h
                 || printablePx <= 0 || targetRows <= 0) {
-            return new AutoLayoutTransform(stdRot, false, false);
+            return new AutoLayoutTransform(stdRot, false, false, 1.0f);
         }
 
         // Subsample to maxDim <= 900 so runtime stays < 4 ms on any PDF/image
@@ -280,13 +542,32 @@ public final class BrotherRaster {
             }
         }
 
+        final float rawGeomFix = estimateGeometricAspectFix(work, sw, sh);
+        final boolean hasGeomDistort = Math.abs(rawGeomFix - 1.0f) >= 0.12f;
+
         if (textWinCount < 3) {
-            return new AutoLayoutTransform(stdRot, false, false);
+            int rot = (neuralRot90Prob >= 0.65f) ? 90 : stdRot;
+            if (neuralRot180Prob >= 0.68f) rot = (rot + 180) % 360;
+            float geomFix = (rot == 90 || rot == 270) ? (1.0f / rawGeomFix) : rawGeomFix;
+            if (hasGeomDistort && geomFix >= 0.42f && geomFix <= 2.35f) {
+                return new AutoLayoutTransform(rot, true, true, geomFix);
+            }
+            if (Math.abs(neuralAspectFix - 1.0f) >= 0.24f
+                    && neuralAspectFix >= 0.45f && neuralAspectFix <= 2.30f) {
+                return new AutoLayoutTransform(rot, true, true, neuralAspectFix);
+            }
+            return new AutoLayoutTransform(rot, false, false, 1.0f);
         }
         boolean textVertical = sumVarCols >= sumVarRows * 1.45;
         boolean textHorizontal = sumVarRows >= sumVarCols * 1.45;
         if (!textVertical && !textHorizontal) {
-            return new AutoLayoutTransform(stdRot, false, false);
+            int rot = (neuralRot90Prob >= 0.65f) ? 90 : stdRot;
+            if (neuralRot180Prob >= 0.68f) rot = (rot + 180) % 360;
+            float geomFix = (rot == 90 || rot == 270) ? (1.0f / rawGeomFix) : rawGeomFix;
+            if (hasGeomDistort && geomFix >= 0.42f && geomFix <= 2.35f) {
+                return new AutoLayoutTransform(rot, true, true, geomFix);
+            }
+            return new AutoLayoutTransform(rot, false, false, 1.0f);
         }
 
         // Step 2: 8-connected 2D glyph aspect ratio (perp / para) inside 2D text cells
@@ -368,13 +649,25 @@ public final class BrotherRaster {
         }
 
         if (ratioCount < 10) {
-            return new AutoLayoutTransform(stdRot, false, false);
+            int rot = (textVertical && hasGeomDistort) ? 90
+                    : ((textHorizontal && hasGeomDistort) ? 0 : stdRot);
+            if (neuralRot180Prob >= 0.68f) rot = (rot + 180) % 360;
+            float geomFix = (rot == 90 || rot == 270) ? (1.0f / rawGeomFix) : rawGeomFix;
+            if (hasGeomDistort && geomFix >= 0.42f && geomFix <= 2.35f) {
+                return new AutoLayoutTransform(rot, true, true, geomFix);
+            }
+            if (Math.abs(neuralAspectFix - 1.0f) >= 0.24f
+                    && neuralAspectFix >= 0.45f && neuralAspectFix <= 2.30f) {
+                return new AutoLayoutTransform(rot, true, true, neuralAspectFix);
+            }
+            return new AutoLayoutTransform(rot, false, false, 1.0f);
         }
         java.util.Arrays.sort(ratios, 0, ratioCount);
         float p60 = ratios[(ratioCount * 60) / 100];
 
-        // Step 3: Content-aligned rotation + restored-typography self-consistency check
+        // Step 3: Content-aligned rotation + exact geometric / glyph / neural continuous aspect fix
         int alignedRot = textVertical ? 90 : 0;
+        int alignedRot4 = (neuralRot180Prob >= 0.68f) ? ((alignedRot + 180) % 360) : alignedRot;
         int wAfter = (alignedRot == 90) ? h : w;
         int hAfter = (alignedRot == 90) ? w : h;
         int effRows = dieCut
@@ -385,21 +678,42 @@ public final class BrotherRaster {
         float corr = sy / Math.max(1e-5f, sx);
         float restored = p60 * corr;
 
-        if ((p60 < 0.92f && corr > 1.22f && restored >= 1.02f && restored <= 2.10f)
-                || (p60 > 2.05f && corr < 0.82f && restored >= 1.02f && restored <= 1.95f)) {
-            return new AutoLayoutTransform(alignedRot, true, true);
+        // Priority 1: Exact 1:1 geometric invariant (QR finder / MaxiCode bullseye)
+        float alignedGeomFix = (alignedRot == 90) ? (1.0f / rawGeomFix) : rawGeomFix;
+        if (hasGeomDistort && alignedGeomFix >= 0.42f && alignedGeomFix <= 2.35f) {
+            return new AutoLayoutTransform(alignedRot4, true, true, alignedGeomFix);
         }
+
+        // Priority 2: 2D glyph aspect distortion (both rotated+stretched AND 0-deg landscape-squeezed!)
+        float glyphFix = Math.max(0.45f, Math.min(2.30f, 1.38f / Math.max(0.25f, p60)));
+        boolean classicStretch = (p60 < 0.92f && corr > 1.22f && restored >= 1.02f && restored <= 2.10f)
+                || (p60 > 2.05f && corr < 0.82f && restored >= 1.02f && restored <= 1.95f);
+        boolean landscapeSquash = textHorizontal && p60 < 0.90f && glyphFix >= 1.25f;
+        boolean neuralCorroborated = (p60 < 1.02f && neuralAspectFix >= 1.25f)
+                || (p60 > 1.88f && neuralAspectFix <= 0.80f);
+        if (classicStretch || landscapeSquash || neuralCorroborated) {
+            float fusedFix = glyphFix;
+            if ((glyphFix > 1.0f && neuralAspectFix > 1.08f)
+                    || (glyphFix < 1.0f && neuralAspectFix < 0.92f)) {
+                fusedFix = Math.max(0.45f, Math.min(2.30f, 0.72f * glyphFix + 0.28f * neuralAspectFix));
+            }
+            return new AutoLayoutTransform(alignedRot4, true, true, fusedFix);
+        }
+
         // Near-square unstretched orientation disambiguation on portrait QL targets
         if (p60 >= 1.05f && p60 <= 1.90f && textWinCount >= 4 && targetRows > printablePx * 1.15f) {
             float whRatio = w / (float) Math.max(1, h);
             if (whRatio >= 0.85f && whRatio <= 1.0f && sumVarCols >= sumVarRows * 2.0) {
-                return new AutoLayoutTransform(90, false, false);
+                int r90 = (neuralRot180Prob >= 0.68f) ? 270 : 90;
+                return new AutoLayoutTransform(r90, false, false, 1.0f);
             }
             if (whRatio > 1.0f && whRatio <= 1.18f && sumVarRows >= sumVarCols * 2.0) {
-                return new AutoLayoutTransform(0, false, false);
+                int r0 = (neuralRot180Prob >= 0.68f) ? 180 : 0;
+                return new AutoLayoutTransform(r0, false, false, 1.0f);
             }
         }
-        return new AutoLayoutTransform(stdRot, false, false);
+        int finalStdRot = (neuralRot180Prob >= 0.68f) ? ((stdRot + 180) % 360) : stdRot;
+        return new AutoLayoutTransform(finalStdRot, false, false, 1.0f);
     }
 
     /**
@@ -3875,6 +4189,65 @@ public final class BrotherRaster {
             }
         }
         return out;
+    }
+
+    /**
+     * Neural-guided label restoration pipeline:
+     *   1. Illumination recovery: runs local Sauvola shadow/glare normalization when QLN4 flags
+     *      uneven camera lighting ({@code illuminationNeed >= 0.55}) on non-white paper, else
+     *      standard {@link #autoLevelPaper}.
+     *   2. Halo-free morphological-clamped unsharp mask: when QLN4 flags optical/upscale blur
+     *      ({@code sharpenNeed >= 0.42}) on non-photo labels, crispens barcode bars & text strokes
+     *      while clamping strictly to the local 3x3 [min, max] so white quiet zones stay 255.
+     */
+    public static int[] restoreLabelLuminance(int[] lum, int w, int h,
+                                              float illuminationNeed, float sharpenNeed) {
+        if (lum == null || w <= 0 || h <= 0 || lum.length < w * h) return lum;
+        int total = w * h;
+        int[] work;
+        if (w >= 96 && h >= 96 && illuminationNeed >= 0.55f) {
+            int[] hist = new int[256];
+            int step = Math.max(1, total / 4096);
+            long cnt = 0;
+            for (int i = 0; i < total; i += step) {
+                int v = lum[i];
+                hist[v < 0 ? 0 : (v > 255 ? 255 : v)]++;
+                cnt++;
+            }
+            int p90 = percentileFromHist(hist, cnt, 90);
+            work = (p90 < 245) ? normalizeShadowSauvola(lum, w, h) : autoLevelPaper(lum, w, h);
+        } else {
+            work = autoLevelPaper(lum, w, h);
+        }
+
+        if (sharpenNeed >= 0.42f && w >= 64 && h >= 64 && !isPredominantlyPhoto(work, w, h)) {
+            int gain = Math.round(Math.min(1.0f, sharpenNeed) * 140f);
+            int[] sharp = new int[total];
+            System.arraycopy(work, 0, sharp, 0, w);
+            System.arraycopy(work, (h - 1) * w, sharp, (h - 1) * w, w);
+            for (int y = 1; y < h - 1; y++) {
+                int r = y * w;
+                sharp[r] = work[r];
+                sharp[r + w - 1] = work[r + w - 1];
+                for (int x = 1; x < w - 1; x++) {
+                    int idx = r + x;
+                    int v = work[idx];
+                    int vL = work[idx - 1], vR = work[idx + 1];
+                    int vU = work[idx - w], vD = work[idx + w];
+                    int mn = v, mx = v;
+                    if (vL < mn) mn = vL; else if (vL > mx) mx = vL;
+                    if (vR < mn) mn = vR; else if (vR > mx) mx = vR;
+                    if (vU < mn) mn = vU; else if (vU > mx) mx = vU;
+                    if (vD < mn) mn = vD; else if (vD > mx) mx = vD;
+                    int s = v + ((4 * v - vL - vR - vU - vD) * gain) / 128;
+                    if (s < mn) s = mn;
+                    else if (s > mx) s = mx;
+                    sharp[idx] = s;
+                }
+            }
+            return sharp;
+        }
+        return work;
     }
 
     private static int percentileFromHist(int[] hist, long total, int pct) {

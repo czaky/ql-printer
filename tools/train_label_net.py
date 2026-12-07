@@ -32,11 +32,11 @@ import torch.nn as nn
 import torch.nn.functional as F
 from torch.utils.data import IterableDataset, DataLoader
 
-MAGIC_V3 = 0x514C4E33
+MAGIC_V4 = 0x514C4E34
 IN_SIZE = 96
-IN_CH = 6
+IN_CH = 8
 GRID = 24
-OUT_CH = 9
+OUT_CH = 12
 
 
 # ---- Bit-exact feature extractor matching org.qlprint.QlLabelNet.extractFeatures ----
@@ -49,7 +49,7 @@ def _hist_pct(hist: np.ndarray, total: int, pct: int) -> int:
 
 
 def extract_features_exact(lum: np.ndarray) -> np.ndarray:
-    """Extracts 6x96x96 float32 structural & brightness features matching Java QlLabelNet (QLN3)."""
+    """Extracts 8x96x96 float32 structural, brightness, anisotropy & sharpness features (QLN4)."""
     h, w = lum.shape
     flat = lum.reshape(-1)
     total_px = h * w
@@ -71,8 +71,11 @@ def extract_features_exact(lum: np.ndarray) -> np.ndarray:
     vd = np.empty_like(v)
     vd[:-1, :] = v[1:, :]
     vd[-1, :] = v[-1, :]
-    gx = np.abs(v - vr)
-    gy = np.abs(v - vd)
+    dx = v - vr
+    dy = v - vd
+    gx = np.abs(dx)
+    gy = np.abs(dy)
+    lap = np.abs(dx + dy)
 
     if (h % IN_SIZE == 0) and (w % IN_SIZE == 0) and (h // IN_SIZE <= 8) and (w // IN_SIZE <= 8):
         ch_h = h // IN_SIZE
@@ -80,14 +83,19 @@ def extract_features_exact(lum: np.ndarray) -> np.ndarray:
         vc = v.reshape(IN_SIZE, ch_h, IN_SIZE, ch_w)
         gxc = gx.reshape(IN_SIZE, ch_h, IN_SIZE, ch_w)
         gyc = gy.reshape(IN_SIZE, ch_h, IN_SIZE, ch_w)
+        lapc = lap.reshape(IN_SIZE, ch_h, IN_SIZE, ch_w)
         rc = lum_f.reshape(IN_SIZE, ch_h, IN_SIZE, ch_w)
+        gx_mean = gxc.mean(axis=(1, 3))
+        gy_mean = gyc.mean(axis=(1, 3))
         feat = np.empty((IN_CH, IN_SIZE, IN_SIZE), dtype=np.float32)
         feat[0] = (255.0 - vc.mean(axis=(1, 3))) / 255.0
-        feat[1] = np.minimum(1.0, gxc.mean(axis=(1, 3)) * (2.5 / 255.0))
-        feat[2] = np.minimum(1.0, gyc.mean(axis=(1, 3)) * (2.5 / 255.0))
+        feat[1] = np.minimum(1.0, gx_mean * (2.5 / 255.0))
+        feat[2] = np.minimum(1.0, gy_mean * (2.5 / 255.0))
         feat[3] = (255.0 - vc.min(axis=(1, 3))) / 255.0
         feat[4] = rc.mean(axis=(1, 3)) / 255.0
         feat[5] = np.minimum(1.0, rc.std(axis=(1, 3)) / 96.0)
+        feat[6] = 0.5 + 0.5 * ((gx_mean - gy_mean) / (gx_mean + gy_mean + 16.0))
+        feat[7] = np.minimum(1.0, lapc.mean(axis=(1, 3)) * (2.0 / 255.0))
         return feat
 
     feat = np.zeros((IN_CH, IN_SIZE, IN_SIZE), dtype=np.float32)
@@ -103,12 +111,16 @@ def extract_features_exact(lum: np.ndarray) -> np.ndarray:
             xs = slice(x0, x1, sx)
             vp = v[ys, xs]
             rp = lum_f[ys, xs]
+            gxm = float(gx[ys, xs].mean())
+            gym = float(gy[ys, xs].mean())
             feat[0, r, c] = (255.0 - float(vp.mean())) / 255.0
-            feat[1, r, c] = min(1.0, float(gx[ys, xs].mean()) * (2.5 / 255.0))
-            feat[2, r, c] = min(1.0, float(gy[ys, xs].mean()) * (2.5 / 255.0))
+            feat[1, r, c] = min(1.0, gxm * (2.5 / 255.0))
+            feat[2, r, c] = min(1.0, gym * (2.5 / 255.0))
             feat[3, r, c] = (255.0 - float(vp.min())) / 255.0
             feat[4, r, c] = float(rp.mean()) / 255.0
             feat[5, r, c] = min(1.0, float(rp.std()) / 96.0)
+            feat[6, r, c] = 0.5 + 0.5 * ((gxm - gym) / (gxm + gym + 16.0))
+            feat[7, r, c] = min(1.0, float(lap[ys, xs].mean()) * (2.0 / 255.0))
     return feat
 
 
@@ -308,10 +320,18 @@ def _blit(page: np.ndarray, asset: np.ndarray, lx: int, ly: int, dw: int, dh: in
 def _make_procedural_label(lw: int, lh: int, carrier: int, border_style: int, rng: random.Random) -> np.ndarray:
     lbl = np.full((lh, lw), 255, dtype=np.uint8)
     pad = max(6, lw // 28)
-    if carrier == 0:  # UPS / Amazon Ground
+    if carrier == 0:  # UPS / Amazon Ground (with MaxiCode bullseye or QR)
         _draw_text_lines(lbl, pad + 6, pad + 18, lw - 2 * pad - 12, 3, rng)
         lbl[lh * 28 // 100:lh * 28 // 100 + 3, pad:lw - pad] = 0
-        _draw_qr(lbl, pad + 6, lh * 31 // 100, max(28, lw // 5), rng)
+        if rng.random() < 0.55:
+            # Concentric 3-ring UPS MaxiCode bullseye
+            bsz = max(28, lw // 5)
+            bcx, bcy = pad + 6 + bsz // 2, lh * 31 // 100 + bsz // 2
+            cv2.circle(lbl, (bcx, bcy), max(10, bsz // 2 - 2), 0, 2)
+            cv2.circle(lbl, (bcx, bcy), max(6, bsz // 3), 0, 2)
+            cv2.circle(lbl, (bcx, bcy), max(3, bsz // 7), 0, -1)
+        else:
+            _draw_qr(lbl, pad + 6, lh * 31 // 100, max(28, lw // 5), rng)
         _draw_text_lines(lbl, pad + lw // 4, lh * 34 // 100, lw * 65 // 100, 2, rng)
         lbl[lh * 46 // 100:lh * 46 // 100 + 6, pad:lw - pad] = 0
         _draw_barcode_1d(lbl, pad + 12, lh * 57 // 100, lw - 2 * pad - 24, lh * 15 // 100, True, rng)
@@ -365,15 +385,15 @@ def generate_page(rng: random.Random, pools, is_val: bool):
             page = (blk + (page.astype(np.int32) * (wht - blk)) // 255).astype(np.uint8)
         ph, pw = page.shape
         rot90 = ((bx1 - bx0) * pw) > ((by1 - by0) * ph * 1.15)
-        return extract_features_exact(page), [(bx0, by0, bx1, by1, kind, rot90, False)]
+        # (x0, y0, x1, y1, kind, rot90, rot180, gt_ang, gt_log_asp, gt_illum, gt_sharp)
+        return extract_features_exact(page), [(bx0, by0, bx1, by1, kind, rot90, False, 0.0, 0.0, 0.90, 0.25)]
 
-    # 16% synthetic dark-cardboard / skewed (+-22 deg) / small-to-large / glare-spotted sticker cases
-    if rng.random() < 0.16:
+    # 15% synthetic dark-cardboard / skewed (+-22 deg) / small-to-large / glare-spotted sticker cases
+    if rng.random() < 0.15:
         landscape = rng.random() < 0.45
         pw, ph = (576, 384) if landscape else (384, 576)
         bg_lum = rng.randint(35, 165)
         page = np.full((ph, pw), bg_lum, dtype=np.uint8)
-        # Mild cardboard grain / gradient + optional box seam
         grad = np.linspace(-20, 20, pw, dtype=np.int16)[None, :]
         page = np.clip(page.astype(np.int16) + grad, 10, 205).astype(np.uint8)
         if rng.random() < 0.45:
@@ -383,6 +403,7 @@ def generate_page(rng: random.Random, pools, is_val: bool):
         kind = 0 if lbl.shape[0] >= lbl.shape[1] * 0.9 else 1
         rot = rng.choice([0, 1, 2, 3])
         sideways = rot in (1, 3)
+        upside = rot in (2, 3)
         src = np.rot90(lbl, rot)
         sh, sw = src.shape
         asp = max(0.5, min(2.1, sw / max(1.0, sh)))
@@ -406,17 +427,24 @@ def generate_page(rng: random.Random, pools, is_val: bool):
             ly = rng.randint(8, ph - nh - 8)
             m = rot_mask > 128
             page[ly:ly + nh, lx:lx + nw][m] = rot_card[m]
-            if rng.random() < 0.35:
+            gt_illum = 0.85
+            if rng.random() < 0.40:
                 gx_c = rng.randint(lx, lx + nw)
                 gy_c = rng.randint(ly, ly + nh)
                 rad = rng.randint(24, 72)
                 glare = np.zeros((ph, pw), dtype=np.uint8)
-                cv2.circle(glare, (gx_c, gy_c), rad, rng.randint(40, 110), -1)
+                cv2.circle(glare, (gx_c, gy_c), rad, rng.randint(45, 115), -1)
                 glare = cv2.GaussianBlur(glare, (0, 0), rad * 0.45)
                 page = np.clip(page.astype(np.int16) + glare.astype(np.int16), 0, 255).astype(np.uint8)
-            gt_rot90 = sideways or (nw > nh * 1.15)
+                gt_illum = 1.0
+            gt_sharp = 0.0
+            if rng.random() < 0.30:
+                sig = rng.uniform(0.8, 1.8)
+                page = cv2.GaussianBlur(page, (0, 0), sig)
+                gt_sharp = min(1.0, sig / 1.8)
             gt_ang = max(-1.0, min(1.0, angle / 25.0))
-            return extract_features_exact(page), [(lx / pw, ly / ph, (lx + nw) / pw, (ly + nh) / ph, kind, gt_rot90, False, gt_ang)]
+            return extract_features_exact(page), [(lx / pw, ly / ph, (lx + nw) / pw, (ly + nh) / ph,
+                                                   kind, sideways, upside, gt_ang, 0.0, gt_illum, gt_sharp)]
 
     use_web = (rng.random() < 0.76)
     mode = rng.randint(0, 12) if use_web else rng.randint(0, 8)
@@ -451,19 +479,27 @@ def generate_page(rng: random.Random, pools, is_val: bool):
                 txt = f"Plain document paragraph line {r + 1} without any barcode."
                 cv2.putText(page, txt, (22, ly), cv2.FONT_HERSHEY_SIMPLEX, font_sc, rng.randint(0, 40), 1, cv2.LINE_AA)
         elif mode in (0, 1, 2):
-            # Single real shipping label at arbitrary location, 4 orientations, scale 28%..92%, optional stretch
+            # Single real shipping label: 4 orientations, continuous aspect squeeze (32%), clutter
             lbl = ship_pool[rng.randrange(len(ship_pool))]
             rot = rng.randint(0, 3)
             sideways = rot in (1, 3)
-            stretched = (rng.random() < 0.22)
+            upside = rot in (2, 3)
+            stretched = (rng.random() < 0.32)
             bh_src, bw_src = lbl.shape
-            asp = (bh_src / max(1.0, bw_src)) if sideways else (bw_src / max(1.0, bh_src))
+            aspect_fix = 1.0
             if stretched:
-                asp *= rng.uniform(0.55, 0.78) if rng.random() < 0.5 else rng.uniform(1.30, 1.80)
-            asp = max(0.45, min(2.35, asp))
-            dw = max(96, min(pw - 24, int(round(pw * rng.uniform(0.32, 0.90)))))
+                aspect_fix = rng.uniform(0.48, 0.78) if rng.random() < 0.42 else rng.uniform(1.28, 2.15)
+            upright_wh = (bw_src / max(1.0, bh_src)) * aspect_fix
+            asp = (1.0 / max(0.25, upright_wh)) if sideways else upright_wh
+            asp = max(0.42, min(2.40, asp))
+            dw = max(96, min(pw - 24, int(round(pw * rng.uniform(0.34, 0.90)))))
             dh = max(96, min(ph - 76, int(round(dw / asp))))
             dw = max(96, min(pw - 24, int(round(dh * asp))))
+            # Compute actual realized aspect_fix after clamping dw, dh to page bounds
+            actual_uwh = (dh / max(1.0, dw)) if sideways else (dw / max(1.0, dh))
+            true_uwh = bw_src / max(1.0, bh_src)
+            realized_fix = max(0.43, min(2.34, actual_uwh / max(0.25, true_uwh))) if stretched else 1.0
+            gt_log_asp = max(-1.0, min(1.0, math.log(realized_fix) / 0.85))
             lx = rng.randint(10, max(10, pw - dw - 10))
             ly = rng.randint(24, max(24, ph - dh - 36))
 
@@ -487,19 +523,17 @@ def generate_page(rng: random.Random, pools, is_val: bool):
 
             _blit(page, lbl, lx, ly, dw, dh, rot, multiply=False)
             _draw_border(page, lx, ly, lx + dw - 1, ly + dh - 1, rng.randint(0, 3), rng)
-            # 18% chance: place a tiny half-cropped edge barcode fragment in unused corner (labeled 0 / ignore!)
             if chopped_pool and rng.random() < 0.18:
                 frag = chopped_pool[rng.randrange(len(chopped_pool))]
                 fh, fw = frag.shape
-                # Take only a clipped 25% edge strip and place flush at page bottom or top
                 strip = frag[fh * 3 // 4:, :fw // 2]
                 if ly >= 72:
                     _blit(page, strip, rng.randint(0, pw // 2), 0, min(110, pw // 3), min(38, ly - 16), 0, multiply=True)
                 elif ph - (ly + dh) >= 72:
                     sh_f = min(38, ph - (ly + dh) - 16)
                     _blit(page, strip, rng.randint(0, pw // 2), ph - sh_f, min(110, pw // 3), sh_f, 0, multiply=True)
-            gt_rot90 = sideways or ((not stretched) and dw > dh * 1.15)
-            boxes.append((lx / pw, ly / ph, (lx + dw) / pw, (ly + dh) / ph, 0, gt_rot90, stretched))
+            boxes.append((lx / pw, ly / ph, (lx + dw) / pw, (ly + dh) / ph,
+                          0, sideways, upside, 0.0, gt_log_asp, 0.0, 0.0))
         elif mode in (3, 4):
             # Single real RMA slip / cropped 1D/2D barcode tag
             slip = rma_pool[rng.randrange(len(rma_pool))]
@@ -608,15 +642,22 @@ def generate_page(rng: random.Random, pools, is_val: bool):
             _draw_text_lines(page, lx + lw + 28, 40, pw - (lx + lw + 42), 7, rng)
             _draw_text_lines(page, 18, ly + lh + 38, pw - 36, 6, rng)
             boxes.append((lx / pw, ly / ph, (lx + lw) / pw, (ly + lh) / ph, 0, False, False))
-        elif mode == 6:  # QR dropoff card
+        elif mode == 6:  # QR dropoff card (35% chance of landscape/narrow aspect squeeze!)
             cw = int(pw * rng.uniform(0.36, 0.48))
             ch = int(cw * rng.uniform(1.05, 1.25))
-            cx, cy = (pw - cw) // 2, rng.randint(135, 190)
+            qr_card = np.full((ch, cw), 255, dtype=np.uint8)
+            _draw_qr(qr_card, cw // 6, 16, cw * 2 // 3, rng)
+            _draw_text_lines(qr_card, 10, ch - 22, cw - 20, 1, rng)
+            sq_fix = rng.uniform(1.30, 2.00) if rng.random() < 0.35 else 1.0
+            dw = min(pw - 24, int(round(cw * math.sqrt(sq_fix))))
+            dh = max(76, int(round(ch / math.sqrt(sq_fix))))
+            realized = (dw / max(1.0, dh)) / (cw / max(1.0, ch))
+            gt_log_asp = max(-1.0, min(1.0, math.log(realized) / 0.85)) if sq_fix > 1.05 else 0.0
+            cx, cy = (pw - dw) // 2, rng.randint(135, max(136, ph - dh - 70))
             _draw_text_lines(page, 20, 34, pw - 40, 3, rng)
-            _draw_qr(page, cx + cw // 6, cy + 16, cw * 2 // 3, rng)
-            _draw_text_lines(page, cx + 10, cy + ch - 22, cw - 20, 1, rng)
-            _draw_text_lines(page, 20, cy + ch + 40, pw - 40, 3, rng)
-            boxes.append((cx / pw, cy / ph, (cx + cw) / pw, (cy + ch) / ph, 1, cw > ch * 1.15, False))
+            _blit(page, qr_card, cx, cy, dw, dh, 0, multiply=False)
+            _draw_text_lines(page, 20, cy + dh + 36, pw - 40, 3, rng)
+            boxes.append((cx / pw, cy / ph, (cx + dw) / pw, (cy + dh) / ph, 1, False, False, 0.0, gt_log_asp, 0.0, 0.0))
         else:  # Borderless FedEx / DHL half-sheet with mid-page fold line
             lw = int(pw * rng.uniform(0.72, 0.86))
             lh = int(lw * rng.uniform(0.62, 0.72))
@@ -627,26 +668,66 @@ def generate_page(rng: random.Random, pools, is_val: bool):
             _draw_text_lines(page, 20, ly + lh + 50, pw - 40, 5, rng)
             boxes.append((lx / pw, ly / ph, (lx + lw) / pw, (ly + lh) / ph, 0, True, False))
 
-    # Realistic dim preview / scan contrast augmentation
-    if rng.random() < 0.30:
-        blk = rng.randint(18, 82)
-        wht = rng.randint(195, 240)
-        page = (blk + (page.astype(np.int32) * (wht - blk)) // 255).astype(np.uint8)
+    # Realistic illumination (shadow/glare) & blur/low-res degradations with restoration ground truth!
+    gt_illum = 0.0
+    gt_sharp = 0.0
+    if rng.random() < 0.28:
+        # Directional shadow gradient / phone shadow / dim contrast
+        if rng.random() < 0.65:
+            shade_lo = rng.randint(95, 165)
+            shade_hi = rng.randint(215, 255)
+            if rng.random() < 0.5:
+                ramp = np.linspace(shade_lo, shade_hi, pw, dtype=np.float32)[None, :] / 255.0
+            else:
+                ramp = np.linspace(shade_lo, shade_hi, ph, dtype=np.float32)[:, None] / 255.0
+            page = np.clip(page.astype(np.float32) * ramp, 0, 255).astype(np.uint8)
+            gt_illum = min(1.0, (255.0 - shade_lo) / 145.0)
+        else:
+            blk = rng.randint(25, 85)
+            wht = rng.randint(180, 232)
+            page = (blk + (page.astype(np.int32) * (wht - blk)) // 255).astype(np.uint8)
+            gt_illum = 0.65
+
+    if rng.random() < 0.26:
+        # Optical defocus blur or downscale-upscale low-res screenshot blur
+        if rng.random() < 0.55:
+            sig = rng.uniform(0.9, 2.0)
+            page = cv2.GaussianBlur(page, (0, 0), sig)
+            gt_sharp = min(1.0, sig / 1.9)
+        else:
+            sc = rng.uniform(0.42, 0.66)
+            small = cv2.resize(page, (max(48, int(pw * sc)), max(48, int(ph * sc))), interpolation=cv2.INTER_AREA)
+            page = cv2.resize(small, (pw, ph), interpolation=cv2.INTER_LINEAR)
+            gt_sharp = min(1.0, (0.78 - sc) / 0.36)
+
+    # Normalize all box tuples to 11 elements:
+    # (x0, y0, x1, y1, kind, rot90, rot180, gt_ang, gt_log_asp, gt_illum, gt_sharp)
+    norm_boxes = []
+    for b in boxes:
+        if len(b) >= 11:
+            norm_boxes.append((b[0], b[1], b[2], b[3], b[4], bool(b[5]), bool(b[6]),
+                               float(b[7]), float(b[8]), max(float(b[9]), gt_illum), max(float(b[10]), gt_sharp)))
+        else:
+            norm_boxes.append((b[0], b[1], b[2], b[3], b[4], bool(b[5]), False,
+                               0.0, 0.0, gt_illum, gt_sharp))
 
     feat = extract_features_exact(page)
-    return feat, boxes
+    return feat, norm_boxes
 
 
 def encode_targets(boxes):
-    """Encodes GT boxes onto the 24x24 FCOS target grid."""
+    """Encodes GT boxes onto the 24x24 FCOS target grid for QLN4 (12 output channels)."""
     cls_t = np.zeros((2, GRID, GRID), dtype=np.float32)
     pos_m = np.zeros((GRID, GRID), dtype=np.float32)
     box_t = np.zeros((4, GRID, GRID), dtype=np.float32)
-    rot_t = np.zeros((GRID, GRID), dtype=np.float32)
-    str_t = np.zeros((GRID, GRID), dtype=np.float32)
+    rot90_t = np.zeros((GRID, GRID), dtype=np.float32)
+    rot180_t = np.zeros((GRID, GRID), dtype=np.float32)
     ang_t = np.zeros((GRID, GRID), dtype=np.float32)
+    asp_t = np.zeros((GRID, GRID), dtype=np.float32)
+    illum_t = np.zeros((GRID, GRID), dtype=np.float32)
+    sharp_t = np.zeros((GRID, GRID), dtype=np.float32)
     if not boxes:
-        return cls_t, pos_m, box_t, rot_t, str_t, ang_t
+        return cls_t, pos_m, box_t, rot90_t, rot180_t, ang_t, asp_t, illum_t, sharp_t
 
     for gy in range(GRID):
         cy = (gy + 0.5) / GRID
@@ -663,8 +744,7 @@ def encode_targets(boxes):
                         best_area = area
                         best = b
             if best is not None:
-                x0, y0, x1, y1, kind, rot90, stretched = best[:7]
-                gt_ang = float(best[7]) if len(best) > 7 else 0.0
+                x0, y0, x1, y1, kind, rot90, rot180, gt_ang, gt_log_asp, gt_illum, gt_sharp = best
                 dl, dr = max(0.01, min(0.99, cx - x0)), max(0.01, min(0.99, x1 - cx))
                 dt, db = max(0.01, min(0.99, cy - y0)), max(0.01, min(0.99, y1 - cy))
                 cness = math.sqrt((min(dl, dr) / max(1e-4, max(dl, dr))) * (min(dt, db) / max(1e-4, max(dt, db))))
@@ -675,10 +755,13 @@ def encode_targets(boxes):
                 box_t[1, gy, gx] = dt
                 box_t[2, gy, gx] = dr
                 box_t[3, gy, gx] = db
-                rot_t[gy, gx] = 1.0 if rot90 else 0.0
-                str_t[gy, gx] = 1.0 if stretched else 0.0
+                rot90_t[gy, gx] = 1.0 if rot90 else 0.0
+                rot180_t[gy, gx] = 1.0 if rot180 else 0.0
                 ang_t[gy, gx] = gt_ang
-    return cls_t, pos_m, box_t, rot_t, str_t, ang_t
+                asp_t[gy, gx] = gt_log_asp
+                illum_t[gy, gx] = gt_illum
+                sharp_t[gy, gx] = gt_sharp
+    return cls_t, pos_m, box_t, rot90_t, rot180_t, ang_t, asp_t, illum_t, sharp_t
 
 
 class CompositePageDataset(IterableDataset):
@@ -693,19 +776,22 @@ class CompositePageDataset(IterableDataset):
         rng = random.Random(self.seed + wid * 100003 + int(time.time() * 1000) % 99991)
         while True:
             feat, boxes = generate_page(rng, self.pools, is_val=False)
-            cls_t, pos_m, box_t, rot_t, str_t, ang_t = encode_targets(boxes)
+            cls_t, pos_m, box_t, r90_t, r180_t, ang_t, asp_t, ill_t, shp_t = encode_targets(boxes)
             yield (
                 torch.from_numpy(feat),
                 torch.from_numpy(cls_t),
                 torch.from_numpy(pos_m),
                 torch.from_numpy(box_t),
-                torch.from_numpy(rot_t),
-                torch.from_numpy(str_t),
+                torch.from_numpy(r90_t),
+                torch.from_numpy(r180_t),
                 torch.from_numpy(ang_t),
+                torch.from_numpy(asp_t),
+                torch.from_numpy(ill_t),
+                torch.from_numpy(shp_t),
             )
 
 
-# ---- High-Capacity GPU Teacher (~2.85M FP32 params) ----
+# ---- High-Capacity GPU Teacher v4 (~4.2M FP32 params, with Anisotropic 1x5/5x1 Strip Block) ----
 
 class ResBlock(nn.Module):
     def __init__(self, ch: int, dilation: int = 1):
@@ -721,6 +807,22 @@ class ResBlock(nn.Module):
         return F.silu(x + h)
 
 
+class StripResBlock(nn.Module):
+    """Asymmetric 1x5 + 5x1 strip convolutions for high sensitivity to aspect-ratio squeezing."""
+    def __init__(self, ch: int):
+        super().__init__()
+        self.ch_h = nn.Conv2d(ch, ch, (1, 5), padding=(0, 2), bias=False)
+        self.bn_h = nn.BatchNorm2d(ch)
+        self.ch_v = nn.Conv2d(ch, ch, (5, 1), padding=(2, 0), bias=False)
+        self.bn_v = nn.BatchNorm2d(ch)
+        self.fuse = nn.Conv2d(ch, ch, 1, bias=False)
+        self.bn_f = nn.BatchNorm2d(ch)
+
+    def forward(self, x):
+        h = F.silu(self.bn_h(self.ch_h(x))) + F.silu(self.bn_v(self.ch_v(x)))
+        return F.silu(x + self.bn_f(self.fuse(h)))
+
+
 class QlTeacherNet(nn.Module):
     def __init__(self):
         super().__init__()
@@ -728,21 +830,22 @@ class QlTeacherNet(nn.Module):
             nn.Conv2d(IN_CH, 96, 3, stride=2, padding=1, bias=False),
             nn.BatchNorm2d(96),
             nn.SiLU(),
-            nn.Conv2d(96, 144, 3, stride=2, padding=1, bias=False),
-            nn.BatchNorm2d(144),
+            nn.Conv2d(96, 160, 3, stride=2, padding=1, bias=False),
+            nn.BatchNorm2d(160),
             nn.SiLU(),
         )
-        self.b1 = ResBlock(144, dilation=1)
+        self.b1 = ResBlock(160, dilation=1)
         self.proj = nn.Sequential(
-            nn.Conv2d(144, 192, 3, padding=2, dilation=2, bias=False),
-            nn.BatchNorm2d(192),
+            nn.Conv2d(160, 224, 3, padding=2, dilation=2, bias=False),
+            nn.BatchNorm2d(224),
             nn.SiLU(),
         )
-        self.b2 = ResBlock(192, dilation=3)
-        self.b3 = ResBlock(192, dilation=6)
-        self.b4 = ResBlock(192, dilation=2)
-        self.b5 = ResBlock(192, dilation=1)
-        self.head = nn.Conv2d(192, OUT_CH, 1)
+        self.b2 = ResBlock(224, dilation=3)
+        self.b3 = ResBlock(224, dilation=6)
+        self.strip = StripResBlock(224)
+        self.b4 = ResBlock(224, dilation=2)
+        self.b5 = ResBlock(224, dilation=1)
+        self.head = nn.Conv2d(224, OUT_CH, 1)
         nn.init.constant_(self.head.bias[0], -2.2)
         nn.init.constant_(self.head.bias[1], -2.2)
 
@@ -752,15 +855,16 @@ class QlTeacherNet(nn.Module):
         x = self.proj(x)
         x = self.b2(x)
         x = self.b3(x)
+        x = self.strip(x)
         x = self.b4(x)
         x = self.b5(x)
         return self.head(x)
 
 
-# ---- Exact 401 KB Student (QLN3: 10 layers, 391,785 params, INT8 L0..L8 + FP32 Head L9) ----
+# ---- Exact ~845 KB Student (QLN4: 12 layers, 834,324 params, INT8 L0..L10 + FP32 Head L11) ----
 
 class FakeQuantConv2d(nn.Conv2d):
-    """Per-output-channel symmetric INT8 Straight-Through Estimator (matches QLN3 export)."""
+    """Per-output-channel symmetric INT8 Straight-Through Estimator (matches QLN4 export)."""
     def __init__(self, *args, quantize: bool = True, **kwargs):
         super().__init__(*args, **kwargs)
         self.quantize = quantize
@@ -776,29 +880,32 @@ class FakeQuantConv2d(nn.Conv2d):
 
 
 class QlLabelNetStudent(nn.Module):
-    """Exact 1-to-1 match to org.qlprint.QlLabelNet (QLN3, residual added BEFORE ReLU!)."""
+    """Exact 1-to-1 match to org.qlprint.QlLabelNet (QLN4, residual added BEFORE ReLU!)."""
     def __init__(self):
         super().__init__()
-        self.l0 = FakeQuantConv2d(6, 32, 3, stride=2, padding=1, quantize=True)
-        self.l1 = FakeQuantConv2d(32, 64, 3, stride=2, padding=1, quantize=True)
-        self.l2 = FakeQuantConv2d(64, 64, 3, stride=1, padding=1, quantize=True)
-        self.l3 = FakeQuantConv2d(64, 96, 3, stride=1, dilation=2, padding=2, quantize=True)
-        self.l4 = FakeQuantConv2d(96, 96, 3, stride=1, padding=1, quantize=True)
-        self.l5 = FakeQuantConv2d(96, 96, 3, stride=1, dilation=3, padding=3, quantize=True)
-        self.l6 = FakeQuantConv2d(96, 96, 3, stride=1, dilation=6, padding=6, quantize=True)
-        self.l7 = FakeQuantConv2d(96, 128, 1, stride=1, padding=0, quantize=True)
-        self.l8 = FakeQuantConv2d(128, 128, 1, stride=1, padding=0, quantize=True)
-        self.l9 = FakeQuantConv2d(128, 9, 1, stride=1, padding=0, quantize=False)  # Exact FP32 head!
+        self.l0 = FakeQuantConv2d(8, 40, 3, stride=2, padding=1, quantize=True)
+        self.l1 = FakeQuantConv2d(40, 80, 3, stride=2, padding=1, quantize=True)
+        self.l2 = FakeQuantConv2d(80, 80, 3, stride=1, padding=1, quantize=True)
+        self.l3 = FakeQuantConv2d(80, 112, 3, stride=1, dilation=2, padding=2, quantize=True)
+        self.l4 = FakeQuantConv2d(112, 112, 3, stride=1, padding=1, quantize=True)
+        self.l5 = FakeQuantConv2d(112, 112, 3, stride=1, dilation=3, padding=3, quantize=True)
+        self.l6 = FakeQuantConv2d(112, 112, 3, stride=1, dilation=6, padding=6, quantize=True)
+        self.l7 = FakeQuantConv2d(112, 128, 3, stride=1, padding=1, quantize=True)
+        self.l8 = FakeQuantConv2d(128, 128, 3, stride=1, dilation=2, padding=2, quantize=True)
+        self.l9 = FakeQuantConv2d(128, 160, 1, stride=1, padding=0, quantize=True)
+        self.l10 = FakeQuantConv2d(160, 160, 1, stride=1, padding=0, quantize=True)
+        self.l11 = FakeQuantConv2d(160, 12, 1, stride=1, padding=0, quantize=False)  # Exact FP32 head!
         for m in self.modules():
             if isinstance(m, nn.Conv2d):
                 nn.init.kaiming_normal_(m.weight, nonlinearity="relu")
                 nn.init.zeros_(m.bias)
-        nn.init.normal_(self.l9.weight, std=0.05)
-        nn.init.constant_(self.l9.bias[0], -2.2)
-        nn.init.constant_(self.l9.bias[1], -2.2)
+        nn.init.normal_(self.l11.weight, std=0.05)
+        nn.init.constant_(self.l11.bias[0], -2.2)
+        nn.init.constant_(self.l11.bias[1], -2.2)
 
     def conv_list(self):
-        return [self.l0, self.l1, self.l2, self.l3, self.l4, self.l5, self.l6, self.l7, self.l8, self.l9]
+        return [self.l0, self.l1, self.l2, self.l3, self.l4, self.l5,
+                self.l6, self.l7, self.l8, self.l9, self.l10, self.l11]
 
     def forward(self, x):
         x = F.relu(self.l0(x))
@@ -810,14 +917,16 @@ class QlLabelNetStudent(nn.Module):
         x = F.relu(self.l6(x) + x)
         x = F.relu(self.l7(x))
         x = F.relu(self.l8(x) + x)
-        return self.l9(x)
+        x = F.relu(self.l9(x))
+        x = F.relu(self.l10(x) + x)
+        return self.l11(x)
 
 
-def save_qln3(model: QlLabelNetStudent, out_path: str):
+def save_qln4(model: QlLabelNetStudent, out_path: str):
     os.makedirs(os.path.dirname(out_path), exist_ok=True)
     convs = model.conv_list()
     with open(out_path, "wb") as f:
-        f.write(struct.pack(">IB", MAGIC_V3, len(convs)))
+        f.write(struct.pack(">IB", MAGIC_V4, len(convs)))
         for li, conv in enumerate(convs):
             w = conv.weight.detach().cpu().numpy().astype(np.float32)  # [out, in, k, k]
             b = conv.bias.detach().cpu().numpy().astype(np.float32)    # [out]
@@ -839,10 +948,10 @@ def save_qln3(model: QlLabelNetStudent, out_path: str):
     return os.path.getsize(out_path)
 
 
-# ---- Loss + Teacher Knowledge Distillation ----
+# ---- Multi-Distortion Loss + Teacher Knowledge Distillation ----
 
-def compute_loss(logits, cls_t, pos_m, box_t, rot_t, str_t, ang_t, teacher_logits=None):
-    # 1. Focal-weighted BCE on shipping/slip class channels (pos_boost=1.6 for clean 0-FP precision)
+def compute_loss(logits, cls_t, pos_m, box_t, r90_t, r180_t, ang_t, asp_t, ill_t, shp_t, teacher_logits=None):
+    # 1. Focal-weighted BCE on shipping/slip class channels
     p_cls = torch.sigmoid(logits[:, 0:2])
     pos_boost = torch.where(cls_t > 0, 1.6, 1.0)
     focal = torch.where(cls_t > 0, (1.0 - p_cls).pow(2) + 0.2, p_cls.pow(2) + 0.2)
@@ -864,26 +973,37 @@ def compute_loss(logits, cls_t, pos_m, box_t, rot_t, str_t, ang_t, teacher_logit
     loss_iou = (-torch.log(iou) * w_norm).sum(dim=(1, 2)).mean() * 3.0
     loss_l1 = (F.smooth_l1_loss(p_box, box_t, beta=0.04, reduction="none").sum(dim=1) * w_norm).sum(dim=(1, 2)).mean() * 6.0
 
-    # 3. Orientation, stretch & continuous fine skew angle heads on positive cells
-    loss_rot = (F.binary_cross_entropy_with_logits(logits[:, 6], rot_t, reduction="none") * w_norm).sum(dim=(1, 2)).mean() * 1.2
-    loss_str = (F.binary_cross_entropy_with_logits(logits[:, 7], str_t, reduction="none") * w_norm).sum(dim=(1, 2)).mean() * 0.6
+    # 3. 4-way orientation, continuous skew, continuous log-aspect, illumination & blur heads
+    loss_r90 = (F.binary_cross_entropy_with_logits(logits[:, 6], r90_t, reduction="none") * w_norm).sum(dim=(1, 2)).mean() * 1.2
+    loss_r180 = (F.binary_cross_entropy_with_logits(logits[:, 7], r180_t, reduction="none") * w_norm).sum(dim=(1, 2)).mean() * 1.0
     p_ang = torch.tanh(logits[:, 8])
     loss_ang = (F.smooth_l1_loss(p_ang, ang_t, beta=0.08, reduction="none") * w_norm).sum(dim=(1, 2)).mean() * 1.5
+    p_asp = torch.tanh(logits[:, 9])
+    loss_asp = (F.smooth_l1_loss(p_asp, asp_t, beta=0.08, reduction="none") * w_norm).sum(dim=(1, 2)).mean() * 2.5
+    loss_ill = (F.binary_cross_entropy_with_logits(logits[:, 10], ill_t, reduction="none") * w_norm).sum(dim=(1, 2)).mean() * 0.8
+    loss_shp = (F.binary_cross_entropy_with_logits(logits[:, 11], shp_t, reduction="none") * w_norm).sum(dim=(1, 2)).mean() * 0.8
 
-    loss = loss_cls + loss_iou + loss_l1 + loss_rot + loss_str + loss_ang
+    loss = loss_cls + loss_iou + loss_l1 + loss_r90 + loss_r180 + loss_ang + loss_asp + loss_ill + loss_shp
 
     if teacher_logits is not None:
-        # Clamped T=1.0 distillation: transfers teacher's decision boundary without inflating background cells
         t_cls = torch.sigmoid(teacher_logits[:, 0:2])
         t_cls = torch.where(cls_t > 0, t_cls, torch.clamp(t_cls, max=0.015))
         kd_cls = F.binary_cross_entropy_with_logits(logits[:, 0:2], t_cls) * 1.0
         t_box = torch.sigmoid(teacher_logits[:, 2:6])
         kd_box = (F.smooth_l1_loss(p_box, t_box, beta=0.04, reduction="none").sum(dim=1) * w_norm).sum(dim=(1, 2)).mean() * 1.5
-        t_rot = torch.sigmoid(teacher_logits[:, 6])
-        kd_rot = (F.binary_cross_entropy_with_logits(logits[:, 6], t_rot, reduction="none") * w_norm).sum(dim=(1, 2)).mean() * 0.4
+        t_r90 = torch.sigmoid(teacher_logits[:, 6])
+        kd_r90 = (F.binary_cross_entropy_with_logits(logits[:, 6], t_r90, reduction="none") * w_norm).sum(dim=(1, 2)).mean() * 0.4
+        t_r180 = torch.sigmoid(teacher_logits[:, 7])
+        kd_r180 = (F.binary_cross_entropy_with_logits(logits[:, 7], t_r180, reduction="none") * w_norm).sum(dim=(1, 2)).mean() * 0.3
         t_ang = torch.tanh(teacher_logits[:, 8])
         kd_ang = (F.smooth_l1_loss(p_ang, t_ang, beta=0.08, reduction="none") * w_norm).sum(dim=(1, 2)).mean() * 0.5
-        loss = loss * 0.85 + kd_cls + kd_box + kd_rot + kd_ang
+        t_asp = torch.tanh(teacher_logits[:, 9])
+        kd_asp = (F.smooth_l1_loss(p_asp, t_asp, beta=0.08, reduction="none") * w_norm).sum(dim=(1, 2)).mean() * 0.8
+        t_ill = torch.sigmoid(teacher_logits[:, 10])
+        kd_ill = (F.binary_cross_entropy_with_logits(logits[:, 10], t_ill, reduction="none") * w_norm).sum(dim=(1, 2)).mean() * 0.25
+        t_shp = torch.sigmoid(teacher_logits[:, 11])
+        kd_shp = (F.binary_cross_entropy_with_logits(logits[:, 11], t_shp, reduction="none") * w_norm).sum(dim=(1, 2)).mean() * 0.25
+        loss = loss * 0.85 + kd_cls + kd_box + kd_r90 + kd_r180 + kd_ang + kd_asp + kd_ill + kd_shp
 
     return loss
 
@@ -900,26 +1020,31 @@ def box_iou_np(a, b):
     return inter / max(1e-6, ua)
 
 
-def decode_wbf(logits_9hw: np.ndarray, conf_thr: float = 0.48):
-    sig = 1.0 / (1.0 + np.exp(-np.clip(logits_9hw[:8], -16.0, 16.0)))
-    ang_deg = np.tanh(logits_9hw[8]) * 25.0
+def decode_wbf(logits_12hw: np.ndarray, conf_thr: float = 0.48):
+    sig_cls = 1.0 / (1.0 + np.exp(-np.clip(logits_12hw[:8], -16.0, 16.0)))
+    ang_deg = np.tanh(logits_12hw[8]) * 25.0
+    log_asp = np.tanh(logits_12hw[9]) * 0.85
+    sig_res = 1.0 / (1.0 + np.exp(-np.clip(logits_12hw[10:12], -16.0, 16.0)))
     raw = []
     for gy in range(GRID):
         cy = (gy + 0.5) / GRID
         for gx in range(GRID):
             cx = (gx + 0.5) / GRID
-            ps, pr = float(sig[0, gy, gx]), float(sig[1, gy, gx])
+            ps, pr = float(sig_cls[0, gy, gx]), float(sig_cls[1, gy, gx])
             kind = 0 if ps >= pr else 1
             conf = max(ps, pr)
             if conf < conf_thr:
                 continue
-            x0 = max(0.0, cx - float(sig[2, gy, gx]))
-            y0 = max(0.0, cy - float(sig[3, gy, gx]))
-            x1 = min(1.0, cx + float(sig[4, gy, gx]))
-            y1 = min(1.0, cy + float(sig[5, gy, gx]))
+            x0 = max(0.0, cx - float(sig_cls[2, gy, gx]))
+            y0 = max(0.0, cy - float(sig_cls[3, gy, gx]))
+            x1 = min(1.0, cx + float(sig_cls[4, gy, gx]))
+            y1 = min(1.0, cy + float(sig_cls[5, gy, gx]))
             if (x1 - x0) < (1.0 / 10.0) or (y1 - y0) < (1.0 / 12.0):
                 continue
-            raw.append((conf, x0, y0, x1, y1, kind, float(sig[6, gy, gx]), float(ang_deg[gy, gx])))
+            raw.append((conf, x0, y0, x1, y1, kind,
+                        float(sig_cls[6, gy, gx]), float(sig_cls[7, gy, gx]),
+                        float(ang_deg[gy, gx]), float(log_asp[gy, gx]),
+                        float(sig_res[0, gy, gx]), float(sig_res[1, gy, gx])))
     raw.sort(key=lambda t: t[0], reverse=True)
     used = [False] * len(raw)
     kept = []
@@ -929,7 +1054,9 @@ def decode_wbf(logits_9hw: np.ndarray, conf_thr: float = 0.48):
         used[i] = True
         wsum = seed[0] * seed[0]
         sx0, sy0, sx1, sy1 = seed[1] * wsum, seed[2] * wsum, seed[3] * wsum, seed[4] * wsum
-        srot, sang = seed[6] * wsum, seed[7] * wsum
+        sr90, sr180 = seed[6] * wsum, seed[7] * wsum
+        sang, slasp = seed[8] * wsum, seed[9] * wsum
+        sill, sshp = seed[10] * wsum, seed[11] * wsum
         sup = 1
         for j in range(i + 1, len(raw)):
             if used[j]:
@@ -944,10 +1071,16 @@ def decode_wbf(logits_9hw: np.ndarray, conf_thr: float = 0.48):
                 sy0 += o[2] * wj
                 sx1 += o[3] * wj
                 sy1 += o[4] * wj
-                srot += o[6] * wj
-                sang += o[7] * wj
+                sr90 += o[6] * wj
+                sr180 += o[7] * wj
+                sang += o[8] * wj
+                slasp += o[9] * wj
+                sill += o[10] * wj
+                sshp += o[11] * wj
         if sup >= 2 or seed[0] >= 0.72:
-            kept.append((sx0 / wsum, sy0 / wsum, sx1 / wsum, sy1 / wsum, seed[5], seed[0], srot / wsum, sang / wsum))
+            kept.append((sx0 / wsum, sy0 / wsum, sx1 / wsum, sy1 / wsum, seed[5], seed[0],
+                         sr90 / wsum, sr180 / wsum, sang / wsum, math.exp(slasp / wsum),
+                         sill / wsum, sshp / wsum))
     return kept
 
 
@@ -955,8 +1088,8 @@ def decode_wbf(logits_9hw: np.ndarray, conf_thr: float = 0.48):
 def evaluate(model: nn.Module, pools, device: torch.device, n_pages: int = 600, label: str = "Model"):
     model.eval()
     rng = random.Random(777777)
-    tp = fp = fn = neg_tot = neg_fp = rot_ok = rot_tot = 0
-    iou_sum = 0.0
+    tp = fp = fn = neg_tot = neg_fp = rot_ok = rot4_ok = rot_tot = 0
+    iou_sum = asp_err_sum = 0.0
     for _ in range(n_pages):
         feat, gt_boxes = generate_page(rng, pools, is_val=True)
         logits = model(torch.from_numpy(feat)[None].to(device))[0].cpu().numpy()
@@ -981,8 +1114,14 @@ def evaluate(model: nn.Module, pools, device: torch.device, n_pages: int = 600, 
                 tp += 1
                 iou_sum += biou
                 rot_tot += 1
-                if (d[6] >= 0.5) == gt_boxes[bi][5]:
+                r90_ok = ((d[6] >= 0.5) == gt_boxes[bi][5])
+                r180_ok = ((d[7] >= 0.5) == gt_boxes[bi][6])
+                if r90_ok:
                     rot_ok += 1
+                if r90_ok and r180_ok:
+                    rot4_ok += 1
+                gt_asp = math.exp(gt_boxes[bi][8] * 0.85)
+                asp_err_sum += abs(math.log(max(0.25, d[9])) - math.log(max(0.25, gt_asp)))
             else:
                 fp += 1
         fn += sum(1 for m in matched if not m)
@@ -991,17 +1130,19 @@ def evaluate(model: nn.Module, pools, device: torch.device, n_pages: int = 600, 
     f1 = 2 * prec * rec / max(1e-6, prec + rec)
     miou = iou_sum / max(1, tp)
     racc = 100.0 * rot_ok / max(1, rot_tot)
+    r4acc = 100.0 * rot4_ok / max(1, rot_tot)
+    asp_mae = asp_err_sum / max(1, rot_tot)
     print(f"[{label}] Validation ({n_pages} held-out pages): "
           f"meanIoU={miou:.3f}  P={prec:.3f}  R={rec:.3f}  F1={f1:.3f}  "
-          f"RotAcc={racc:.1f}%  NegFP={neg_fp}/{neg_tot}", flush=True)
+          f"Rot90={racc:.1f}%  Orient4={r4acc:.1f}%  LogAspMAE={asp_mae:.3f}  NegFP={neg_fp}/{neg_tot}", flush=True)
     return miou, f1
 
 
-def load_qln3_into_student(model: QlLabelNetStudent, path: str):
+def load_qln4_into_student(model: QlLabelNetStudent, path: str):
     convs = model.conv_list()
     with open(path, "rb") as f:
         magic, n_layers = struct.unpack(">IB", f.read(5))
-        assert magic == MAGIC_V3 and n_layers == len(convs)
+        assert magic == MAGIC_V4 and n_layers == len(convs)
         for li, conv in enumerate(convs):
             in_c, out_c, k = struct.unpack(">HHB", f.read(5))
             per_out = in_c * k * k
@@ -1042,27 +1183,28 @@ def main():
     loader = DataLoader(ds, batch_size=args.batch_size, num_workers=args.workers, pin_memory=True, persistent_workers=True)
     it = iter(loader)
 
-    # ---- Stage 1: Train or Reuse High-Capacity GPU Teacher ----
+    # ---- Stage 1: Train or Reuse High-Capacity GPU Teacher v4 ----
     teacher = QlTeacherNet().to(device)
     ref_dir = os.path.join(args.corpus, "reference_models")
     os.makedirs(ref_dir, exist_ok=True)
-    teacher_pt = os.path.join(ref_dir, "ql_teacher_v3_gpu.pt")
+    teacher_pt = os.path.join(ref_dir, "ql_teacher_v4_gpu.pt")
     if args.reuse_teacher and os.path.exists(teacher_pt):
         teacher.load_state_dict(torch.load(teacher_pt, map_location=device))
-        print(f"\n[Stage 1/2] Loaded cached GPU QlTeacherNet v3 from {teacher_pt}", flush=True)
+        print(f"\n[Stage 1/2] Loaded cached GPU QlTeacherNet v4 from {teacher_pt}", flush=True)
     else:
         n_t_params = sum(p.numel() for p in teacher.parameters())
-        print(f"\n[Stage 1/2] Training GPU QlTeacherNet v3 ({n_t_params:,} FP32 params, "
+        print(f"\n[Stage 1/2] Training GPU QlTeacherNet v4 ({n_t_params:,} FP32 params, "
               f"{args.teacher_steps} steps x {args.batch_size} = {args.teacher_steps * args.batch_size:,} pages)...", flush=True)
-        opt_t = torch.optim.AdamW(teacher.parameters(), lr=2.5e-3, weight_decay=1e-4)
+        opt_t = torch.optim.AdamW(teacher.parameters(), lr=2.4e-3, weight_decay=1e-4)
         sched_t = torch.optim.lr_scheduler.CosineAnnealingLR(opt_t, T_max=args.teacher_steps, eta_min=5e-5)
         t0 = time.time()
         teacher.train()
         for step in range(1, args.teacher_steps + 1):
-            feat, cls_t, pos_m, box_t, rot_t, str_t, ang_t = [x.to(device, non_blocking=True) for x in next(it)]
+            feat, cls_t, pos_m, box_t, r90_t, r180_t, ang_t, asp_t, ill_t, shp_t = [
+                x.to(device, non_blocking=True) for x in next(it)]
             opt_t.zero_grad(set_to_none=True)
             logits = teacher(feat)
-            loss = compute_loss(logits, cls_t, pos_m, box_t, rot_t, str_t, ang_t)
+            loss = compute_loss(logits, cls_t, pos_m, box_t, r90_t, r180_t, ang_t, asp_t, ill_t, shp_t)
             loss.backward()
             nn.utils.clip_grad_norm_(teacher.parameters(), 2.0)
             opt_t.step()
@@ -1071,31 +1213,33 @@ def main():
                 print(f"  [Teacher] step {step:4d}/{args.teacher_steps}  loss={loss.item():.4f}  "
                       f"lr={sched_t.get_last_lr()[0]:.5f}  elapsed={time.time() - t0:.1f}s", flush=True)
         torch.save(teacher.state_dict(), teacher_pt)
-        evaluate(teacher, pools, device, n_pages=600, label="GPU Teacher v3 FP32")
+        evaluate(teacher, pools, device, n_pages=600, label="GPU Teacher v4 FP32")
     teacher.eval()
     for p in teacher.parameters():
         p.requires_grad_(False)
 
-    # ---- Stage 2: Distill Teacher into QAT Mixed INT8-H QLN3 Student ----
+    # ---- Stage 2: Distill Teacher into QAT Mixed INT8-H QLN4 Student ----
     student = QlLabelNetStudent().to(device)
     if args.resume_student and os.path.exists(args.out):
-        load_qln3_into_student(student, args.out)
-        print(f"Warm-started QlLabelNetStudent QLN3 from {args.out}", flush=True)
+        load_qln4_into_student(student, args.out)
+        print(f"Warm-started QlLabelNetStudent QLN4 from {args.out}", flush=True)
     n_s_params = sum(p.numel() for p in student.parameters())
-    base_lr = 8.0e-4 if args.resume_student else 3.0e-3
-    print(f"\n[Stage 2/2] Distilling into QAT Mixed INT8-H QLN3 Student ({n_s_params:,} params, "
+    base_lr = 8.0e-4 if args.resume_student else 2.8e-3
+    print(f"\n[Stage 2/2] Distilling into QAT Mixed INT8-H QLN4 Student ({n_s_params:,} params, "
           f"{args.student_steps} steps x {args.batch_size} = {args.student_steps * args.batch_size:,} pages)...", flush=True)
     opt_s = torch.optim.AdamW(student.parameters(), lr=base_lr, weight_decay=1e-4)
     sched_s = torch.optim.lr_scheduler.CosineAnnealingLR(opt_s, T_max=args.student_steps, eta_min=5e-5)
     t1 = time.time()
     student.train()
     for step in range(1, args.student_steps + 1):
-        feat, cls_t, pos_m, box_t, rot_t, str_t, ang_t = [x.to(device, non_blocking=True) for x in next(it)]
+        feat, cls_t, pos_m, box_t, r90_t, r180_t, ang_t, asp_t, ill_t, shp_t = [
+            x.to(device, non_blocking=True) for x in next(it)]
         with torch.no_grad():
             t_logits = teacher(feat)
         opt_s.zero_grad(set_to_none=True)
         s_logits = student(feat)
-        loss = compute_loss(s_logits, cls_t, pos_m, box_t, rot_t, str_t, ang_t, teacher_logits=t_logits)
+        loss = compute_loss(s_logits, cls_t, pos_m, box_t, r90_t, r180_t, ang_t, asp_t, ill_t, shp_t,
+                            teacher_logits=t_logits)
         loss.backward()
         nn.utils.clip_grad_norm_(student.parameters(), 2.0)
         opt_s.step()
@@ -1104,9 +1248,9 @@ def main():
             print(f"  [Student] step {step:4d}/{args.student_steps}  loss={loss.item():.4f}  "
                   f"lr={sched_s.get_last_lr()[0]:.5f}  elapsed={time.time() - t1:.1f}s", flush=True)
 
-    nbytes = save_qln3(student, args.out)
-    print(f"\nSaved QLN3 Mixed INT8-H model: {args.out} ({nbytes} bytes)", flush=True)
-    evaluate(student, pools, device, n_pages=600, label="Distilled QAT Student QLN3")
+    nbytes = save_qln4(student, args.out)
+    print(f"\nSaved QLN4 Mixed INT8-H model: {args.out} ({nbytes} bytes)", flush=True)
+    evaluate(student, pools, device, n_pages=600, label="Distilled QAT Student QLN4")
 
     # Quick live Amazon screenshot sanity check
     for name, path, y_off in [
@@ -1120,7 +1264,9 @@ def main():
                 out = student(torch.from_numpy(f_in)[None].to(device))[0].cpu().numpy()
             dets = decode_wbf(out, 0.40)
             h, w = im.shape
-            fmt = [(int(d[0] * w), int(d[1] * h), int(d[2] * w), int(d[3] * h), f"kind={d[4]}", f"conf={d[5]:.2f}", f"rot90={d[6]:.2f}", f"ang={d[7]:+.1f}") for d in dets]
+            fmt = [(int(d[0] * w), int(d[1] * h), int(d[2] * w), int(d[3] * h),
+                    f"kind={d[4]}", f"conf={d[5]:.2f}", f"r90={d[6]:.2f}", f"r180={d[7]:.2f}",
+                    f"ang={d[8]:+.1f}", f"asp={d[9]:.2f}", f"ill={d[10]:.2f}", f"shp={d[11]:.2f}") for d in dets]
             print(f"  {name}: {fmt}", flush=True)
 
 

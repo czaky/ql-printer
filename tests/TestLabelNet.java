@@ -85,10 +85,10 @@ public class TestLabelNet {
     public static void main(String[] args) throws Exception {
         Random rnd = new Random(12345L);
 
-        // 1. Model file size & INT8 load check (QLN3: ~401 KB)
+        // 1. Model file size & INT8 load check (QLN4: ~845 KB)
         File modelFile = new File("res/raw/ql_label_net.bin");
-        check("Embedded QLN3 Mixed INT8-H model exists & 300..500 KB (" + modelFile.length() + " bytes)",
-                modelFile.exists() && modelFile.length() > 300000 && modelFile.length() < 500000);
+        check("Embedded QLN4 Mixed INT8-H model exists & 700..1000 KB (" + modelFile.length() + " bytes)",
+                modelFile.exists() && modelFile.length() > 700000 && modelFile.length() < 1000000);
         QlLabelNet net;
         try (FileInputStream fis = new FileInputStream(modelFile)) {
             net = QlLabelNet.load(fis);
@@ -282,7 +282,7 @@ public class TestLabelNet {
                         d.x0, d.y0, d.x1, d.y1, Arrays.toString(snap), d.confidence, d.rot90Prob, d.angleDeg, ms);
             }
             check("Live Amazon Page 1: QlLabelNet + edge snap matches exact UPS box & rot90=true", okP1);
-            check("QlLabelNet QLN3 inference latency < 600 ms (" + String.format(Locale.US, "%.1f ms", ms) + ")", ms < 600.0);
+            check("QlLabelNet QLN4 inference latency < 850 ms (" + String.format(Locale.US, "%.1f ms", ms) + ")", ms < 850.0);
         }
 
         File realP2 = new File("/home/a/.gemini/antigravity-cli/brain/2007aba7-b04e-4056-a71f-ee7f4d01e622/scratch/amazon_page2_preview.png");
@@ -518,6 +518,21 @@ public class TestLabelNet {
         check("Blueprint Sauvola Shadow Recovery: shadowed paper -> white ("
                 + leveledShadow[20 * 480 + 420] + ") & barcode preserved",
                 shadowWhiteOk && shadowBarOk);
+
+        // 17. QLN4 Neural-Guided Restoration: shadow + blur -> crisp barcode & zero quiet-zone ringing
+        int[] blurShadow = new int[480 * 320];
+        for (int y = 1; y < 319; y++) {
+            for (int x = 1; x < 479; x++) {
+                blurShadow[y * 480 + x] = (shadowLum[y * 480 + x - 1]
+                        + 2 * shadowLum[y * 480 + x] + shadowLum[y * 480 + x + 1]) / 4;
+            }
+        }
+        int[] restored = BrotherRaster.restoreLabelLuminance(blurShadow, 480, 320, 0.85f, 0.80f);
+        boolean resWhiteOk = restored[20 * 480 + 420] == 255;
+        boolean resBarOk = BrotherRaster.hasBarcode1D(restored, 480, 320, 20, 60, 460, 260);
+        check("QLN4 restoreLabelLuminance: shadowed + blurred barcode restored cleanly (quietZone="
+                + restored[20 * 480 + 420] + ")",
+                resWhiteOk && resBarOk);
 
         System.out.println(fails == 0 ? "TestLabelNet: ALL PASSED" : fails + " FAILURES");
         if (fails > 0) System.exit(1);

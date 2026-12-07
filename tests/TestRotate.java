@@ -159,6 +159,73 @@ public class TestRotate {
         check("Near-square padded 90-deg left sideways label -> rotDeg=90, no stretch",
                 !r6.detectedRotatedStretch && !r6.autoStretch && r6.rotDeg == 90);
 
+        // Landscape-squeezed upright 4x6 label (0 deg, 800x1200 squeezed into 1200x750 landscape!)
+        BufferedImage landscapeSqueezed = stretchTo(upright4x6, 1200, 750);
+        BrotherRaster.AutoLayoutTransform r7 = BrotherRaster.detectRotatedStretchedLabel(
+                toLum(landscapeSqueezed), 1200, 750, 1200, 1878, true);
+        check("Landscape-squeezed upright 4x6 -> rotDeg=0, autoStretch=true, aspectFix~2.1 ("
+                + String.format(java.util.Locale.US, "%.2f", r7.aspectFix) + ")",
+                r7.rotDeg == 0 && r7.autoStretch && r7.aspectFix >= 1.75f && r7.aspectFix <= 2.35f);
+
+        // Squeezed QR finder pattern (1:1 square QR squeezed 1.75x wide, zero text!)
+        BufferedImage qrSq = new BufferedImage(400, 400, BufferedImage.TYPE_INT_RGB);
+        Graphics2D gq = qrSq.createGraphics();
+        gq.setColor(Color.WHITE);
+        gq.fillRect(0, 0, 400, 400);
+        int mod = 10;
+        int[][] finders = new int[][]{{60, 60}, {270, 60}, {60, 270}};
+        for (int[] f : finders) {
+            gq.setColor(Color.BLACK);
+            gq.fillRect(f[0], f[1], 7 * mod, 7 * mod);
+            gq.setColor(Color.WHITE);
+            gq.fillRect(f[0] + mod, f[1] + mod, 5 * mod, 5 * mod);
+            gq.setColor(Color.BLACK);
+            gq.fillRect(f[0] + 2 * mod, f[1] + 2 * mod, 3 * mod, 3 * mod);
+        }
+        gq.dispose();
+        float qrNormalFix = BrotherRaster.estimateGeometricAspectFix(toLum(qrSq), 400, 400);
+        check("Unstretched 1:1 QR finder -> aspectFix == 1.00 (" + qrNormalFix + ")",
+                Math.abs(qrNormalFix - 1.0f) < 0.05f);
+        BufferedImage qrWide = stretchTo(qrSq, 700, 400); // 1.75x wide!
+        float qrWideFix = BrotherRaster.estimateGeometricAspectFix(toLum(qrWide), 700, 400);
+        check("1.75x wide squeezed QR finder (zero text) -> aspectFix ~ 1.75 ("
+                + String.format(java.util.Locale.US, "%.2f", qrWideFix) + ")",
+                qrWideFix >= 1.57f && qrWideFix <= 1.93f);
+
+        // Squeezed concentric 3-ring UPS MaxiCode bullseye (1.65x wide ellipse) vs plain "OOOO 0000" text
+        BufferedImage bullSq = new BufferedImage(360, 360, BufferedImage.TYPE_INT_RGB);
+        Graphics2D gb = bullSq.createGraphics();
+        gb.setColor(Color.WHITE);
+        gb.fillRect(0, 0, 360, 360);
+        gb.setColor(Color.BLACK);
+        gb.fillOval(110, 110, 140, 140);
+        gb.setColor(Color.WHITE);
+        gb.fillOval(128, 128, 104, 104);
+        gb.setColor(Color.BLACK);
+        gb.fillOval(146, 146, 68, 68);
+        gb.setColor(Color.WHITE);
+        gb.fillOval(162, 162, 36, 36);
+        gb.setColor(Color.BLACK);
+        gb.fillOval(172, 172, 16, 16);
+        gb.dispose();
+        BufferedImage bullWide = stretchTo(bullSq, 594, 360); // 1.65x wide ellipse!
+        float bullFix = BrotherRaster.estimateGeometricAspectFix(toLum(bullWide), 594, 360);
+        check("1.65x wide squeezed MaxiCode bullseye ellipse -> aspectFix ~ 1.65 ("
+                + String.format(java.util.Locale.US, "%.2f", bullFix) + ")",
+                bullFix >= 1.47f && bullFix <= 1.83f);
+
+        BufferedImage textO = new BufferedImage(400, 200, BufferedImage.TYPE_INT_RGB);
+        Graphics2D go = textO.createGraphics();
+        go.setColor(Color.WHITE);
+        go.fillRect(0, 0, 400, 200);
+        go.setColor(Color.BLACK);
+        go.setFont(new Font("SansSerif", Font.BOLD, 42));
+        go.drawString("OOOO 0000 OOOO", 20, 110);
+        go.dispose();
+        float oFix = BrotherRaster.estimateGeometricAspectFix(toLum(textO), 400, 200);
+        check("Plain text 'OOOO 0000' never triggers bullseye aspectFix (" + oFix + ")",
+                Math.abs(oFix - 1.0f) < 0.05f);
+
         System.out.println(fails == 0 ? "TestRotate: ALL PASSED" : fails + " FAILURES");
         if (fails > 0) System.exit(1);
     }

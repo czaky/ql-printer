@@ -9,42 +9,48 @@ import java.util.Comparator;
 import java.util.List;
 
 /**
- * Pure-Java on-device Mixed INT8-H convolutional label, orientation & skew detector (~401 KB weights).
+ * Pure-Java on-device Mixed INT8-H convolutional label, distortion & restoration detector (~845 KB).
  *
- * Architecture (QLN3, 391,785 params, 10 layers):
- *   Input: 96x96x6 feature map (meanInk, gradX, gradY, maxContrast, rawBrightness, localRawStd)
- *   L0: Conv3x3(6  -> 32,  stride=2, pad=1) + ReLU              -> 48x48x32
- *   L1: Conv3x3(32 -> 64,  stride=2, pad=1) + ReLU              -> 24x24x64
- *   L2: Conv3x3(64 -> 64,  stride=1, pad=1) + Residual + ReLU   -> 24x24x64
- *   L3: Conv3x3(64 -> 96,  stride=1, dil=2, pad=2) + ReLU       -> 24x24x96
- *   L4: Conv3x3(96 -> 96,  stride=1, pad=1) + Residual + ReLU   -> 24x24x96
- *   L5: Conv3x3(96 -> 96,  stride=1, dil=3, pad=3) + Res+ReLU   -> 24x24x96
- *   L6: Conv3x3(96 -> 96,  stride=1, dil=6, pad=6) + Res+ReLU   -> 24x24x96
- *   L7: Conv1x1(96 -> 128, stride=1, pad=0) + ReLU              -> 24x24x128
- *   L8: Conv1x1(128-> 128, stride=1, pad=0) + Residual + ReLU   -> 24x24x128
- *   L9: Conv1x1(128-> 9,   stride=1, pad=0) [FP32 head]         -> 24x24x9
+ * Architecture (QLN4, 834,324 params, 12 layers):
+ *   Input: 96x96x8 feature map (meanInk, gradX, gradY, maxContrast, rawBrightness, localRawStd,
+ *                               directionalAnisotropy, laplacianSharpness)
+ *   L0:  Conv3x3(8   -> 40,  stride=2, pad=1) + ReLU              -> 48x48x40
+ *   L1:  Conv3x3(40  -> 80,  stride=2, pad=1) + ReLU              -> 24x24x80
+ *   L2:  Conv3x3(80  -> 80,  stride=1, pad=1) + Residual + ReLU   -> 24x24x80
+ *   L3:  Conv3x3(80  -> 112, stride=1, dil=2, pad=2) + ReLU       -> 24x24x112
+ *   L4:  Conv3x3(112 -> 112, stride=1, pad=1) + Residual + ReLU   -> 24x24x112
+ *   L5:  Conv3x3(112 -> 112, stride=1, dil=3, pad=3) + Res+ReLU   -> 24x24x112
+ *   L6:  Conv3x3(112 -> 112, stride=1, dil=6, pad=6) + Res+ReLU   -> 24x24x112
+ *   L7:  Conv3x3(112 -> 128, stride=1, pad=1) + ReLU              -> 24x24x128
+ *   L8:  Conv3x3(128 -> 128, stride=1, dil=2, pad=2) + Res+ReLU   -> 24x24x128
+ *   L9:  Conv1x1(128 -> 160, stride=1, pad=0) + ReLU              -> 24x24x160
+ *   L10: Conv1x1(160 -> 160, stride=1, pad=0) + Residual + ReLU   -> 24x24x160
+ *   L11: Conv1x1(160 -> 12,  stride=1, pad=0) [FP32 head]         -> 24x24x12
  *     [0] shippingLabel logit, [1] rmaSlip logit,
  *     [2..5] FCOS normalized distances (dl, dt, dr, db),
- *     [6] rot90 (sideways landscape -> needs +90 CW portrait) logit,
- *     [7] stretched logit,
- *     [8] continuous fine skew angle (tanh * 25 deg)
+ *     [6] rot90 (sideways 90/270) logit,
+ *     [7] rot180 (upside-down 180/270) logit,
+ *     [8] continuous fine skew angle (tanh * 25 deg),
+ *     [9] continuous log aspect-fix multiplier (exp(tanh * 0.85) in [0.43..2.34]),
+ *     [10] illumination / shadow / glare restoration need (sigmoid [0..1]),
+ *     [11] blur / low-res sharpen restoration need (sigmoid [0..1])
  *
  * Zero Android dependencies, zero native .so libraries, zero external API keys.
  */
 public final class QlLabelNet {
 
     public static final int IN_SIZE = 96;
-    public static final int IN_CH = 6;
+    public static final int IN_CH = 8;
     public static final int GRID = 24;
-    public static final int OUT_CH = 9;
+    public static final int OUT_CH = 12;
 
     public static final int KIND_SHIPPING = 0;
     public static final int KIND_SLIP = 1;
 
-    private static final int MAGIC_V3 = 0x514C4E33; // "QLN3" (10-layer 96x96x6 -> 24x24x9 Mixed INT8-H)
-    private static final int NUM_LAYERS = 10;
+    private static final int MAGIC_V4 = 0x514C4E34; // "QLN4" (12-layer 96x96x8 -> 24x24x12 Mixed INT8-H)
+    private static final int NUM_LAYERS = 12;
 
-    /** Single detected label or RMA slip region in original luminance pixel coordinates. */
+    /** Single detected label or RMA slip region with distortion & restoration predictions. */
     public static final class Detection {
         public final int x0;
         public final int y0;
@@ -53,16 +59,27 @@ public final class QlLabelNet {
         public final int kind;
         public final float confidence;
         public final float rot90Prob;
+        public final float rot180Prob;
         public final float stretchedProb;
         public final float angleDeg;
+        public final float aspectFix;
+        public final float illuminationNeed;
+        public final float sharpenNeed;
 
         public Detection(int x0, int y0, int x1, int y1, int kind,
                          float confidence, float rot90Prob, float stretchedProb) {
-            this(x0, y0, x1, y1, kind, confidence, rot90Prob, stretchedProb, 0f);
+            this(x0, y0, x1, y1, kind, confidence, rot90Prob, 0f, 0f, 1.0f, 0f, 0f);
         }
 
         public Detection(int x0, int y0, int x1, int y1, int kind,
                          float confidence, float rot90Prob, float stretchedProb, float angleDeg) {
+            this(x0, y0, x1, y1, kind, confidence, rot90Prob, 0f, angleDeg, 1.0f, 0f, 0f);
+        }
+
+        public Detection(int x0, int y0, int x1, int y1, int kind,
+                         float confidence, float rot90Prob, float rot180Prob,
+                         float angleDeg, float aspectFix,
+                         float illuminationNeed, float sharpenNeed) {
             this.x0 = x0;
             this.y0 = y0;
             this.x1 = x1;
@@ -70,8 +87,13 @@ public final class QlLabelNet {
             this.kind = kind;
             this.confidence = confidence;
             this.rot90Prob = rot90Prob;
-            this.stretchedProb = stretchedProb;
+            this.rot180Prob = rot180Prob;
             this.angleDeg = angleDeg;
+            this.aspectFix = aspectFix;
+            this.illuminationNeed = illuminationNeed;
+            this.sharpenNeed = sharpenNeed;
+            this.stretchedProb = Math.min(1f,
+                    Math.abs((float) Math.log(Math.max(0.25f, aspectFix))) / 0.35f);
         }
     }
 
@@ -112,27 +134,29 @@ public final class QlLabelNet {
         this.layers = layers;
     }
 
-    /** Creates the canonical 10-layer QLN3 layout with zero-initialized weights. */
+    /** Creates the canonical 12-layer QLN4 layout with zero-initialized weights. */
     public static ConvLayer[] createEmptyLayers() {
         return new ConvLayer[]{
-                new ConvLayer(6, 32, 3, 2, 1, 1, false, true, new float[32 * 6 * 9], new float[32]),
-                new ConvLayer(32, 64, 3, 2, 1, 1, false, true, new float[64 * 32 * 9], new float[64]),
-                new ConvLayer(64, 64, 3, 1, 1, 1, true, true, new float[64 * 64 * 9], new float[64]),
-                new ConvLayer(64, 96, 3, 1, 2, 2, false, true, new float[96 * 64 * 9], new float[96]),
-                new ConvLayer(96, 96, 3, 1, 1, 1, true, true, new float[96 * 96 * 9], new float[96]),
-                new ConvLayer(96, 96, 3, 1, 3, 3, true, true, new float[96 * 96 * 9], new float[96]),
-                new ConvLayer(96, 96, 3, 1, 6, 6, true, true, new float[96 * 96 * 9], new float[96]),
-                new ConvLayer(96, 128, 1, 1, 1, 0, false, true, new float[128 * 96], new float[128]),
-                new ConvLayer(128, 128, 1, 1, 1, 0, true, true, new float[128 * 128], new float[128]),
-                new ConvLayer(128, 9, 1, 1, 1, 0, false, false, new float[9 * 128], new float[9])
+                new ConvLayer(8, 40, 3, 2, 1, 1, false, true, new float[40 * 8 * 9], new float[40]),
+                new ConvLayer(40, 80, 3, 2, 1, 1, false, true, new float[80 * 40 * 9], new float[80]),
+                new ConvLayer(80, 80, 3, 1, 1, 1, true, true, new float[80 * 80 * 9], new float[80]),
+                new ConvLayer(80, 112, 3, 1, 2, 2, false, true, new float[112 * 80 * 9], new float[112]),
+                new ConvLayer(112, 112, 3, 1, 1, 1, true, true, new float[112 * 112 * 9], new float[112]),
+                new ConvLayer(112, 112, 3, 1, 3, 3, true, true, new float[112 * 112 * 9], new float[112]),
+                new ConvLayer(112, 112, 3, 1, 6, 6, true, true, new float[112 * 112 * 9], new float[112]),
+                new ConvLayer(112, 128, 3, 1, 1, 1, false, true, new float[128 * 112 * 9], new float[128]),
+                new ConvLayer(128, 128, 3, 1, 2, 2, true, true, new float[128 * 128 * 9], new float[128]),
+                new ConvLayer(128, 160, 1, 1, 1, 0, false, true, new float[160 * 128], new float[160]),
+                new ConvLayer(160, 160, 1, 1, 1, 0, true, true, new float[160 * 160], new float[160]),
+                new ConvLayer(160, 12, 1, 1, 1, 0, false, false, new float[12 * 160], new float[12])
         };
     }
 
-    /** Loads a quantized QLN3 (Mixed INT8-H: INT8 backbone + FP32 head) model from an InputStream. */
+    /** Loads a quantized QLN4 (Mixed INT8-H: INT8 backbone + FP32 head) model from an InputStream. */
     public static QlLabelNet load(InputStream in) throws IOException {
         DataInputStream dis = new DataInputStream(in);
         int magic = dis.readInt();
-        if (magic != MAGIC_V3) {
+        if (magic != MAGIC_V4) {
             throw new IOException("Invalid QlLabelNet magic: 0x" + Integer.toHexString(magic));
         }
         int nLayers = dis.readUnsignedByte();
@@ -182,16 +206,15 @@ public final class QlLabelNet {
     }
 
     /**
-     * Extracts a 96x96x6 structural & brightness feature tensor in CHW order:
+     * Extracts a 96x96x8 structural, brightness, anisotropy & sharpness feature tensor in CHW order:
      *   ch0: mean paper-normalized ink density
      *   ch1: mean horizontal edge / vertical-bar gradient |dx|
      *   ch2: mean vertical edge / horizontal-bar gradient |dy|
      *   ch3: max dark contrast (preserves 1-px dashed/dotted/gray borders without aliasing)
      *   ch4: raw un-leveled brightness (separates bright white stickers from dark cardboard)
      *   ch5: local raw luminance std / 96 (captures texture/barcode contrast under shadows & glare)
-     *
-     * Auto-levels ch0..ch3 against p02..p90 paper luminance so dimmed previews, gray camera photos,
-     * and pure digital PDFs map to the exact same [0..1] feature distribution.
+     *   ch6: directional edge anisotropy 0.5 + 0.5*(sumGx - sumGy)/(sumGx + sumGy + 16*n)
+     *   ch7: local Laplacian sharpness |2*v - vr - vd| (separates blur/low-res from crisp vectors)
      */
     public static float[] extractFeatures(int[] lum, int w, int h) {
         float[] feat = new float[IN_CH * IN_SIZE * IN_SIZE];
@@ -230,6 +253,7 @@ public final class QlLabelNet {
                 int sumInk = 0;
                 int sumGx = 0;
                 int sumGy = 0;
+                int sumLap = 0;
                 int sumRaw = 0;
                 long sumRawSq = 0L;
                 int minV = 255;
@@ -254,8 +278,10 @@ public final class QlLabelNet {
                         int vd = (rvd <= blackPt) ? 0 : (rvd >= whitePt ? 255 : ((rvd - blackPt) * 255) / span);
                         int dx = v - vr;
                         int dy = v - vd;
+                        int lap = dx + dy;
                         sumGx += (dx >= 0 ? dx : -dx);
                         sumGy += (dy >= 0 ? dy : -dy);
+                        sumLap += (lap >= 0 ? lap : -lap);
                         count++;
                     }
                 }
@@ -271,6 +297,8 @@ public final class QlLabelNet {
                 feat[3 * plane + idx] = (255 - minV) * inv255;
                 feat[4 * plane + idx] = meanRaw * inv255;
                 feat[5 * plane + idx] = Math.min(1f, stdRaw / 96f);
+                feat[6 * plane + idx] = 0.5f + 0.5f * ((sumGx - sumGy) / (float) (sumGx + sumGy + 16 * denom));
+                feat[7 * plane + idx] = Math.min(1f, sumLap * inv * 2.0f);
             }
         }
         return feat;
@@ -328,15 +356,11 @@ public final class QlLabelNet {
                         float wv = l.w[wInBase + ky * k + kx];
                         if (wv == 0f) continue;
                         int dx = kx * l.dilation - l.pad;
-                        int oyMin = 0;
-                        while (oyMin < outH && oyMin * l.stride + dy < 0) oyMin++;
-                        int oyMax = outH;
-                        while (oyMax > oyMin && (oyMax - 1) * l.stride + dy >= inH) oyMax--;
-                        int oxMin = 0;
-                        while (oxMin < outW && oxMin * l.stride + dx < 0) oxMin++;
-                        int oxMax = outW;
-                        while (oxMax > oxMin && (oxMax - 1) * l.stride + dx >= inW) oxMax--;
                         if (l.stride == 1) {
+                            int oyMin = Math.max(0, -dy);
+                            int oyMax = Math.min(outH, inH - dy);
+                            int oxMin = Math.max(0, -dx);
+                            int oxMax = Math.min(outW, inW - dx);
                             for (int oy = oyMin; oy < oyMax; oy++) {
                                 int oRow = oBase + oy * outW;
                                 int iRow = iBase + (oy + dy) * inW + dx;
@@ -345,6 +369,14 @@ public final class QlLabelNet {
                                 }
                             }
                         } else {
+                            int oyMin = 0;
+                            while (oyMin < outH && oyMin * l.stride + dy < 0) oyMin++;
+                            int oyMax = outH;
+                            while (oyMax > oyMin && (oyMax - 1) * l.stride + dy >= inH) oyMax--;
+                            int oxMin = 0;
+                            while (oxMin < outW && oxMin * l.stride + dx < 0) oxMin++;
+                            int oxMax = outW;
+                            while (oxMax > oxMin && (oxMax - 1) * l.stride + dx >= inW) oxMax--;
                             for (int oy = oyMin; oy < oyMax; oy++) {
                                 int oRow = oBase + oy * outW;
                                 int iRow = iBase + (oy * l.stride + dy) * inW + dx;
@@ -371,7 +403,7 @@ public final class QlLabelNet {
         return out;
     }
 
-    /** Runs full forward inference on a 96x96x6 feature map, returning raw 9x24x24 logits. */
+    /** Runs full forward inference on a 96x96x8 feature map, returning raw 12x24x24 logits. */
     public float[] forwardFeatures(float[] feat) {
         float[] x = feat;
         int cur = IN_SIZE;
@@ -413,8 +445,11 @@ public final class QlLabelNet {
                 float dr = sigmoid(logits[4 * plane + idx]);
                 float db = sigmoid(logits[5 * plane + idx]);
                 float rot90 = sigmoid(logits[6 * plane + idx]);
-                float stretch = sigmoid(logits[7 * plane + idx]);
+                float rot180 = sigmoid(logits[7 * plane + idx]);
                 float angleDeg = (float) Math.tanh(logits[8 * plane + idx]) * 25f;
+                float aspectFix = (float) Math.exp(Math.tanh(logits[9 * plane + idx]) * 0.85);
+                float illumNeed = sigmoid(logits[10 * plane + idx]);
+                float sharpNeed = sigmoid(logits[11 * plane + idx]);
 
                 int x0 = Math.max(0, Math.min(w - 2, Math.round((cx - dl) * w)));
                 int y0 = Math.max(0, Math.min(h - 2, Math.round((cy - dt) * h)));
@@ -423,7 +458,8 @@ public final class QlLabelNet {
                 int bw = x1 - x0 + 1;
                 int bh = y1 - y0 + 1;
                 if (bw < w / 10 || bh < h / 12) continue;
-                raw.add(new Detection(x0, y0, x1, y1, kind, conf, rot90, stretch, angleDeg));
+                raw.add(new Detection(x0, y0, x1, y1, kind, conf, rot90, rot180,
+                        angleDeg, aspectFix, illumNeed, sharpNeed));
             }
         }
         if (raw.isEmpty()) return raw;
@@ -444,8 +480,11 @@ public final class QlLabelNet {
             float wSum = seed.confidence * seed.confidence;
             float sx0 = seed.x0 * wSum, sy0 = seed.y0 * wSum;
             float sx1 = seed.x1 * wSum, sy1 = seed.y1 * wSum;
-            float sRot = seed.rot90Prob * wSum, sStr = seed.stretchedProb * wSum;
+            float sRot90 = seed.rot90Prob * wSum, sRot180 = seed.rot180Prob * wSum;
             float sAng = seed.angleDeg * wSum;
+            float sLogAsp = (float) Math.log(Math.max(0.25f, seed.aspectFix)) * wSum;
+            float sIllum = seed.illuminationNeed * wSum;
+            float sSharp = seed.sharpenNeed * wSum;
             int support = 1;
             for (int j = i + 1; j < raw.size(); j++) {
                 if (used[j]) continue;
@@ -460,9 +499,12 @@ public final class QlLabelNet {
                     sy0 += o.y0 * wj;
                     sx1 += o.x1 * wj;
                     sy1 += o.y1 * wj;
-                    sRot += o.rot90Prob * wj;
-                    sStr += o.stretchedProb * wj;
+                    sRot90 += o.rot90Prob * wj;
+                    sRot180 += o.rot180Prob * wj;
                     sAng += o.angleDeg * wj;
+                    sLogAsp += (float) Math.log(Math.max(0.25f, o.aspectFix)) * wj;
+                    sIllum += o.illuminationNeed * wj;
+                    sSharp += o.sharpenNeed * wj;
                 }
             }
             if (support >= 2 || seed.confidence >= 0.72f) {
@@ -471,7 +513,10 @@ public final class QlLabelNet {
                         Math.max(0, Math.min(h - 2, Math.round(sy0 / wSum))),
                         Math.max(1, Math.min(w - 1, Math.round(sx1 / wSum))),
                         Math.max(1, Math.min(h - 1, Math.round(sy1 / wSum))),
-                        seed.kind, seed.confidence, sRot / wSum, sStr / wSum, sAng / wSum));
+                        seed.kind, seed.confidence,
+                        sRot90 / wSum, sRot180 / wSum,
+                        sAng / wSum, (float) Math.exp(sLogAsp / wSum),
+                        sIllum / wSum, sSharp / wSum));
             }
         }
 

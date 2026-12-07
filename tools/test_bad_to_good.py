@@ -78,10 +78,17 @@ public class BadToGoodRunner {
             int[] box;
             float conf = 0f;
             float netAngle = 0f;
+            float netRot90 = -1f, netRot180 = -1f, netAsp = 1.0f;
+            float netIllum = 0f, netSharp = 0f;
             if (!dets.isEmpty()) {
                 QlLabelNet.Detection d = dets.get(0);
                 conf = d.confidence;
                 netAngle = d.angleDeg;
+                netRot90 = d.rot90Prob;
+                netRot180 = d.rot180Prob;
+                netAsp = d.aspectFix;
+                netIllum = d.illuminationNeed;
+                netSharp = d.sharpenNeed;
                 box = BrotherRaster.refinePredictedLabelBox(lum, w, h, d.x0, d.y0, d.x1, d.y1);
             } else {
                 List<int[]> framed = BrotherRaster.detectFramedLabels(lum, w, h);
@@ -97,8 +104,8 @@ public class BadToGoodRunner {
             BufferedImage cropped = src.getSubimage(box[0], box[1], cw, ch);
             int[] cLum = toLum(cropped);
 
-            BrotherRaster.AutoLayoutTransform tf = BrotherRaster.detectRotatedStretchedLabel(
-                    cLum, cw, ch, 1200, 1800, true);
+            BrotherRaster.AutoLayoutTransform tf = BrotherRaster.detectDistortedLabelTransform(
+                    cLum, cw, ch, 1200, 1800, true, netRot90, netRot180, netAsp);
             float fineSkew = tf.autoStretch ? 0f
                     : BrotherRaster.estimateFineSkewDeg(cLum, cw, ch, 0, 0, cw - 1, ch - 1);
             if (!tf.autoStretch && fineSkew == 0f && Math.abs(netAngle) >= 2.5f) {
@@ -109,8 +116,9 @@ public class BadToGoodRunner {
             boolean swap = (tf.rotDeg == 90 || tf.rotDeg == 270);
             int rw = swap ? ch : cw;
             int rh = swap ? cw : ch;
+            float aspFix = tf.autoStretch ? tf.aspectFix : 1.0f;
             int outW = 600;
-            int outH = tf.autoStretch ? 900 : Math.max(240, Math.min(1100, Math.round(outW * (rh / (float) Math.max(1, rw)))));
+            int outH = Math.max(240, Math.min(1100, Math.round(outW * ((rh * aspFix) / (float) Math.max(1, rw)))));
 
             BufferedImage transformed = new BufferedImage(outW, outH, BufferedImage.TYPE_INT_RGB);
             Graphics2D g = transformed.createGraphics();
@@ -125,9 +133,9 @@ public class BadToGoodRunner {
             g.drawImage(cropped, at, null);
             g.dispose();
 
-            // Auto-level paper to crisp thermal B/W (matching BrotherRaster.HALFTONE_SHARP)
+            // Neural-guided shadow/blur restoration to crisp thermal B/W
             int[] tLum = toLum(transformed);
-            int[] leveled = BrotherRaster.autoLevelPaper(tLum, outW, outH);
+            int[] leveled = BrotherRaster.restoreLabelLuminance(tLum, outW, outH, netIllum, netSharp);
             BufferedImage bw = new BufferedImage(outW, outH, BufferedImage.TYPE_INT_RGB);
             for (int y = 0; y < outH; y++) {
                 for (int x = 0; x < outW; x++) {
@@ -136,8 +144,8 @@ public class BadToGoodRunner {
                 }
             }
             ImageIO.write(bw, "png", outFile);
-            report.append(String.format(Locale.US, "%s\t%d,%d,%d,%d\t%.2f\t%d\t%.1f\t%s%n",
-                    inFile.getName(), box[0], box[1], box[2], box[3], conf, tf.rotDeg, fineSkew, tf.autoStretch));
+            report.append(String.format(Locale.US, "%s\t%d,%d,%d,%d\t%.2f\t%d\t%.1f\t%.2f%n",
+                    inFile.getName(), box[0], box[1], box[2], box[3], conf, tf.rotDeg, fineSkew, aspFix));
         }
         Files.write(Paths.get(args[1]), report.toString().getBytes(StandardCharsets.UTF_8));
         if (timedCount > 0) {
@@ -212,6 +220,21 @@ def main():
                 Image.open(p_scr).convert("RGB").crop((96, y0, 96 + 1088, y0 + 1758)).save(crop_in)
                 cases.append(("live_amazon", crop_in, os.path.join(out_dir, f"{tag}_out.png")))
 
+        # Suite 5: 15 aspect-squeezed landscape/narrow shipping labels (+ mild blur/shadow)
+        for i in range(15):
+            lbl = cv2.imread(os.path.join(ROOT, "labels_shipping", ship_files[(i * 11 + 3) % len(ship_files)]))
+            if lbl is None:
+                continue
+            page = np.full((640, 480, 3), 255, dtype=np.uint8)
+            # Squeeze upright portrait label into wide landscape box (1.75x aspect distortion!)
+            sq_lbl = cv2.resize(lbl, (420, 260), interpolation=cv2.INTER_AREA)
+            if i % 3 == 0:
+                sq_lbl = cv2.GaussianBlur(sq_lbl, (3, 3), 1.0)
+            page[170:430, 30:450] = sq_lbl
+            p_in = os.path.join(comp_dir, f"squeezed_{i:02d}.png")
+            cv2.imwrite(p_in, page)
+            cases.append(("squeezed_aspect", p_in, os.path.join(out_dir, f"sq_{i:02d}.png")))
+
         pairs_txt = os.path.join(work, "pairs.txt")
         rep_txt = os.path.join(work, "report.txt")
         with open(pairs_txt, "w", encoding="utf-8") as f:
@@ -230,6 +253,7 @@ def main():
             parts = rln.split("\t")
             conf = float(parts[2])
             skew = float(parts[4])
+            asp_fix = float(parts[5]) if len(parts) > 5 else 1.0
             # Verify transformed output with YOLOv8s-Barcode GPU Teacher!
             res = bc_model.predict(outp, imgsz=640, conf=0.35, device=0, verbose=False)[0]
             n_bc = len(res.boxes) if res.boxes is not None else 0
@@ -240,7 +264,7 @@ def main():
             if ok:
                 st[0] += 1
             if len([m for m in montage_pairs if m[0] == suite]) < 2:
-                montage_pairs.append((suite, inp, outp, f"conf={conf:.2f} skew={skew:+.1f} deg | TeacherBC={max_bc:.2f}"))
+                montage_pairs.append((suite, inp, outp, f"conf={conf:.2f} skew={skew:+.1f} asp={asp_fix:.2f}x | TeacherBC={max_bc:.2f}"))
 
         print("=== Bad-to-Good Transformation Results (Audited by YOLOv8s-Barcode Teacher) ===")
         for suite, (ok, tot) in stats.items():
