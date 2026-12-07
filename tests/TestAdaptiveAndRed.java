@@ -282,6 +282,113 @@ public class TestAdaptiveAndRed {
         check("HalftoneTuning gamma monotonic (gamma 1.0=" + dotsLow + " > 1.55=" + dotsDef + " > 2.1=" + dotsHigh + ")",
                 dotsLow > dotsDef && dotsDef > dotsHigh);
 
+        // 8. v3.3.1 Dark-mode chat screenshot: gray bubble (56) on dark bg (18) with white text (250)
+        //    must NOT create 16x16 solid-black blocks around text and must keep white text 100% readable
+        int dw = 256, dh = 192;
+        int[] darkChat = new int[dw * dh];
+        Arrays.fill(darkChat, 18);
+        // Gray chat bubble spanning x=32..224, y=24..120 (lum=56)
+        for (int y = 24; y < 120; y++) {
+            for (int x = 32; x < 224; x++) darkChat[y * dw + x] = 56;
+        }
+        // Crisp 2-px white text strokes in left half of bubble (x=48..144, y=40..104)
+        for (int row = 0; row < 3; row++) {
+            int ry = 44 + row * 22;
+            for (int x = 48; x < 144; x += 8) {
+                for (int dy = 0; dy < 10; dy++) {
+                    darkChat[(ry + dy) * dw + x] = 250;
+                    darkChat[(ry + dy) * dw + x + 1] = 250;
+                }
+            }
+        }
+        // Embedded white card at bottom (y=136..184) with black text
+        for (int y = 136; y < 184; y++) {
+            for (int x = 32; x < 224; x++) darkChat[y * dw + x] = 255;
+        }
+        for (int x = 48; x < 160; x += 6) {
+            for (int y = 148; y < 168; y++) darkChat[y * dw + x] = 15;
+        }
+        byte[] darkPacked = BrotherRaster.packAdaptive(darkChat, dw, dh, 76);
+        int[] darkArgb = BrotherRaster.unpackPrintablePixels(darkPacked, dw, dw, 0, dh);
+        int dcWhiteOk = 0, dcWhiteTot = 0;
+        int dcTextBgBlk = 0, dcTextBgTot = 0;
+        int dcEmptyBgBlk = 0, dcEmptyBgTot = 0;
+        for (int y = 32; y < 112; y++) {
+            for (int x = 40; x < 216; x++) {
+                int orig = darkChat[y * dw + x];
+                boolean isBlk = darkArgb[y * dw + x] == 0xFF000000;
+                if (orig == 250) {
+                    dcWhiteTot++;
+                    if (!isBlk) dcWhiteOk++;
+                } else if (orig == 56) {
+                    if (x >= 48 && x < 144 && y >= 40 && y < 104) {
+                        dcTextBgTot++;
+                        if (isBlk) dcTextBgBlk++;
+                    } else if (x >= 160 && x < 216) {
+                        dcEmptyBgTot++;
+                        if (isBlk) dcEmptyBgBlk++;
+                    }
+                }
+            }
+        }
+        double dcTextBgPct = 100.0 * dcTextBgBlk / Math.max(1, dcTextBgTot);
+        double dcEmptyBgPct = 100.0 * dcEmptyBgBlk / Math.max(1, dcEmptyBgTot);
+        check("v3.3.1 dark-mode chat preserves 100% white text (" + dcWhiteOk + "/" + dcWhiteTot
+                        + ") with zero 16x16 black blocks (textBg=" + String.format("%.1f", dcTextBgPct)
+                        + "%, emptyBg=" + String.format("%.1f", dcEmptyBgPct) + "%)",
+                dcWhiteOk == dcWhiteTot && dcTextBgPct < 82.0 && Math.abs(dcTextBgPct - dcEmptyBgPct) <= 18.0);
+
+        // 9. v3.3.1 Light-mode colored-bubble chat: medium-blue bubble (105) + white text (252) and
+        //    light-gray bubble (218) + black text (20) on white bg (255)
+        int[] lightChat = new int[dw * dh];
+        Arrays.fill(lightChat, 255);
+        for (int y = 16; y < 88; y++) {
+            for (int x = 24; x < 232; x++) lightChat[y * dw + x] = 105;
+        }
+        for (int x = 44; x < 180; x += 8) {
+            for (int y = 36; y < 56; y++) {
+                lightChat[y * dw + x] = 252;
+                lightChat[y * dw + x + 1] = 252;
+            }
+        }
+        for (int y = 104; y < 176; y++) {
+            for (int x = 24; x < 232; x++) lightChat[y * dw + x] = 218;
+        }
+        for (int x = 44; x < 180; x += 8) {
+            for (int y = 124; y < 144; y++) {
+                lightChat[y * dw + x] = 20;
+                lightChat[y * dw + x + 1] = 20;
+            }
+        }
+        byte[] lightPacked = BrotherRaster.packAdaptive(lightChat, dw, dh, 76);
+        int[] lightArgb = BrotherRaster.unpackPrintablePixels(lightPacked, dw, dw, 0, dh);
+        int lcWOk = 0, lcWTot = 0, lcBlueBlk = 0, lcBlueTot = 0;
+        int lcBOk = 0, lcBTot = 0, lcGrayBlk = 0, lcGrayTot = 0;
+        for (int y = 24; y < 80; y++) {
+            for (int x = 32; x < 224; x++) {
+                int orig = lightChat[y * dw + x];
+                boolean isBlk = lightArgb[y * dw + x] == 0xFF000000;
+                if (orig == 252) { lcWTot++; if (!isBlk) lcWOk++; }
+                else if (orig == 105) { lcBlueTot++; if (isBlk) lcBlueBlk++; }
+            }
+        }
+        for (int y = 112; y < 168; y++) {
+            for (int x = 32; x < 224; x++) {
+                int orig = lightChat[y * dw + x];
+                boolean isBlk = lightArgb[y * dw + x] == 0xFF000000;
+                if (orig == 20) { lcBTot++; if (isBlk) lcBOk++; }
+                else if (orig == 218) { lcGrayTot++; if (isBlk) lcGrayBlk++; }
+            }
+        }
+        double lcBluePct = 100.0 * lcBlueBlk / Math.max(1, lcBlueTot);
+        double lcGrayPct = 100.0 * lcGrayBlk / Math.max(1, lcGrayTot);
+        check("v3.3.1 light-mode chat keeps white/black text crisp (" + lcWOk + "/" + lcWTot + ", "
+                        + lcBOk + "/" + lcBTot + ") & bubbles halftoned (blue=" + String.format("%.1f", lcBluePct)
+                        + "%, gray=" + String.format("%.1f", lcGrayPct) + "%)",
+                lcWOk == lcWTot && lcBOk == lcBTot
+                        && lcBluePct > 20.0 && lcBluePct < 75.0
+                        && lcGrayPct > 3.0 && lcGrayPct < 35.0);
+
         System.out.println(fails == 0 ? "TestAdaptiveAndRed: ALL PASSED" : fails + " FAILURES");
         if (fails > 0) System.exit(1);
     }

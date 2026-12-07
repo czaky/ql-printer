@@ -4767,6 +4767,7 @@ public final class BrotherRaster {
         int th = (h + 15) >> 4;
         byte[] rawClass = new byte[tw * th];
         short[] edgeCount = new short[tw * th];
+        short[] shadedCount = new short[tw * th];
 
         for (int ty = 0; ty < th; ty++) {
             int y0 = ty << 4;
@@ -4774,10 +4775,13 @@ public final class BrotherRaster {
             for (int tx = 0; tx < tw; tx++) {
                 int x0 = tx << 4;
                 int x1 = Math.min(w, x0 + 16);
+                int tileCount = (y1 - y0) * (x1 - x0);
                 int minV = 255;
                 int maxV = 0;
                 int nonWhite = 0;
                 int mid = 0;
+                int shaded = 0;
+                int wht = 0;
                 int sharpEdges = 0;
                 int smoothSteps = 0;
 
@@ -4788,6 +4792,8 @@ public final class BrotherRaster {
                         int v = work[row + x];
                         if (v < minV) minV = v;
                         if (v > maxV) maxV = v;
+                        if (v >= 236) wht++;
+                        if (v >= 13 && v <= 224) shaded++;
                         if (v < 242) {
                             nonWhite++;
                             if (v >= 24 && v <= 232) mid++;
@@ -4809,12 +4815,16 @@ public final class BrotherRaster {
 
                 int idx = ty * tw + tx;
                 edgeCount[idx] = (short) Math.min(Short.MAX_VALUE, sharpEdges);
+                shadedCount[idx] = (short) shaded;
+                boolean hasShadedBg = (nonWhite >= 32 && mid * 100 >= nonWhite * 45)
+                        || (shaded * 100 >= tileCount * 35 && wht * 100 < tileCount * 55);
                 if (nonWhite == 0 || ((maxV - minV) < 18 && minV >= 235)) {
                     rawClass[idx] = TILE_BG;
+                } else if (hasShadedBg) {
+                    rawClass[idx] = TILE_PHOTO;
                 } else if (sharpEdges >= 6 && mid * 100 <= nonWhite * 42) {
                     rawClass[idx] = TILE_SHARP;
-                } else if ((nonWhite >= 16 && mid * 100 >= nonWhite * 45 && sharpEdges <= 10)
-                        || (smoothSteps >= 20 && sharpEdges * 2 <= smoothSteps)
+                } else if ((smoothSteps >= 20 && sharpEdges * 2 <= smoothSteps)
                         || (nonWhite >= 16 && (maxV - minV) <= 45 && maxV > 12 && sharpEdges <= 3)) {
                     rawClass[idx] = TILE_PHOTO;
                 } else {
@@ -4850,13 +4860,14 @@ public final class BrotherRaster {
                     }
                 }
                 if (raw == TILE_PHOTO) {
-                    if ((pNbr == 0 && tw * th > 4) || (maxSharpNbr >= 36 && pNbr <= 3)) {
+                    if ((pNbr == 0 && tw * th > 4)
+                            || (shadedCount[idx] < 48 && maxSharpNbr >= 36 && pNbr <= 3)) {
                         tileClass[idx] = TILE_SHARP;
                     } else {
                         tileClass[idx] = TILE_PHOTO;
                     }
                 } else {
-                    if (pNbr >= 5 && edgeCount[idx] < 12) {
+                    if ((pNbr >= 5 && edgeCount[idx] < 12) || (pNbr >= 3 && shadedCount[idx] >= 48)) {
                         tileClass[idx] = TILE_PHOTO;
                     } else {
                         tileClass[idx] = TILE_SHARP;
@@ -4897,6 +4908,7 @@ public final class BrotherRaster {
             boolean[] seenBin = new boolean[256];
             int distinctBins = 0;
             int bimodalTextTiles = 0;
+            int highContrastTextTiles = 0;
             for (int ty = 0; ty < th; ty++) {
                 int y0 = ty << 4;
                 int y1 = Math.min(h, y0 + 16);
@@ -4935,9 +4947,15 @@ public final class BrotherRaster {
                             && extreme * 100 >= count * 70) {
                         bimodalTextTiles++;
                     }
+                    if (count > 0 && (maxV >= 235 || minV <= 22)
+                            && (maxV - minV) >= 140 && sharpEdges >= 18) {
+                        highContrastTextTiles++;
+                    }
                 }
             }
-            if (rawPhoto * 100 >= rawActive * 92 && bimodalTextTiles <= 1) {
+            if (rawPhoto * 100 >= rawActive * 92 && bimodalTextTiles <= 1
+                    && highContrastTextTiles * 100 <= totalTiles * 4
+                    && distinctBins >= 24) {
                 return HALFTONE_DITHER;
             }
             if (totalTiles >= 9
@@ -4945,6 +4963,7 @@ public final class BrotherRaster {
                     && rawActive >= 6
                     && rawPhoto * 100 >= rawActive * 72
                     && bimodalTextTiles * 100 <= totalTiles * 3
+                    && highContrastTextTiles * 100 <= totalTiles * 4
                     && distinctBins >= 48) {
                 return HALFTONE_DITHER;
             }
@@ -5050,15 +5069,17 @@ public final class BrotherRaster {
         HalftoneTuning cfg = tuning != null ? tuning : HalftoneTuning.DEFAULT;
         int tw = (w + 15) >> 4;
         int[] hist = new int[256];
+        int[] fullHist = (tileClass != null) ? new int[256] : null;
         long photoCount = 0;
         for (int y = 0; y < h; y++) {
             int rowOff = y * w;
             int tyRow = (y >> 4) * tw;
             for (int x = 0; x < w; x++) {
-                if (tileClass != null && tileClass[tyRow + (x >> 4)] != TILE_PHOTO) continue;
                 int v = work[rowOff + x];
                 if (v < 0) v = 0;
                 else if (v > 255) v = 255;
+                if (fullHist != null) fullHist[v]++;
+                if (tileClass != null && tileClass[tyRow + (x >> 4)] != TILE_PHOTO) continue;
                 hist[v]++;
                 photoCount++;
             }
@@ -5069,7 +5090,15 @@ public final class BrotherRaster {
         int p02 = percentileFromHist(hist, photoCount, 2);
         int p98 = percentileFromHist(hist, photoCount, 98);
         int p99 = percentileFromHist(hist, photoCount, 99);
-        boolean doStretch = cfg.autoContrast && (p98 - p02) >= 24 && (p02 > 10 || p98 < 245);
+        boolean fullAlreadyWide = false;
+        if (fullHist != null) {
+            long totalPx = (long) w * h;
+            int fullP02 = percentileFromHist(fullHist, totalPx, 2);
+            int fullP98 = percentileFromHist(fullHist, totalPx, 98);
+            fullAlreadyWide = (fullP02 <= 25 && fullP98 >= 230);
+        }
+        boolean doStretch = cfg.autoContrast && !fullAlreadyWide
+                && (p98 - p02) >= 24 && (p02 > 10 || p98 < 245);
         int blackPt = doStretch ? Math.max(0, p01) : 0;
         int whitePt = doStretch ? Math.min(255, p99) : 255;
         int span = Math.max(1, whitePt - blackPt);
@@ -5132,10 +5161,68 @@ public final class BrotherRaster {
     }
 
     /**
+     * Computes an O(1)-per-pixel 7x7 local-mean glyph protection mask for TILE_PHOTO pixels:
+     *   +1 = crisp pure-white foreground text/icon on dark/colored bubble (or pure-white card paper
+     *        bordering an embedded avatar/logo so dither error never bleeds onto white paper)
+     *   -1 = crisp pure-black foreground text/icon on light/pastel colored bubble
+     *    0 = normal halftoned photo / shaded UI background
+     */
+    private static byte[] computePhotoGlyphPins(int[] work, byte[] tileClass, int w, int h) {
+        byte[] pin = new byte[w * h];
+        if (tileClass == null || w <= 0 || h <= 0) return pin;
+        int stride = w + 1;
+        long[] ii = new long[stride * (h + 1)];
+        for (int y = 0; y < h; y++) {
+            int rowOff = y * w;
+            int iiRow = (y + 1) * stride;
+            int iiPrev = y * stride;
+            long rowSum = 0;
+            for (int x = 0; x < w; x++) {
+                int v = work[rowOff + x];
+                if (v < 0) v = 0;
+                else if (v > 255) v = 255;
+                rowSum += v;
+                ii[iiRow + x + 1] = ii[iiPrev + x + 1] + rowSum;
+            }
+        }
+        int tw = (w + 15) >> 4;
+        for (int y = 0; y < h; y++) {
+            int rowOff = y * w;
+            int tyRow = (y >> 4) * tw;
+            int y0 = Math.max(0, y - 3);
+            int y1 = Math.min(h - 1, y + 3);
+            int yCount = y1 - y0 + 1;
+            int iiTop = y0 * stride;
+            int iiBot = (y1 + 1) * stride;
+            for (int x = 0; x < w; x++) {
+                if (tileClass[tyRow + (x >> 4)] != TILE_PHOTO) continue;
+                int v = work[rowOff + x];
+                if (v < 0) v = 0;
+                else if (v > 255) v = 255;
+                int x0 = Math.max(0, x - 3);
+                int x1 = Math.min(w - 1, x + 3);
+                long sum = ii[iiBot + x1 + 1] - ii[iiTop + x1 + 1] - ii[iiBot + x0] + ii[iiTop + x0];
+                int avg7 = (int) (sum / (yCount * (x1 - x0 + 1)));
+                if ((v >= 170 && (v - avg7) >= 42 && avg7 <= 175) || (v >= 248 && avg7 >= 244)) {
+                    pin[rowOff + x] = 1;
+                } else if (v <= 72 && (avg7 - v) >= 48 && avg7 >= 115) {
+                    pin[rowOff + x] = -1;
+                }
+            }
+        }
+        return pin;
+    }
+
+    /**
      * 100% error-conserving serpentine Floyd-Steinberg diffusion on a luminance buffer.
      * When tileClass != null, diffuses ONLY into TILE_PHOTO pixels (zero bleed into sharp text/barcodes).
      */
     private static void ditherPhotoSerpentine(int[] work, byte[] tileClass, int w, int h, byte[] out) {
+        ditherPhotoSerpentine(work, tileClass, null, w, h, out);
+    }
+
+    private static void ditherPhotoSerpentine(int[] work, byte[] tileClass, byte[] glyphPin,
+                                              int w, int h, byte[] out) {
         int bpr = w / 8;
         int tw = (w + 15) >> 4;
         for (int y = 0; y < h; y++) {
@@ -5150,6 +5237,15 @@ public final class BrotherRaster {
 
             for (int x = xStart; x != xEnd; x += dx) {
                 if (tileClass != null && tileClass[tyRow + (x >> 4)] != TILE_PHOTO) continue;
+                if (glyphPin != null) {
+                    byte p = glyphPin[rowOff + x];
+                    if (p == 1) continue;
+                    if (p == -1) {
+                        int fx = w - 1 - x;
+                        out[base + (fx >> 3)] |= (byte) (0x80 >> (fx & 7));
+                        continue;
+                    }
+                }
                 int oldVal = work[rowOff + x];
                 if (oldVal < 0) oldVal = 0;
                 else if (oldVal > 255) oldVal = 255;
@@ -5167,14 +5263,18 @@ public final class BrotherRaster {
                 int xFwd = x + dx;
                 int xBack = x - dx;
                 boolean canFwd = xFwd >= 0 && xFwd < w
-                        && (tileClass == null || tileClass[tyRow + (xFwd >> 4)] == TILE_PHOTO);
+                        && (tileClass == null || tileClass[tyRow + (xFwd >> 4)] == TILE_PHOTO)
+                        && (glyphPin == null || glyphPin[rowOff + xFwd] == 0);
                 boolean hasNext = y + 1 < h;
                 boolean canBelowBack = hasNext && xBack >= 0 && xBack < w
-                        && (tileClass == null || tileClass[tyNext + (xBack >> 4)] == TILE_PHOTO);
+                        && (tileClass == null || tileClass[tyNext + (xBack >> 4)] == TILE_PHOTO)
+                        && (glyphPin == null || glyphPin[rowOff + w + xBack] == 0);
                 boolean canBelow = hasNext
-                        && (tileClass == null || tileClass[tyNext + (x >> 4)] == TILE_PHOTO);
+                        && (tileClass == null || tileClass[tyNext + (x >> 4)] == TILE_PHOTO)
+                        && (glyphPin == null || glyphPin[rowOff + w + x] == 0);
                 boolean canBelowFwd = hasNext && xFwd >= 0 && xFwd < w
-                        && (tileClass == null || tileClass[tyNext + (xFwd >> 4)] == TILE_PHOTO);
+                        && (tileClass == null || tileClass[tyNext + (xFwd >> 4)] == TILE_PHOTO)
+                        && (glyphPin == null || glyphPin[rowOff + w + xFwd] == 0);
 
                 int wSum = (canFwd ? 7 : 0) + (canBelowBack ? 3 : 0)
                         + (canBelow ? 5 : 0) + (canBelowFwd ? 1 : 0);
@@ -5253,9 +5353,14 @@ public final class BrotherRaster {
             }
         }
 
-        // Pass 2: high-dynamic-range tone enhancement + masked serpentine Floyd-Steinberg on TILE_PHOTO
+        // Pass 2: high-dynamic-range tone enhancement + crisp glyph pinning + masked serpentine Floyd-Steinberg
+        byte[] glyphPin = computePhotoGlyphPins(work, tileClass, w, h);
         enhancePhotoTone(work, tileClass, w, h, thresholdByte, tuning);
-        ditherPhotoSerpentine(work, tileClass, w, h, out);
+        for (int i = 0, n = w * h; i < n; i++) {
+            if (glyphPin[i] == 1) work[i] = 255;
+            else if (glyphPin[i] == -1) work[i] = 0;
+        }
+        ditherPhotoSerpentine(work, tileClass, glyphPin, w, h, out);
         return out;
     }
 
