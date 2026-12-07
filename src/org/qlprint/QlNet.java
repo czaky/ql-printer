@@ -1,6 +1,8 @@
 package org.qlprint;
 
 import java.io.ByteArrayOutputStream;
+import java.io.DataInputStream;
+import java.io.EOFException;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -10,8 +12,10 @@ import java.net.HttpURLConnection;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.Socket;
+import java.net.SocketTimeoutException;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /** Network helpers: send print data, query printer status (IPP/HTTP/TCP-9100), and probe ports. */
@@ -41,17 +45,14 @@ public final class QlNet {
             } catch (IOException ignored) {
             }
             byte[] buf = new byte[32];
-            int off = 0;
+            boolean gotStatus = false;
             try {
-                InputStream in = s.getInputStream();
-                while (off < 32) {
-                    int r = in.read(buf, off, 32 - off);
-                    if (r < 0) break;
-                    off += r;
-                }
+                new DataInputStream(s.getInputStream()).readFully(buf);
+                gotStatus = true;
+            } catch (EOFException ignored) {
             } catch (IOException ignored) {
             }
-            if (off == 32 && BrotherRaster.isValidStatus(buf)) {
+            if (gotStatus && BrotherRaster.isValidStatus(buf)) {
                 int code = BrotherRaster.statusIssueCode(buf);
                 if (BrotherRaster.issueForCode(code).isErrorOrWarning()) {
                     String err = BrotherRaster.statusErrors(buf);
@@ -81,14 +82,12 @@ public final class QlNet {
             o.write(BrotherRaster.statusRequestPacket(model));
             o.flush();
             byte[] buf = new byte[32];
-            int off = 0;
-            InputStream in = s.getInputStream();
-            while (off < 32) {
-                int r = in.read(buf, off, 32 - off);
-                if (r < 0) break;
-                off += r;
+            try {
+                new DataInputStream(s.getInputStream()).readFully(buf);
+            } catch (EOFException e) {
+                return null;
             }
-            return (off == 32 && BrotherRaster.isValidStatus(buf)) ? buf : null;
+            return BrotherRaster.isValidStatus(buf) ? buf : null;
         } catch (IOException e) {
             return null;
         } finally {
@@ -196,6 +195,7 @@ public final class QlNet {
         try {
             InetAddress addr = InetAddress.getByName(ip.trim());
             sock = new DatagramSocket();
+            sock.connect(addr, snmpPort);
             int perTryMs = Math.max(200, Math.min(1000, timeoutMs / 2));
             sock.setSoTimeout(perTryMs);
             byte[] buf = new byte[512];
@@ -203,15 +203,16 @@ public final class QlNet {
                 try {
                     int reqId = SNMP_REQ_ID.incrementAndGet() & 0x7fffffff;
                     byte[] req = BrotherRaster.snmpStatusRequestPacket(reqId);
-                    sock.send(new DatagramPacket(req, req.length, addr, snmpPort));
+                    sock.send(new DatagramPacket(req, req.length));
                     DatagramPacket resp = new DatagramPacket(buf, buf.length);
                     sock.receive(resp);
-                    byte[] data = new byte[resp.getLength()];
-                    System.arraycopy(resp.getData(), resp.getOffset(), data, 0, resp.getLength());
+                    byte[] data = Arrays.copyOf(buf, resp.getLength());
                     BrotherRaster.DetectedMedia d = BrotherRaster.parseSnmpStatusResponse(data);
                     if (d != null) return d.withLatency(System.currentTimeMillis() - t0);
-                } catch (IOException retryable) {
+                } catch (SocketTimeoutException retryable) {
                     if (attempt == 1) return null;
+                } catch (IOException fatal) {
+                    return null;
                 }
             }
             return null;

@@ -219,7 +219,7 @@ public class LabelPreviewView extends View {
             Paint.FontMetrics fm = axisTextPaint.getFontMetrics();
             float startY = cy - blockH / 2f + lineStep / 2f - (fm.ascent + fm.descent) / 2f;
             for (int i = 0; i < nChars; i++) {
-                canvas.drawText(String.valueOf(vertAxisText.charAt(i)),
+                canvas.drawText(vertAxisText, i, i + 1,
                         axisX, startY + i * lineStep, axisTextPaint);
             }
         }

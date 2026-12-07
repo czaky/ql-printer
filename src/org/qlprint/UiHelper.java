@@ -8,6 +8,7 @@ import android.net.wifi.WifiManager;
 import android.os.Build;
 import android.os.SystemClock;
 import android.text.TextUtils;
+import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -29,7 +30,8 @@ public final class UiHelper {
     }
 
     public static int dp(Context c, int v) {
-        return Math.round(v * c.getResources().getDisplayMetrics().density);
+        return Math.round(TypedValue.applyDimension(
+                TypedValue.COMPLEX_UNIT_DIP, v, c.getResources().getDisplayMetrics()));
     }
 
     public static float fontScale(Context c) {
@@ -81,8 +83,7 @@ public final class UiHelper {
     }
 
     public static boolean isActivityAlive(Activity a) {
-        if (a == null || a.isFinishing()) return false;
-        return Build.VERSION.SDK_INT < 17 || !a.isDestroyed();
+        return a != null && !a.isFinishing() && !a.isDestroyed();
     }
 
     /** Returns the app's short version label (e.g. "v2.7.2"), or "" if unavailable. */

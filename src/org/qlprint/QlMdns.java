@@ -6,11 +6,13 @@ import java.net.DatagramPacket;
 import java.net.DatagramSocket;
 import java.net.Inet4Address;
 import java.net.InetAddress;
+import java.net.InetSocketAddress;
 import java.net.MulticastSocket;
 import java.net.NetworkInterface;
 import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.Enumeration;
@@ -198,12 +200,12 @@ public final class QlMdns {
                     }
                 }
             } else if (rtype == 1 && rdlen == 4) { // A (IPv4)
-                String addr = (buf[rdataStart] & 0xff) + "."
-                        + (buf[rdataStart + 1] & 0xff) + "."
-                        + (buf[rdataStart + 2] & 0xff) + "."
-                        + (buf[rdataStart + 3] & 0xff);
-                if (!addr.startsWith("0.") && !addr.startsWith("127.")) {
-                    ipv4 = addr;
+                try {
+                    InetAddress ia = InetAddress.getByAddress(Arrays.copyOfRange(buf, rdataStart, rdataStart + 4));
+                    if (!ia.isAnyLocalAddress() && !ia.isLoopbackAddress() && !ia.isMulticastAddress()) {
+                        ipv4 = ia.getHostAddress();
+                    }
+                } catch (IOException ignored) {
                 }
             }
         }
@@ -283,9 +285,13 @@ public final class QlMdns {
         DatagramSocket sock = null;
         MulticastSocket msock = null;
         InetAddress group = null;
+        InetSocketAddress mcastAddr = null;
+        NetworkInterface nif = null;
+        boolean joined = false;
         try {
             group = InetAddress.getByName(MDNS_GROUP);
-            NetworkInterface nif = findSiteLocalIpv4Interface();
+            mcastAddr = new InetSocketAddress(group, MDNS_PORT);
+            nif = findSiteLocalIpv4Interface();
             try {
                 msock = new MulticastSocket();
                 if (nif != null) {
@@ -296,7 +302,8 @@ public final class QlMdns {
                 }
                 msock.setTimeToLive(255);
                 try {
-                    msock.joinGroup(group);
+                    msock.joinGroup(mcastAddr, nif);
+                    joined = true;
                 } catch (IOException ignored) {
                 }
                 sock = msock;
@@ -337,9 +344,9 @@ public final class QlMdns {
             }
         } catch (IOException ignored) {
         } finally {
-            if (msock != null && group != null) {
+            if (msock != null && joined && mcastAddr != null) {
                 try {
-                    msock.leaveGroup(group);
+                    msock.leaveGroup(mcastAddr, nif);
                 } catch (IOException ignored) {
                 }
             }
@@ -377,19 +384,28 @@ public final class QlMdns {
 
     private static NetworkInterface findSiteLocalIpv4Interface() {
         try {
+            NetworkInterface fallback = null;
             Enumeration<NetworkInterface> nis = NetworkInterface.getNetworkInterfaces();
             while (nis != null && nis.hasMoreElements()) {
                 NetworkInterface ni = nis.nextElement();
-                if (!ni.isUp() || ni.isLoopback() || !ni.supportsMulticast()) continue;
+                if (!ni.isUp() || ni.isLoopback() || ni.isPointToPoint() || !ni.supportsMulticast()) continue;
+                String name = ni.getName() != null ? ni.getName().toLowerCase(Locale.US) : "";
+                if (name.startsWith("tun") || name.startsWith("rmnet")
+                        || name.startsWith("ccmni") || name.startsWith("pdp")) continue;
                 Enumeration<InetAddress> addrs = ni.getInetAddresses();
                 while (addrs.hasMoreElements()) {
                     InetAddress a = addrs.nextElement();
                     if (a instanceof Inet4Address && !a.isLoopbackAddress()
                             && a.isSiteLocalAddress()) {
-                        return ni;
+                        if (name.startsWith("wlan") || name.startsWith("eth") || name.startsWith("ap")) {
+                            return ni;
+                        }
+                        if (fallback == null) fallback = ni;
+                        break;
                     }
                 }
             }
+            return fallback;
         } catch (Exception ignored) {
         }
         return null;

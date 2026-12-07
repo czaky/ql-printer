@@ -10,6 +10,8 @@ import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.Matrix;
+import android.media.ExifInterface;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.pdf.PdfRenderer;
@@ -22,9 +24,11 @@ import android.text.Editable;
 import android.text.InputType;
 import android.text.TextUtils;
 import android.text.TextWatcher;
+import android.util.Patterns;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.webkit.MimeTypeMap;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
@@ -45,8 +49,8 @@ import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 /**
  * Universal 1-Tap Label Printer for Android:
@@ -107,6 +111,7 @@ public class SharePrintActivity extends Activity {
     private String psJobToken = null;
     private boolean psJobCompleted = false;
     private volatile int previewLabelIndex = 0;
+    private final AtomicInteger previewSeq = new AtomicInteger(0);
     private volatile boolean sensorPollInFlight = false;
     private volatile boolean printJobInFlight = false;
 
@@ -219,19 +224,21 @@ public class SharePrintActivity extends Activity {
         if (currentPreviewBmp != null && !currentPreviewBmp.isRecycled()) {
             currentPreviewBmp.recycle();
         }
-        if (sourceBitmap != null && !sourceBitmap.isRecycled()) {
+        if (!printJobInFlight && sourceBitmap != null && !sourceBitmap.isRecycled()) {
             sourceBitmap.recycle();
         }
-        if (psJobToken != null) {
-            if (!psJobCompleted) {
-                QlPrintService.cancelPendingJob(psJobToken);
+        if (isFinishing()) {
+            if (psJobToken != null) {
+                if (!psJobCompleted) {
+                    QlPrintService.cancelPendingJob(psJobToken);
+                }
+            } else if (tempPdf != null) {
+                tempPdf.delete();
             }
-        } else if (tempPdf != null) {
-            tempPdf.delete();
-        }
-        synchronized (cachedImages) {
-            for (File f : cachedImages) f.delete();
-            cachedImages.clear();
+            synchronized (cachedImages) {
+                for (File f : cachedImages) f.delete();
+                cachedImages.clear();
+            }
         }
         super.onDestroy();
     }
@@ -327,7 +334,22 @@ public class SharePrintActivity extends Activity {
                 ? (Uri) i.getParcelableExtra(Intent.EXTRA_STREAM)
                 : i.getData();
         if (uri != null) {
-            boolean isPdf = mime.contains("pdf") || uri.toString().toLowerCase().endsWith(".pdf");
+            String resolved = mime;
+            if (resolved.isEmpty() || "*/*".equals(resolved) || "application/octet-stream".equals(resolved)) {
+                try {
+                    String crType = getContentResolver().getType(uri);
+                    if (crType != null) resolved = crType.toLowerCase(Locale.US);
+                } catch (Throwable ignored) {
+                }
+            }
+            if (resolved.isEmpty() || "*/*".equals(resolved) || "application/octet-stream".equals(resolved)) {
+                String ext = MimeTypeMap.getFileExtensionFromUrl(uri.toString());
+                if (ext != null && !ext.isEmpty()) {
+                    String mapped = MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext.toLowerCase(Locale.US));
+                    if (mapped != null) resolved = mapped.toLowerCase(Locale.US);
+                }
+            }
+            boolean isPdf = resolved.contains("pdf") || uri.toString().toLowerCase(Locale.US).endsWith(".pdf");
             if (isPdf) {
                 inputMode = MODE_PDF;
             } else {
@@ -341,8 +363,15 @@ public class SharePrintActivity extends Activity {
 
     private static String extractFirstUrl(String text) {
         if (text == null) return null;
-        Matcher m = Pattern.compile("https?://\\S+", Pattern.CASE_INSENSITIVE).matcher(text);
-        return m.find() ? m.group() : null;
+        Matcher m = Patterns.WEB_URL.matcher(text);
+        while (m.find()) {
+            String cand = m.group();
+            String low = cand.toLowerCase(Locale.US);
+            if (low.startsWith("http://") || low.startsWith("https://")) {
+                return cand;
+            }
+        }
+        return null;
     }
 
     private LinearLayout compactCard() {
@@ -1042,20 +1071,16 @@ public class SharePrintActivity extends Activity {
                 public void run() {
                     try {
                         Bitmap firstBmp = null;
-                        if (pendingUris.size() == 1) {
-                            firstBmp = decodeUriBitmap(pendingUris.get(0));
-                        } else {
-                            long stamp = System.currentTimeMillis();
-                            for (int idx = 0; idx < pendingUris.size(); idx++) {
-                                File copy = copyUriToCache(pendingUris.get(idx),
-                                        "share_img_" + stamp + "_" + idx + ".img");
-                                if (copy != null) {
-                                    synchronized (cachedImages) {
-                                        cachedImages.add(copy);
-                                    }
-                                    if (firstBmp == null) {
-                                        firstBmp = BitmapFactory.decodeFile(copy.getAbsolutePath());
-                                    }
+                        long stamp = System.currentTimeMillis();
+                        for (int idx = 0; idx < pendingUris.size(); idx++) {
+                            File copy = copyUriToCache(pendingUris.get(idx),
+                                    "share_img_" + stamp + "_" + idx + ".img");
+                            if (copy != null) {
+                                synchronized (cachedImages) {
+                                    cachedImages.add(copy);
+                                }
+                                if (firstBmp == null) {
+                                    firstBmp = decodeBitmapExifAware(copy.getAbsolutePath());
                                 }
                             }
                         }
@@ -1157,6 +1182,8 @@ public class SharePrintActivity extends Activity {
             ws.setJavaScriptEnabled(true);
             ws.setUseWideViewPort(true);
             ws.setLoadWithOverviewMode(true);
+            ws.setAllowFileAccess(false);
+            ws.setAllowContentAccess(false);
             webView.setBackgroundColor(Color.WHITE);
         }
         final int webW = 1080;
@@ -1224,6 +1251,50 @@ public class SharePrintActivity extends Activity {
         }
     }
 
+    private static Bitmap decodeBitmapExifAware(String path) {
+        BitmapFactory.Options bounds = new BitmapFactory.Options();
+        bounds.inJustDecodeBounds = true;
+        BitmapFactory.decodeFile(path, bounds);
+        int maxDim = Math.max(bounds.outWidth, bounds.outHeight);
+        int sample = 1;
+        while (maxDim / sample > 3600) {
+            sample <<= 1;
+        }
+        BitmapFactory.Options opts = new BitmapFactory.Options();
+        opts.inSampleSize = sample;
+        Bitmap bmp = BitmapFactory.decodeFile(path, opts);
+        if (bmp == null) return null;
+        try {
+            ExifInterface exif = new ExifInterface(path);
+            int ori = exif.getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL);
+            Matrix m = new Matrix();
+            if (ori == ExifInterface.ORIENTATION_ROTATE_90) {
+                m.postRotate(90f);
+            } else if (ori == ExifInterface.ORIENTATION_ROTATE_180) {
+                m.postRotate(180f);
+            } else if (ori == ExifInterface.ORIENTATION_ROTATE_270) {
+                m.postRotate(270f);
+            } else if (ori == ExifInterface.ORIENTATION_FLIP_HORIZONTAL) {
+                m.postScale(-1f, 1f);
+            } else if (ori == ExifInterface.ORIENTATION_FLIP_VERTICAL) {
+                m.postScale(1f, -1f);
+            } else if (ori == ExifInterface.ORIENTATION_TRANSPOSE) {
+                m.postRotate(90f);
+                m.postScale(-1f, 1f);
+            } else if (ori == ExifInterface.ORIENTATION_TRANSVERSE) {
+                m.postRotate(270f);
+                m.postScale(-1f, 1f);
+            } else {
+                return bmp;
+            }
+            Bitmap rotated = Bitmap.createBitmap(bmp, 0, 0, bmp.getWidth(), bmp.getHeight(), m, true);
+            if (rotated != bmp) bmp.recycle();
+            return rotated;
+        } catch (Throwable ignored) {
+            return bmp;
+        }
+    }
+
     private void autoDetectDitherFor(final Bitmap bmp) {
         if (bmp == null) return;
         int cropMarginPx = Rasterizer.cropMarginMmToPx(PrinterStore.readCropMarginMm(prefs));
@@ -1242,7 +1313,11 @@ public class SharePrintActivity extends Activity {
         });
         if (userChangedHalftone) return;
         if (PrinterStore.readDefaultHalftoneMode(prefs) != BrotherRaster.HALFTONE_AUTO) return;
-        final int detected = Rasterizer.detectOptimalHalftone(bmp);
+        final int detected = (scopeInfo.hasLabel
+                && scopeInfo.recommendedScope == BrotherRaster.SCOPE_LABELS_ONLY
+                && scopeInfo.isPhoto)
+                ? BrotherRaster.HALFTONE_SHARP
+                : Rasterizer.detectOptimalHalftone(bmp);
         autoDetectedHalftone = BrotherRaster.HALFTONE_AUTO;
         optHalftone = BrotherRaster.HALFTONE_AUTO;
         runOnUiThread(new Runnable() {
@@ -1373,6 +1448,7 @@ public class SharePrintActivity extends Activity {
         final Bitmap src = sourceBitmap;
         final PrinterStore.PrinterEntry cur = selectedPrinter;
         if (src == null || src.isRecycled()) return;
+        final int seq = previewSeq.incrementAndGet();
         final String model = cur != null ? cur.model : "QL-1110NWB";
         final boolean dieCut = cur != null && cur.effectiveIsDieCut();
         final int rollMm = cur != null ? cur.effectiveRollMm() : 62;
@@ -1429,12 +1505,16 @@ public class SharePrintActivity extends Activity {
                                 dieCut ? optFitMode : BrotherRaster.FIT_BOTH,
                                 cropMarginPx, tuning, optCropMode, optPrintScope);
                     }
-                    if (list.isEmpty()) return;
+                    if (list.isEmpty() || seq != previewSeq.get()) return;
                     final int splitCount = list.size();
                     final int showIdx = ((previewLabelIndex % splitCount) + splitCount) % splitCount;
                     previewLabelIndex = showIdx;
                     final Rasterizer.PageRaster pr = list.get(showIdx);
                     final Bitmap bmp = Rasterizer.previewBitmap(pr, geom.devicePx, geom.printablePx, geom.rightMargin);
+                    if (seq != previewSeq.get()) {
+                        bmp.recycle();
+                        return;
+                    }
                     final boolean imp = UiHelper.isImperial(SharePrintActivity.this);
                     final float paperWMm;
                     final float paperLMm;
@@ -1458,7 +1538,8 @@ public class SharePrintActivity extends Activity {
                     runOnUiThread(new Runnable() {
                         @Override
                         public void run() {
-                            if (!UiHelper.isActivityAlive(SharePrintActivity.this)) {
+                            if (!UiHelper.isActivityAlive(SharePrintActivity.this)
+                                    || seq != previewSeq.get()) {
                                 bmp.recycle();
                                 return;
                             }
@@ -1615,7 +1696,7 @@ public class SharePrintActivity extends Activity {
                             files = new ArrayList<>(cachedImages);
                         }
                         for (File f : files) {
-                            Bitmap bmp = BitmapFactory.decodeFile(f.getAbsolutePath());
+                            Bitmap bmp = decodeBitmapExifAware(f.getAbsolutePath());
                             if (bmp == null) continue;
                             try {
                                 rendered.addAll(Rasterizer.renderBitmapMulti(

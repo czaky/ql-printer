@@ -9,6 +9,13 @@ import android.graphics.Paint;
 import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.graphics.pdf.PdfRenderer;
+import android.os.Build;
+import android.text.Layout;
+import android.text.SpannableStringBuilder;
+import android.text.Spanned;
+import android.text.StaticLayout;
+import android.text.TextPaint;
+import android.text.style.StyleSpan;
 
 import java.io.IOException;
 import java.util.ArrayList;
@@ -298,7 +305,8 @@ public final class Rasterizer {
         boolean hasQr = !qrs.isEmpty();
         boolean hasBarcode = syms.size() > qrs.size();
 
-        int[] lbl = detectCrop(src, cropMarginPx, cropMode, null, cropMode == BrotherRaster.CROP_CLASSIC);
+        QlLabelNet.Detection[] hArr = new QlLabelNet.Detection[1];
+        int[] lbl = detectCrop(src, cropMarginPx, cropMode, hArr, cropMode == BrotherRaster.CROP_CLASSIC);
         long imgArea = (long) src.getWidth() * src.getHeight();
         boolean hasLabel = false;
         int[] subCand = null;
@@ -312,7 +320,9 @@ public final class Rasterizer {
                     Math.min(pl.h - 1, lbl[3] / pl.step)
             };
         }
-        boolean keepPhoto = BrotherRaster.shouldKeepFullPhotoInSmartAuto(pl.lum, pl.w, pl.h, subCand);
+        float neuralConf = (hArr[0] != null) ? hArr[0].confidence : -1f;
+        boolean keepPhoto = BrotherRaster.shouldKeepFullPhotoInSmartAuto(
+                pl.lum, pl.w, pl.h, subCand, neuralConf);
         int rec = keepPhoto
                 ? BrotherRaster.SCOPE_FULL_PAGE
                 : (hasLabel ? BrotherRaster.SCOPE_LABELS_ONLY : BrotherRaster.SCOPE_FULL_PAGE);
@@ -385,7 +395,8 @@ public final class Rasterizer {
                                                         int cropMode, boolean allowGenericBlockFallback) {
         if (allowGenericBlockFallback || cropMode == BrotherRaster.CROP_CLASSIC
                 || framed == null || framed.isEmpty() || pl == null
-                || !BrotherRaster.isAxisAlignedDigitalScreen(pl.lum, pl.w, pl.h)) {
+                || (!BrotherRaster.isAxisAlignedDigitalScreen(pl.lum, pl.w, pl.h)
+                        && !BrotherRaster.isPredominantlyPhoto(pl.lum, pl.w, pl.h))) {
             return framed;
         }
         List<int[]> kept = new ArrayList<>();
@@ -432,6 +443,34 @@ public final class Rasterizer {
                     return mapSubRect(refined, pl.step, w, h, pad);
                 }
             }
+            // On camera photos / angled scans (!isAxisAlignedDigitalScreen), run QlLabelNet FIRST in
+            // CROP_HYBRID so camera labels always get full quad/mesh rectification & Sauvola hints!
+            boolean isDigital = BrotherRaster.isAxisAlignedDigitalScreen(pl.lum, pl.w, pl.h);
+            if (!isDigital && cropMode == BrotherRaster.CROP_HYBRID && cachedLabelNet != null) {
+                List<QlLabelNet.Detection> dets = cachedLabelNet.predict(pl.lum, pl.w, pl.h, 0.36f);
+                if (!dets.isEmpty()) {
+                    int[] bestRefined = null;
+                    QlLabelNet.Detection bestDet = null;
+                    float bestScore = -1f;
+                    for (QlLabelNet.Detection d : dets) {
+                        int[] refined = BrotherRaster.refinePredictedLabelBox(
+                                pl.lum, pl.w, pl.h, d.x0, d.y0, d.x1, d.y1);
+                        float sc = BrotherRaster.scoreNeuralCandidate(
+                                pl.lum, pl.w, pl.h, refined, d.confidence);
+                        if (sc > bestScore) {
+                            bestScore = sc;
+                            bestRefined = refined;
+                            bestDet = d;
+                        }
+                    }
+                    if (bestRefined != null) {
+                        if (outHint != null && outHint.length > 0) {
+                            outHint[0] = scaleDetectionToFull(bestDet, pl.step, w, h);
+                        }
+                        return mapSubRect(bestRefined, pl.step, w, h, Math.max(0, marginPx));
+                    }
+                }
+            }
             List<int[]> framed = filterFramedForSmartAuto(
                     pl, BrotherRaster.detectFramedLabels(pl.lum, pl.w, pl.h),
                     cropMode, allowGenericBlockFallback);
@@ -439,9 +478,8 @@ public final class Rasterizer {
                 int pad = Math.min(Math.max(0, marginPx), 8);
                 return mapSubRect(framed.get(0), pl.step, w, h, pad);
             }
-            // Hybrid fusion: on unframed pages (borderless FedEx/UPS/USPS/DHL, L-quadrants, QR cards),
-            // combine On-Device AI model + confidence-tiered symbology verification & quiet-zone union.
-            if (cropMode == BrotherRaster.CROP_HYBRID && cachedLabelNet != null) {
+            // Hybrid fusion on digital screens/PDFs: combine On-Device AI model + symbology verification.
+            if (isDigital && cropMode == BrotherRaster.CROP_HYBRID && cachedLabelNet != null) {
                 List<QlLabelNet.Detection> dets = cachedLabelNet.predict(pl.lum, pl.w, pl.h, 0.36f);
                 if (!dets.isEmpty()) {
                     int[] bestRefined = null;
@@ -560,6 +598,41 @@ public final class Rasterizer {
                     return crops;
                 }
             }
+            boolean isDigital = BrotherRaster.isAxisAlignedDigitalScreen(pl.lum, pl.w, pl.h);
+            if (!isDigital && cropMode == BrotherRaster.CROP_HYBRID && cachedLabelNet != null) {
+                List<QlLabelNet.Detection> dets = cachedLabelNet.predict(pl.lum, pl.w, pl.h, 0.36f);
+                if (!dets.isEmpty()) {
+                    for (QlLabelNet.Detection d : dets) {
+                        int[] refined = BrotherRaster.refinePredictedLabelBox(
+                                pl.lum, pl.w, pl.h, d.x0, d.y0, d.x1, d.y1);
+                        if (BrotherRaster.scoreNeuralCandidate(
+                                pl.lum, pl.w, pl.h, refined, d.confidence) > 0f) {
+                            crops.add(mapSubRect(refined, pl.step, w, h, Math.max(0, marginPx)));
+                            if (outHints != null) outHints.add(scaleDetectionToFull(d, pl.step, w, h));
+                        }
+                    }
+                    if (!crops.isEmpty()) {
+                        if (crops.size() >= 2) {
+                            List<int[]> keptCrops = BrotherRaster.suppressContainedBoxes(crops, h);
+                            if (outHints != null && keptCrops.size() != crops.size()) {
+                                List<QlLabelNet.Detection> keptHints = new ArrayList<>(keptCrops.size());
+                                for (int[] kc : keptCrops) {
+                                    for (int ci = 0; ci < crops.size(); ci++) {
+                                        if (crops.get(ci) == kc && ci < outHints.size()) {
+                                            keptHints.add(outHints.get(ci));
+                                            break;
+                                        }
+                                    }
+                                }
+                                outHints.clear();
+                                outHints.addAll(keptHints);
+                            }
+                            return keptCrops;
+                        }
+                        return crops;
+                    }
+                }
+            }
             List<int[]> framed = filterFramedForSmartAuto(
                     pl, BrotherRaster.detectFramedLabels(pl.lum, pl.w, pl.h),
                     cropMode, allowGenericBlockFallback);
@@ -576,7 +649,7 @@ public final class Rasterizer {
                 }
                 return crops;
             }
-            if (cropMode == BrotherRaster.CROP_HYBRID && cachedLabelNet != null) {
+            if (isDigital && cropMode == BrotherRaster.CROP_HYBRID && cachedLabelNet != null) {
                 List<QlLabelNet.Detection> dets = cachedLabelNet.predict(pl.lum, pl.w, pl.h, 0.36f);
                 if (!dets.isEmpty()) {
                     for (QlLabelNet.Detection d : dets) {
@@ -589,7 +662,24 @@ public final class Rasterizer {
                         }
                     }
                     if (!crops.isEmpty()) {
-                        return crops.size() >= 2 ? BrotherRaster.suppressContainedBoxes(crops, h) : crops;
+                        if (crops.size() >= 2) {
+                            List<int[]> keptCrops = BrotherRaster.suppressContainedBoxes(crops, h);
+                            if (outHints != null && keptCrops.size() != crops.size()) {
+                                List<QlLabelNet.Detection> keptHints = new ArrayList<>(keptCrops.size());
+                                for (int[] kc : keptCrops) {
+                                    for (int ci = 0; ci < crops.size(); ci++) {
+                                        if (crops.get(ci) == kc && ci < outHints.size()) {
+                                            keptHints.add(outHints.get(ci));
+                                            break;
+                                        }
+                                    }
+                                }
+                                outHints.clear();
+                                outHints.addAll(keptHints);
+                            }
+                            return keptCrops;
+                        }
+                        return crops;
                     }
                 }
             }
@@ -870,7 +960,8 @@ public final class Rasterizer {
                         Math.min(pl.w - 1, c0[2] / pl.step), Math.min(pl.h - 1, c0[3] / pl.step)
                 };
             }
-            if (BrotherRaster.shouldKeepFullPhotoInSmartAuto(pl.lum, pl.w, pl.h, subCand)) {
+            float neuralConf = (!hints.isEmpty() && hints.get(0) != null) ? hints.get(0).confidence : -1f;
+            if (BrotherRaster.shouldKeepFullPhotoInSmartAuto(pl.lum, pl.w, pl.h, subCand, neuralConf)) {
                 out.add(renderBitmapWithCrop(src, null, null, devicePx, printablePx, rightMargin,
                         targetRows, fixedRows, dieCut, thresholdByte, autoLength,
                         halftoneMode, rotationMode, rollMm, twoColor, fitMode, tuning));
@@ -904,14 +995,82 @@ public final class Rasterizer {
                                                    int rotationMode, int rollMm,
                                                    boolean twoColor, int fitMode,
                                                    BrotherRaster.HalftoneTuning tuning) {
-        float cw = (crop != null) ? crop[2] - crop[0] + 1 : src.getWidth();
-        float ch = (crop != null) ? crop[3] - crop[1] + 1 : src.getHeight();
         boolean digitalScreen = false;
+        int[] sDims = new int[2];
+        int[] sLum = null;
         if (src.getWidth() >= 80 && src.getHeight() >= 80) {
-            int[] sDims = new int[2];
-            int[] sLum = subsampleCropLuminance(src, null, 720, sDims);
+            sLum = subsampleCropLuminance(src, null, 720, sDims);
             digitalScreen = BrotherRaster.isAxisAlignedDigitalScreen(sLum, sDims[0], sDims[1]);
         }
+
+        boolean useMesh = (!digitalScreen && neuralHint != null && neuralHint.meshXY != null && neuralHint.meshXY.length >= 162);
+        boolean usePerspective = (!digitalScreen && !useMesh && neuralHint != null && neuralHint.quadXY != null && crop != null
+                && BrotherRaster.isPerspectiveQuadNeeded(
+                        neuralHint.quadXY, crop[0], crop[1], crop[2], crop[3]));
+
+        // Camera parcel sticker rectification (perspective quad or 9x9 curved mesh + residual deskew + backdrop trim)
+        if ((useMesh || usePerspective) && neuralHint != null && neuralHint.quadXY != null && neuralHint.quadXY.length >= 8) {
+            float[] qDims = BrotherRaster.intrinsicQuadDims(neuralHint.quadXY);
+            float qW = Math.max(32f, qDims[0]);
+            float qH = Math.max(32f, qDims[1]);
+            int rectRot;
+            if (rotationMode == ROTATE_PORTRAIT) rectRot = 0;
+            else if (rotationMode == ROTATE_LANDSCAPE) rectRot = 90;
+            else if (rotationMode == ROTATE_180) rectRot = 180;
+            else if (rotationMode == ROTATE_270) rectRot = 270;
+            else {
+                float areaH = dieCut ? fixedRows : (autoLength ? MAX_ROWS : targetRows);
+                rectRot = (neuralHint.orientQuadrant & 3) * 90;
+                if (rectRot == 0 && BrotherRaster.shouldRotateToFill(qW, qH, printablePx, areaH)) {
+                    rectRot = 90;
+                }
+            }
+            Bitmap rectified = rectifyCameraStickerBitmap(src, sLum, sDims[0], sDims[1],
+                    neuralHint, useMesh, rectRot, 1600);
+            if (rectified != null) {
+                try {
+                    float rcw = rectified.getWidth();
+                    float rch = rectified.getHeight();
+                    float rScaleX, rScaleY;
+                    int rRows;
+                    if (dieCut) {
+                        float[] sc = BrotherRaster.computeFixedFitScales(rcw, rch, printablePx, fixedRows, fitMode);
+                        rScaleX = sc[0]; rScaleY = sc[1]; rRows = fixedRows;
+                    } else if (autoLength) {
+                        rScaleX = printablePx / rcw;
+                        rRows = Math.max(MIN_ROWS, Math.min(MAX_ROWS, Math.round(rch * rScaleX)));
+                        rScaleY = rScaleX;
+                    } else {
+                        rRows = Math.max(MIN_ROWS, Math.min(targetRows, MAX_ROWS));
+                        float[] sc = BrotherRaster.computeFixedFitScales(rcw, rch, printablePx, rRows, BrotherRaster.FIT_BOTH);
+                        rScaleX = sc[0]; rScaleY = sc[1];
+                    }
+                    int rShrink = BrotherRaster.computeShrinkPercent(rcw, rch, Math.min(rScaleX, rScaleY), rollMm, dieCut);
+                    String rWarn = BrotherRaster.checkShrinkWarning(rcw, rch, Math.min(rScaleX, rScaleY), rollMm, dieCut);
+                    Bitmap dst = placeOnCanvas(rectified, null, 0f, rScaleX, rScaleY,
+                            devicePx, printablePx, rightMargin, rRows);
+                    try {
+                        if (twoColor) {
+                            byte[][] layers = packTwoColor(dst, thresholdByte, halftoneMode, tuning);
+                            return new PageRaster(layers[0], layers[1], rRows,
+                                    describe(crop, rectRot, halftoneMode, true, false),
+                                    rWarn, rShrink, false);
+                        }
+                        byte[] data = packHalftone(dst, thresholdByte, halftoneMode, tuning, neuralHint);
+                        return new PageRaster(data, null, rRows,
+                                describe(crop, rectRot, halftoneMode, false, false),
+                                rWarn, rShrink, false);
+                    } finally {
+                        dst.recycle();
+                    }
+                } finally {
+                    rectified.recycle();
+                }
+            }
+        }
+
+        float cw = (crop != null) ? crop[2] - crop[0] + 1 : src.getWidth();
+        float ch = (crop != null) ? crop[3] - crop[1] + 1 : src.getHeight();
 
         int rotDeg;
         int effFitMode = fitMode;
@@ -1002,10 +1161,6 @@ public final class Rasterizer {
 
         int shrinkPct = BrotherRaster.computeShrinkPercent(cw, ch, Math.min(scaleX, scaleY), rollMm, dieCut);
         String warning = BrotherRaster.checkShrinkWarning(cw, ch, Math.min(scaleX, scaleY), rollMm, dieCut);
-        boolean useMesh = (!digitalScreen && neuralHint != null && neuralHint.meshXY != null && neuralHint.meshXY.length >= 162);
-        boolean usePerspective = (!digitalScreen && !useMesh && neuralHint != null && neuralHint.quadXY != null && crop != null
-                && BrotherRaster.isPerspectiveQuadNeeded(
-                        neuralHint.quadXY, crop[0], crop[1], crop[2], crop[3]));
         Bitmap dst = useMesh
                 ? placeOnCanvasMesh(src, neuralHint.meshXY, rotDeg, wDim * scaleX, hDim * scaleY,
                         devicePx, printablePx, rightMargin, rows)
@@ -1160,7 +1315,9 @@ public final class Rasterizer {
                                 Math.min(pl.w - 1, c0[2] / pl.step), Math.min(pl.h - 1, c0[3] / pl.step)
                         };
                     }
-                    if (BrotherRaster.shouldKeepFullPhotoInSmartAuto(pl.lum, pl.w, pl.h, subCand)) {
+                    float pNeuralConf = (!proxyHints.isEmpty() && proxyHints.get(0) != null)
+                            ? proxyHints.get(0).confidence : -1f;
+                    if (BrotherRaster.shouldKeepFullPhotoInSmartAuto(pl.lum, pl.w, pl.h, subCand, pNeuralConf)) {
                         proxyCrops.clear();
                         proxyHints.clear();
                         proxyCrops.add(null);
@@ -1407,26 +1564,17 @@ public final class Rasterizer {
                 : BrotherRaster.unpackPrintablePixels(
                         pr.data, devicePx, printablePx, rightMargin, pr.rows);
         int rows = pr.rows;
+        Bitmap full = Bitmap.createBitmap(pixels, printablePx, rows, Bitmap.Config.ARGB_8888);
         int maxDim = 2400;
         if (rows <= maxDim && printablePx <= maxDim) {
-            Bitmap out = Bitmap.createBitmap(printablePx, rows, Bitmap.Config.ARGB_8888);
-            out.setPixels(pixels, 0, printablePx, 0, 0, printablePx, rows);
-            return out;
+            return full;
         }
-        int step = Math.max(1, (Math.max(rows, printablePx) + maxDim - 1) / maxDim);
-        int sw = Math.max(1, printablePx / step);
-        int sh = Math.max(1, rows / step);
-        int[] small = new int[sw * sh];
-        for (int y = 0; y < sh; y++) {
-            int sy = Math.min(rows - 1, y * step);
-            for (int x = 0; x < sw; x++) {
-                int sx = Math.min(printablePx - 1, x * step);
-                small[y * sw + x] = pixels[sy * printablePx + sx];
-            }
-        }
-        Bitmap out = Bitmap.createBitmap(sw, sh, Bitmap.Config.ARGB_8888);
-        out.setPixels(small, 0, sw, 0, 0, sw, sh);
-        return out;
+        float scale = maxDim / (float) Math.max(rows, printablePx);
+        int sw = Math.max(1, Math.round(printablePx * scale));
+        int sh = Math.max(1, Math.round(rows * scale));
+        Bitmap scaled = Bitmap.createScaledBitmap(full, sw, sh, true);
+        if (scaled != full) full.recycle();
+        return scaled;
     }
 
     private static String describe(int[] crop, int rotDeg, int halftoneMode,
@@ -1476,6 +1624,153 @@ public final class Rasterizer {
         c.drawBitmap(src, tm, new Paint(Paint.FILTER_BITMAP_FLAG));
         c.restore();
         return dst;
+    }
+
+    /**
+     * Full camera-parcel sticker rectification: expands quad/mesh by +6.5% on dark backdrops,
+     * warps to intrinsic aspect ratio + quadrant orientation, removes residual fine skew with
+     * lossless expanded canvas, and flood-cleans exterior desk/cardboard backdrop & trims tight.
+     */
+    private static Bitmap rectifyCameraStickerBitmap(Bitmap src, int[] subLum, int subW, int subH,
+                                                     QlLabelNet.Detection hint, boolean useMesh,
+                                                     int rotDeg, int maxSide) {
+        int ow = src.getWidth(), oh = src.getHeight();
+        float[] quadFull = new float[8];
+        System.arraycopy(hint.quadXY, 0, quadFull, 0, 8);
+        float[] meshFull = null;
+        if (useMesh && hint.meshXY != null && hint.meshXY.length >= 162) {
+            meshFull = new float[162];
+            System.arraycopy(hint.meshXY, 0, meshFull, 0, 162);
+        }
+        if (subLum != null && subW >= 32 && subH >= 32) {
+            float sx = subW / (float) Math.max(1, ow);
+            float sy = subH / (float) Math.max(1, oh);
+            if (meshFull != null) {
+                float[] mSub = new float[162];
+                for (int i = 0; i < 81; i++) {
+                    mSub[i * 2] = meshFull[i * 2] * sx;
+                    mSub[i * 2 + 1] = meshFull[i * 2 + 1] * sy;
+                }
+                float[] mExp = BrotherRaster.expandMeshIfDarkBackdrop(subLum, subW, subH, mSub, 1.065f);
+                for (int i = 0; i < 81; i++) {
+                    meshFull[i * 2] = Math.max(0f, Math.min(ow - 1f, mExp[i * 2] / sx));
+                    meshFull[i * 2 + 1] = Math.max(0f, Math.min(oh - 1f, mExp[i * 2 + 1] / sy));
+                }
+            }
+            float[] qSub = new float[8];
+            for (int i = 0; i < 4; i++) {
+                qSub[i * 2] = quadFull[i * 2] * sx;
+                qSub[i * 2 + 1] = quadFull[i * 2 + 1] * sy;
+            }
+            float[] qExp = BrotherRaster.expandQuadIfDarkBackdrop(subLum, subW, subH, qSub, 1.065f);
+            for (int i = 0; i < 4; i++) {
+                quadFull[i * 2] = Math.max(0f, Math.min(ow - 1f, qExp[i * 2] / sx));
+                quadFull[i * 2 + 1] = Math.max(0f, Math.min(oh - 1f, qExp[i * 2 + 1] / sy));
+            }
+        }
+
+        float[] dims = BrotherRaster.intrinsicQuadDims(quadFull);
+        float scaleCap = Math.min(1f, maxSide / Math.max(1f, Math.max(dims[0], dims[1])));
+        int intrW = Math.max(64, Math.round(dims[0] * scaleCap));
+        int intrH = Math.max(64, Math.round(dims[1] * scaleCap));
+
+        int normRot = ((rotDeg % 360) + 360) % 360;
+        boolean swap = (normRot == 90 || normRot == 270);
+        int rw = swap ? intrH : intrW;
+        int rh = swap ? intrW : intrH;
+
+        Bitmap rBmp;
+        if (meshFull != null) {
+            float minX = ow - 1f, minY = oh - 1f, maxX = 0f, maxY = 0f;
+            for (int i = 0; i < 81; i++) {
+                float x = meshFull[i * 2], y = meshFull[i * 2 + 1];
+                if (x < minX) minX = x;
+                if (y < minY) minY = y;
+                if (x > maxX) maxX = x;
+                if (y > maxY) maxY = y;
+            }
+            int rx0 = Math.max(0, (int) Math.floor(minX) - 2);
+            int ry0 = Math.max(0, (int) Math.floor(minY) - 2);
+            int rx1 = Math.min(ow - 1, (int) Math.ceil(maxX) + 2);
+            int ry1 = Math.min(oh - 1, (int) Math.ceil(maxY) + 2);
+            int mw = Math.max(1, rx1 - rx0 + 1);
+            int mh = Math.max(1, ry1 - ry0 + 1);
+            int[] srcPx = new int[mw * mh];
+            src.getPixels(srcPx, 0, mw, rx0, ry0, mw, mh);
+            float[] localMesh = new float[162];
+            for (int i = 0; i < 81; i++) {
+                localMesh[i * 2] = meshFull[i * 2] - rx0;
+                localMesh[i * 2 + 1] = meshFull[i * 2 + 1] - ry0;
+            }
+            int[] warped = BrotherRaster.warpMeshArgb(srcPx, mw, mh, localMesh, intrW, intrH);
+            Bitmap wBmp = Bitmap.createBitmap(intrW, intrH, Bitmap.Config.ARGB_8888);
+            wBmp.setPixels(warped, 0, intrW, 0, 0, intrW, intrH);
+            if (normRot == 0) {
+                rBmp = wBmp;
+            } else {
+                rBmp = Bitmap.createBitmap(rw, rh, Bitmap.Config.ARGB_8888);
+                rBmp.eraseColor(0xFF1E1E1E);
+                Canvas c = new Canvas(rBmp);
+                Matrix rm = new Matrix();
+                rm.setTranslate(-intrW / 2f, -intrH / 2f);
+                rm.postRotate(normRot);
+                rm.postTranslate(rw / 2f, rh / 2f);
+                c.drawBitmap(wBmp, rm, new Paint(Paint.FILTER_BITMAP_FLAG));
+                wBmp.recycle();
+            }
+        } else {
+            float[] dstQuad;
+            if (normRot == 90) dstQuad = new float[]{rw, 0f, rw, rh, 0f, rh, 0f, 0f};
+            else if (normRot == 180) dstQuad = new float[]{rw, rh, 0f, rh, 0f, 0f, rw, 0f};
+            else if (normRot == 270) dstQuad = new float[]{0f, rh, 0f, 0f, rw, 0f, rw, rh};
+            else dstQuad = new float[]{0f, 0f, rw, 0f, rw, rh, 0f, rh};
+            Matrix pm = new Matrix();
+            if (!pm.setPolyToPoly(quadFull, 0, dstQuad, 0, 4)) return null;
+            rBmp = Bitmap.createBitmap(rw, rh, Bitmap.Config.ARGB_8888);
+            rBmp.eraseColor(0xFF1E1E1E);
+            Canvas c = new Canvas(rBmp);
+            c.drawBitmap(src, pm, new Paint(Paint.FILTER_BITMAP_FLAG));
+        }
+
+        int[] rArgb = new int[rw * rh];
+        rBmp.getPixels(rArgb, 0, rw, 0, 0, rw, rh);
+        int[] probeArgb = rArgb.clone();
+        BrotherRaster.cleanExteriorBackdropOnArgb(probeArgb, rw, rh);
+        int[] probeLum = new int[rw * rh];
+        for (int i = 0; i < probeLum.length; i++) probeLum[i] = lum(probeArgb[i]);
+        float resSkew = BrotherRaster.estimateResidualStickerSkewDeg(probeLum, rw, rh);
+
+        if (Math.abs(resSkew) >= 0.5f) {
+            double rad = Math.toRadians(resSkew);
+            double ac = Math.abs(Math.cos(rad)), as = Math.abs(Math.sin(rad));
+            int nw = Math.max(rw, (int) Math.ceil(rw * ac + rh * as));
+            int nh = Math.max(rh, (int) Math.ceil(rw * as + rh * ac));
+            Bitmap skBmp = Bitmap.createBitmap(nw, nh, Bitmap.Config.ARGB_8888);
+            skBmp.eraseColor(0xFF1E1E1E);
+            Canvas c = new Canvas(skBmp);
+            Matrix sm = new Matrix();
+            sm.setTranslate(-rw / 2f, -rh / 2f);
+            sm.postRotate(resSkew);
+            sm.postTranslate(nw / 2f, nh / 2f);
+            c.drawBitmap(rBmp, sm, new Paint(Paint.FILTER_BITMAP_FLAG));
+            rBmp.recycle();
+            rBmp = skBmp;
+            rw = nw;
+            rh = nh;
+            rArgb = new int[rw * rh];
+            rBmp.getPixels(rArgb, 0, rw, 0, 0, rw, rh);
+        }
+
+        int[] tb = BrotherRaster.cleanExteriorBackdropOnArgb(rArgb, rw, rh);
+        rBmp.setPixels(rArgb, 0, rw, 0, 0, rw, rh);
+        int tw = Math.max(1, tb[2] - tb[0] + 1);
+        int th = Math.max(1, tb[3] - tb[1] + 1);
+        if (tb[0] == 0 && tb[1] == 0 && tw == rw && th == rh) {
+            return rBmp;
+        }
+        Bitmap cropped = Bitmap.createBitmap(rBmp, tb[0], tb[1], tw, th);
+        rBmp.recycle();
+        return cropped;
     }
 
     /** Perspective-rectifies a 4-corner quad (TL, TR, BR, BL) onto the printable canvas via Matrix.setPolyToPoly. */
@@ -1744,98 +2039,81 @@ public final class Rasterizer {
                                           int fixedRows, boolean boldFirstLine) {
         String clean = text != null ? text.trim() : "";
         if (clean.isEmpty()) clean = " ";
+        String normalized = clean.replace("\r\n", "\n").replace("\r", "\n");
+        String[] rawLines = normalized.split("\n", -1);
         int width = Math.max(200, printablePx);
         int pad = Math.max(18, width / 24);
         int innerW = Math.max(80, width - 2 * pad);
-        String[] rawLines = clean.replace("\r\n", "\n").replace("\r", "\n").split("\n");
 
-        Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        SpannableStringBuilder ssb = new SpannableStringBuilder(normalized);
+        if (boldFirstLine) {
+            int nl = normalized.indexOf('\n');
+            int firstEnd = nl >= 0 ? nl : normalized.length();
+            if (firstEnd > 0) {
+                ssb.setSpan(new StyleSpan(Typeface.BOLD), 0, firstEnd, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            }
+        }
+
+        TextPaint paint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
         paint.setColor(Color.BLACK);
 
         int maxFont = Math.min(180, Math.max(40, width / 4));
-        int chosenSize = 24;
-        List<String> chosenLines = new ArrayList<>();
+        StaticLayout chosenLayout = null;
         int chosenHeight = Math.max(MIN_ROWS, fixedRows);
 
         for (int sz = maxFont; sz >= 22; sz -= 4) {
             paint.setTextSize(sz);
-            List<String> wrapped = new ArrayList<>();
-            for (int li = 0; li < rawLines.length; li++) {
-                paint.setTypeface(boldFirstLine && li == 0 ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
-                wrapLine(rawLines[li], paint, innerW, wrapped);
-            }
-            float lineH = sz * 1.28f;
-            int totalH = Math.round(wrapped.size() * lineH) + 2 * pad;
+            StaticLayout probe = buildStaticLayout(ssb, paint, innerW, Layout.Alignment.ALIGN_NORMAL);
+            int totalH = probe.getHeight() + 2 * pad;
             if (fixedRows > 0) {
                 if (totalH <= fixedRows || sz <= 24) {
-                    chosenSize = sz;
-                    chosenLines = wrapped;
+                    chosenLayout = probe;
                     chosenHeight = fixedRows;
                     break;
                 }
             } else {
-                // For continuous rolls, target a clean proportional size (at most ~6x width unless long text)
-                if (wrapped.size() <= Math.max(rawLines.length + 2, 8) || sz <= 44) {
-                    chosenSize = sz;
-                    chosenLines = wrapped;
+                if (probe.getLineCount() <= Math.max(rawLines.length + 2, 8) || sz <= 44) {
+                    chosenLayout = probe;
                     chosenHeight = Math.max(MIN_ROWS, Math.min(MAX_ROWS, totalH));
                     break;
                 }
             }
         }
+        if (chosenLayout == null) {
+            paint.setTextSize(24);
+            chosenLayout = buildStaticLayout(ssb, paint, innerW, Layout.Alignment.ALIGN_NORMAL);
+            chosenHeight = fixedRows > 0
+                    ? fixedRows
+                    : Math.max(MIN_ROWS, Math.min(MAX_ROWS, chosenLayout.getHeight() + 2 * pad));
+        }
+
+        boolean centerSingle = rawLines.length == 1 && chosenLayout.getLineCount() <= 2;
+        if (centerSingle) {
+            chosenLayout = buildStaticLayout(ssb, paint, innerW, Layout.Alignment.ALIGN_CENTER);
+        }
 
         Bitmap bmp = Bitmap.createBitmap(width, chosenHeight, Bitmap.Config.ARGB_8888);
         bmp.eraseColor(Color.WHITE);
         Canvas c = new Canvas(bmp);
-        float lineH = chosenSize * 1.28f;
-        float contentH = chosenLines.size() * lineH;
-        float startY = Math.max(pad, (chosenHeight - contentH) / 2f) + chosenSize * 0.85f;
-        boolean centerSingle = rawLines.length == 1 && chosenLines.size() <= 2;
-
-        for (int i = 0; i < chosenLines.size(); i++) {
-            String ln = chosenLines.get(i);
-            paint.setTextSize(chosenSize);
-            paint.setTypeface(boldFirstLine && i == 0 ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
-            paint.setTextAlign(centerSingle ? Paint.Align.CENTER : Paint.Align.LEFT);
-            float x = centerSingle ? (width / 2f) : pad;
-            c.drawText(ln, x, startY + i * lineH, paint);
-        }
+        float topY = Math.max(pad, (chosenHeight - chosenLayout.getHeight()) / 2f);
+        c.save();
+        c.translate(pad, topY);
+        chosenLayout.draw(c);
+        c.restore();
         return bmp;
     }
 
-    private static void wrapLine(String line, Paint paint, int maxW, List<String> out) {
-        if (line == null || line.isEmpty()) {
-            out.add("");
-            return;
+    @SuppressWarnings("deprecation")
+    private static StaticLayout buildStaticLayout(CharSequence text, TextPaint paint,
+                                                  int width, Layout.Alignment align) {
+        if (Build.VERSION.SDK_INT >= 23) {
+            return StaticLayout.Builder.obtain(text, 0, text.length(), paint, width)
+                    .setAlignment(align)
+                    .setLineSpacing(0f, 1.15f)
+                    .setIncludePad(false)
+                    .build();
         }
-        String[] words = line.split("\\s+");
-        StringBuilder cur = new StringBuilder();
-        for (String w : words) {
-            if (w.isEmpty()) continue;
-            String cand = cur.length() == 0 ? w : (cur + " " + w);
-            if (paint.measureText(cand) <= maxW) {
-                cur.setLength(0);
-                cur.append(cand);
-            } else {
-                if (cur.length() > 0) {
-                    out.add(cur.toString());
-                    cur.setLength(0);
-                }
-                if (paint.measureText(w) <= maxW) {
-                    cur.append(w);
-                } else {
-                    // Break long token (e.g. URL or tracking number) across lines
-                    int start = 0;
-                    while (start < w.length()) {
-                        int count = paint.breakText(w, start, w.length(), true, maxW, null);
-                        if (count < 1) count = 1;
-                        out.add(w.substring(start, start + count));
-                        start += count;
-                    }
-                }
-            }
-        }
-        if (cur.length() > 0) out.add(cur.toString());
+        return new StaticLayout(text, paint, width, align, 1.15f, 0f, false);
     }
 
     /** brother_ql-compatible threshold: percent (1-99) -> byte value. */

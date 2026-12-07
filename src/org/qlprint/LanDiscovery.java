@@ -60,23 +60,30 @@ public final class LanDiscovery {
         ExecutorService pool = Executors.newFixedThreadPool(85);
         List<FoundPrinter> results = new ArrayList<>();
         try {
-            List<Future<String>> futures = new ArrayList<>(254);
+            List<Callable<String>> tasks = new ArrayList<>(254);
             for (int i = 1; i <= 254; i++) {
                 final String ip = prefix + "." + i;
-                futures.add(pool.submit(new Callable<String>() {
+                tasks.add(new Callable<String>() {
                     @Override
                     public String call() {
                         return QlNet.probe(ip, 9100, probeTimeout) ? ip : null;
                     }
-                }));
+                });
             }
             List<String> openIps = new ArrayList<>();
-            for (Future<String> f : futures) {
-                try {
-                    String hit = f.get(probeTimeout + 1500L, TimeUnit.MILLISECONDS);
-                    if (hit != null) openIps.add(hit);
-                } catch (Exception ignored) {
+            try {
+                List<Future<String>> futures = pool.invokeAll(
+                        tasks, probeTimeout + 1500L, TimeUnit.MILLISECONDS);
+                for (Future<String> f : futures) {
+                    if (f.isCancelled()) continue;
+                    try {
+                        String hit = f.get();
+                        if (hit != null) openIps.add(hit);
+                    } catch (Exception ignored) {
+                    }
                 }
+            } catch (InterruptedException ignored) {
+                Thread.currentThread().interrupt();
             }
             for (String ip : openIps) {
                 QlMdns.DiscoveredPrinter dp = QlMdns.queryUnicast(ip, 500);
@@ -128,11 +135,8 @@ public final class LanDiscovery {
             }
         } catch (Exception ignored) {
         }
-        List<String> out = new ArrayList<>(preferred);
-        for (String s : others) {
-            if (!preferred.contains(s)) out.add(s);
-        }
-        return out;
+        preferred.addAll(others);
+        return new ArrayList<>(preferred);
     }
 
     private static Future<List<QlMdns.DiscoveredPrinter>> startMdnsTask(
@@ -233,6 +237,7 @@ public final class LanDiscovery {
     /** Probes a manually entered IP via unicast mDNS + IPP/HTTP/TCP, saves it, and returns the entry. */
     public static PrinterStore.PrinterEntry addAndVerifyByIp(Context c, String ip, int port) {
         String host = ip != null ? ip.trim() : "";
+        if (host.isEmpty()) return null;
         int p = port > 0 ? port : 9100;
         QlMdns.DiscoveredPrinter dp = QlMdns.queryUnicast(host, 1200);
         BrotherRaster.DetectedMedia det = QlNet.detectMedia(
@@ -246,15 +251,37 @@ public final class LanDiscovery {
                 PrinterStore.upsert(c, saved);
             }
         } else {
-            saved = new PrinterStore.PrinterEntry();
-            saved.id = (det != null && det.uuid != null) ? det.uuid : ("manual-" + host);
-            saved.ip = host;
-            saved.port = p;
-            saved.model = (det != null && det.model != null) ? det.model : "QL-1110NWB";
-            saved.autoDetect = true;
-            PrinterStore.upsert(c, saved);
+            saved = upsertPreservingUserPrefs(c, host, p, det);
         }
         return saved != null ? PrinterStore.updateSensor(c, saved.id, det, reachable) : null;
+    }
+
+    private static PrinterStore.PrinterEntry upsertPreservingUserPrefs(
+            Context c, String host, int port, BrotherRaster.DetectedMedia det) {
+        String id = (det != null && det.uuid != null) ? det.uuid : ("manual-" + host);
+        PrinterStore.PrinterEntry existing = PrinterStore.getById(c, id);
+        if (existing == null) {
+            for (PrinterStore.PrinterEntry e : PrinterStore.loadAll(c)) {
+                if (host.equals(e.ip)) {
+                    existing = e;
+                    break;
+                }
+            }
+        }
+        PrinterStore.PrinterEntry saved = (existing != null) ? existing : new PrinterStore.PrinterEntry();
+        if (existing == null) {
+            saved.id = id;
+            saved.autoDetect = true;
+        }
+        saved.ip = host;
+        saved.port = port;
+        if (det != null && det.model != null) {
+            saved.model = det.model;
+        } else if (saved.model == null || saved.model.isEmpty()) {
+            saved.model = "QL-1110NWB";
+        }
+        PrinterStore.upsert(c, saved);
+        return saved;
     }
 
     private static void saveFoundPrinters(Context c, List<FoundPrinter> found) {
@@ -263,15 +290,7 @@ public final class LanDiscovery {
             if (fp.mdns != null) {
                 saved = PrinterStore.upsertFromMdns(c, fp.mdns);
             } else {
-                saved = new PrinterStore.PrinterEntry();
-                saved.id = (fp.media != null && fp.media.uuid != null)
-                        ? fp.media.uuid : ("manual-" + fp.ip);
-                saved.ip = fp.ip;
-                saved.port = 9100;
-                saved.model = (fp.media != null && fp.media.model != null)
-                        ? fp.media.model : "QL-1110NWB";
-                saved.autoDetect = true;
-                PrinterStore.upsert(c, saved);
+                saved = upsertPreservingUserPrefs(c, fp.ip, 9100, fp.media);
             }
             if (saved != null) {
                 PrinterStore.updateSensor(c, saved.id, fp.media, true);
@@ -304,9 +323,12 @@ public final class LanDiscovery {
         BrotherRaster.DetectedMedia det = QlNet.detectMedia(cur.ip, cur.port, cur.model, tMs, tMs);
         if (det == null && !QlNet.probe(cur.ip, cur.port, Math.min(700, tMs))) {
             PrinterStore.PrinterEntry healed = healPrinter(c, cur.id);
+            String oldIp = cur.ip != null ? cur.ip.trim() : "";
             if (healed != null && healed.ip != null && !healed.ip.trim().isEmpty()) {
                 cur = healed;
-                det = QlNet.detectMedia(cur.ip, cur.port, cur.model, tMs, tMs);
+                if (!healed.ip.trim().equals(oldIp)) {
+                    det = QlNet.detectMedia(cur.ip, cur.port, cur.model, tMs, tMs);
+                }
             }
         }
         boolean reachable = det != null || QlNet.probe(cur.ip, cur.port, Math.min(700, tMs));
@@ -316,11 +338,10 @@ public final class LanDiscovery {
 
     /**
      * Self-heals a printer whose IP may have changed via DHCP by running a full LAN sweep
-     * and returning the updated {@link PrinterStore.PrinterEntry} matched by UUID.
+     * and returning the updated {@link PrinterStore.PrinterEntry} matched by UUID (or null if absent).
      */
     public static PrinterStore.PrinterEntry healPrinter(Context c, String printerId) {
         discoverAndSync(c, true);
-        PrinterStore.PrinterEntry healed = PrinterStore.getById(c, printerId);
-        return healed != null ? healed : PrinterStore.getDefaultPrinter(c);
+        return PrinterStore.getById(c, printerId);
     }
 }

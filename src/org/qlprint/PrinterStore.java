@@ -2,17 +2,16 @@ package org.qlprint;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.text.format.DateFormat;
+import android.util.AtomicFile;
 
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
-import java.io.ByteArrayOutputStream;
 import java.io.File;
-import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
-import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Date;
 import java.util.List;
@@ -589,7 +588,7 @@ public final class PrinterStore {
         SharedPreferences p = prefs(c);
         long tMs = p.getLong("last_job_time_ms", 0L);
         String timeStr = tMs > 0
-                ? new SimpleDateFormat("HH:mm", Locale.getDefault()).format(new Date(tMs))
+                ? DateFormat.getTimeFormat(c).format(new Date(tMs))
                 : "";
         int count = p.getInt("last_job_count", 0);
         if (count > 0) {
@@ -620,50 +619,31 @@ public final class PrinterStore {
         if (c == null || stream == null || stream.length == 0 || stream.length > MAX_LAST_JOB_BYTES) {
             return;
         }
-        File tmp = new File(c.getCacheDir(), LAST_JOB_FILE + ".tmp");
-        File dst = new File(c.getCacheDir(), LAST_JOB_FILE);
+        AtomicFile af = new AtomicFile(new File(c.getCacheDir(), LAST_JOB_FILE));
+        FileOutputStream out = null;
         try {
-            FileOutputStream out = new FileOutputStream(tmp);
-            try {
-                out.write(stream);
-            } finally {
-                out.close();
-            }
-            if (!tmp.renameTo(dst)) {
-                // Fallback overwrite if rename fails across FS quirks
-                FileOutputStream out2 = new FileOutputStream(dst);
-                try {
-                    out2.write(stream);
-                } finally {
-                    out2.close();
-                }
-                tmp.delete();
-            }
+            out = af.startWrite();
+            out.write(stream);
+            af.finishWrite(out);
+            out = null;
             prefs(c).edit()
                     .putString("last_job_printer_id", printerId != null ? printerId : "")
                     .putString("last_job_summary", summary != null ? summary : "Last label")
                     .putLong("last_job_time_ms", System.currentTimeMillis())
                     .apply();
         } catch (IOException ignored) {
-            tmp.delete();
+            if (out != null) af.failWrite(out);
         }
     }
 
     public static synchronized byte[] loadLastJobStream(Context c) {
         if (c == null) return null;
-        File f = new File(c.getCacheDir(), LAST_JOB_FILE);
+        AtomicFile af = new AtomicFile(new File(c.getCacheDir(), LAST_JOB_FILE));
+        File f = af.getBaseFile();
         if (!f.exists() || f.length() <= 0 || f.length() > MAX_LAST_JOB_BYTES) return null;
         try {
-            FileInputStream in = new FileInputStream(f);
-            try {
-                ByteArrayOutputStream o = new ByteArrayOutputStream((int) f.length());
-                byte[] buf = new byte[16384];
-                int r;
-                while ((r = in.read(buf)) > 0) o.write(buf, 0, r);
-                return o.toByteArray();
-            } finally {
-                in.close();
-            }
+            byte[] data = af.readFully();
+            return (data.length > 0 && data.length <= MAX_LAST_JOB_BYTES) ? data : null;
         } catch (IOException e) {
             return null;
         }

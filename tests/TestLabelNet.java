@@ -698,6 +698,73 @@ public class TestLabelNet {
                 !BrotherRaster.isAxisAlignedDigitalScreen(natPhoto, 400, 300)
                         && BrotherRaster.shouldKeepFullPhotoInSmartAuto(natPhoto, 400, 300, null));
 
+        // 23. v3.3.2 Tilted (+18 deg) indoor-lit (paper=172, ink=28) shipping sticker on dark wooden desk (bg=55)
+        BufferedImage deskPhoto = new BufferedImage(600, 800, BufferedImage.TYPE_INT_RGB);
+        Graphics2D gdk = deskPhoto.createGraphics();
+        for (int y = 0; y < 800; y++) {
+            int gVal = 48 + (y * 24) / 800;
+            gdk.setColor(new Color(gVal + 14, gVal, gVal - 10));
+            gdk.drawLine(0, y, 599, y);
+        }
+        gdk.rotate(Math.toRadians(18.0), 300, 400);
+        gdk.setColor(new Color(172, 172, 172));
+        gdk.fillRect(150, 170, 300, 460);
+        gdk.setColor(new Color(28, 28, 28));
+        for (int line = 0; line < 6; line++) {
+            gdk.fillRect(170, 210 + line * 68, 260, 4);
+        }
+        for (int bx = 180; bx < 420; bx += 6) {
+            gdk.fillRect(bx, 370, (bx % 12 == 0) ? 3 : 2, 110);
+        }
+        gdk.dispose();
+        int[] deskLum = toLum(deskPhoto);
+        int[] deskBox = new int[]{95, 130, 505, 670};
+        float deskScore = BrotherRaster.scoreNeuralCandidate(deskLum, 600, 800, deskBox, 0.85f);
+        boolean deskKeepPhoto = BrotherRaster.shouldKeepFullPhotoInSmartAuto(deskLum, 600, 800, deskBox, 0.85f);
+        float[] rotQuad18 = new float[]{229f, 136f, 514f, 229f, 371f, 666f, 86f, 573f};
+        boolean rotQuadNeeded = BrotherRaster.isPerspectiveQuadNeeded(rotQuad18, deskBox[0], deskBox[1], deskBox[2], deskBox[3]);
+        float resSkew18 = BrotherRaster.estimateResidualStickerSkewDeg(deskLum, 600, 800);
+        check("v3.3.2 tilted indoor sticker on desk accepted by model+heuristic (sc="
+                        + String.format(Locale.US, "%.2f", deskScore) + ", keepPhoto=" + deskKeepPhoto
+                        + ", quadNeeded=" + rotQuadNeeded + ", resSkew=" + String.format(Locale.US, "%.1f", resSkew18) + ")",
+                deskScore > 0f && !deskKeepPhoto && rotQuadNeeded && Math.abs(resSkew18 - (-18.0f)) <= 2.5f);
+
+        // 24. v3.3.2 Real pulled Test-5 parcel camera photos (18 deg, 55 deg + curl, curved edge)
+        String[] test5Files = {
+            "/home/a/.gemini/antigravity-cli/brain/2007aba7-b04e-4056-a71f-ee7f4d01e622/scratch/PXL_20261207_200424831.jpg",
+            "/home/a/.gemini/antigravity-cli/brain/2007aba7-b04e-4056-a71f-ee7f4d01e622/scratch/PXL_20261207_200354083.MP.jpg",
+            "/home/a/.gemini/antigravity-cli/brain/2007aba7-b04e-4056-a71f-ee7f4d01e622/scratch/PXL_20261207_200349729.jpg"
+        };
+        int t5Found = 0, t5Pass = 0;
+        for (String p5 : test5Files) {
+            File f5 = new File(p5);
+            if (!f5.exists()) continue;
+            t5Found++;
+            BufferedImage b5 = ImageIO.read(f5);
+            int step5 = Math.max(1, Math.max(b5.getWidth(), b5.getHeight()) / 1400);
+            int sw5 = b5.getWidth() / step5, sh5 = b5.getHeight() / step5;
+            int[] l5 = new int[sw5 * sh5];
+            for (int y = 0; y < sh5; y++) {
+                int sy = Math.min(b5.getHeight() - 1, y * step5);
+                for (int x = 0; x < sw5; x++) {
+                    int rgb = b5.getRGB(Math.min(b5.getWidth() - 1, x * step5), sy);
+                    l5[y * sw5 + x] = (((rgb >> 16) & 255) * 77 + ((rgb >> 8) & 255) * 150 + (rgb & 255) * 29) >> 8;
+                }
+            }
+            List<QlLabelNet.Detection> d5 = net.predict(l5, sw5, sh5, 0.36f);
+            if (!d5.isEmpty()) {
+                QlLabelNet.Detection det = d5.get(0);
+                int[] ref5 = BrotherRaster.refinePredictedLabelBox(l5, sw5, sh5, det.x0, det.y0, det.x1, det.y1);
+                float sc5 = BrotherRaster.scoreNeuralCandidate(l5, sw5, sh5, ref5, det.confidence);
+                boolean kp5 = BrotherRaster.shouldKeepFullPhotoInSmartAuto(l5, sw5, sh5, ref5, det.confidence);
+                if (sc5 > 0f && !kp5) t5Pass++;
+            }
+        }
+        if (t5Found > 0) {
+            check("v3.3.2 real Test-5 camera parcel photos detected & extracted in Smart Auto (" + t5Pass + "/" + t5Found + ")",
+                    t5Pass == t5Found);
+        }
+
         System.out.println(fails == 0 ? "TestLabelNet: ALL PASSED" : fails + " FAILURES");
         if (fails > 0) System.exit(1);
     }

@@ -3,14 +3,17 @@ package org.qlprint;
 import java.io.DataInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
+import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.ThreadFactory;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
@@ -59,15 +62,24 @@ public final class QlLabelNet {
 
     /** Capped to 4 threads max to stay on Prime/Mid ARM big.LITTLE cores and avoid A520 stragglers. */
     private static final int WORKERS = Math.max(1, Math.min(4, Runtime.getRuntime().availableProcessors()));
-    private static final ExecutorService POOL = (WORKERS > 1) ? Executors.newFixedThreadPool(
-            WORKERS - 1, new ThreadFactory() {
-                @Override
-                public Thread newThread(Runnable r) {
-                    Thread t = new Thread(r, "qln8-worker");
-                    t.setDaemon(true);
-                    return t;
-                }
-            }) : null;
+    private static final ExecutorService POOL = createWorkerPool();
+
+    private static ExecutorService createWorkerPool() {
+        if (WORKERS <= 1) return null;
+        ThreadPoolExecutor exec = new ThreadPoolExecutor(
+                WORKERS - 1, WORKERS - 1, 15L, TimeUnit.SECONDS,
+                new LinkedBlockingQueue<Runnable>(),
+                new ThreadFactory() {
+                    @Override
+                    public Thread newThread(Runnable r) {
+                        Thread t = new Thread(r, "qln8-worker");
+                        t.setDaemon(true);
+                        return t;
+                    }
+                });
+        exec.allowCoreThreadTimeOut(true);
+        return exec;
+    }
 
     /** Thread-local ping-pong float scratch arena (4 slots: expand, dw, pp0, pp1). */
     private static final ThreadLocal<float[][]> SCRATCH_ARENA = new ThreadLocal<float[][]>() {
@@ -77,24 +89,12 @@ public final class QlLabelNet {
         }
     };
 
-    /** Thread-local byte scratch buffer for dynamic INT8 activation quantization in 1x1 SDOT layers. */
-    private static final ThreadLocal<byte[]> SCRATCH_BYTES = new ThreadLocal<byte[]>();
-
     private static float[] acquireScratch(int slot, int minLen) {
         float[][] arena = SCRATCH_ARENA.get();
         float[] buf = arena[slot];
         if (buf == null || buf.length < minLen) {
             buf = new float[minLen];
             arena[slot] = buf;
-        }
-        return buf;
-    }
-
-    private static byte[] acquireScratchBytes(int minLen) {
-        byte[] buf = SCRATCH_BYTES.get();
-        if (buf == null || buf.length < minLen) {
-            buf = new byte[minLen];
-            SCRATCH_BYTES.set(buf);
         }
         return buf;
     }
@@ -286,12 +286,12 @@ public final class QlLabelNet {
             float[] w = new float[k2 * outCh];
             float[] b = new float[outCh];
             if (isFp32 != 0) {
-                for (int c = 0; c < outCh; c++) b[c] = dis.readFloat();
-                for (int i = 0; i < w.length; i++) w[i] = dis.readFloat();
+                readFloats(dis, b, 0, outCh);
+                readFloats(dis, w, 0, w.length);
             } else {
                 float[] scales = new float[outCh];
-                for (int c = 0; c < outCh; c++) scales[c] = dis.readFloat();
-                for (int c = 0; c < outCh; c++) b[c] = dis.readFloat();
+                readFloats(dis, scales, 0, outCh);
+                readFloats(dis, b, 0, outCh);
                 byte[] qBuf = new byte[outCh];
                 for (int t = 0; t < k2; t++) {
                     dis.readFully(qBuf);
@@ -324,10 +324,7 @@ public final class QlLabelNet {
         if (isFp32 != 0) {
             for (int oc = 0; oc < outCh; oc++) {
                 b[oc] = dis.readFloat();
-                int off = oc * perOut;
-                for (int i = 0; i < perOut; i++) {
-                    w[off + i] = dis.readFloat();
-                }
+                readFloats(dis, w, oc * perOut, perOut);
             }
         } else {
             byte[] qBuf = new byte[perOut];
@@ -342,6 +339,12 @@ public final class QlLabelNet {
             }
         }
         return new ConvOp(inCh, outCh, kSize, stride, groups, pad, act, w, null, null, b);
+    }
+
+    private static void readFloats(DataInputStream dis, float[] dst, int off, int len) throws IOException {
+        byte[] raw = new byte[len * 4];
+        dis.readFully(raw);
+        ByteBuffer.wrap(raw).asFloatBuffer().get(dst, off, len);
     }
 
     private static MV3Block readMV3Block(DataInputStream dis) throws IOException {
@@ -386,10 +389,10 @@ public final class QlLabelNet {
                 sBStem, sBBlocks, sBLastConv, sBProj, sBFc1, sBHead);
     }
 
-    /** Lightweight JIT warm-up (runs Stage B forward to warm INT8 SDOT & depthwise loops). */
+    /** Lightweight JIT warm-up (runs Stage A + Stage B forward to warm INT8 SDOT & depthwise loops). */
     public void warmup() {
         int[] dummy = new int[64 * 64];
-        extractFeaturesStageA(dummy, 64, 64, 0, 0, 63, 63, false);
+        forwardStageA(extractFeaturesStageA(dummy, 64, 64, 0, 0, 63, 63, false));
         forwardStageB(new float[STAGE_B_IN * STAGE_B_IN * IN_CH]);
     }
 
@@ -720,12 +723,12 @@ public final class QlLabelNet {
             final byte[] wq = l.wInt8;
             final float[] ws = l.wScale;
             final int act = l.act;
-            final byte[] xq = acquireScratchBytes(outPlane * inCh);
             final boolean doParallel = outPlane >= 512 && (long) outCh * inCh * outPlane >= 131072L;
             RangeTask pwInt8Task = new RangeTask() {
                 @Override
                 public void run(int pixStart, int pixEnd) {
                     final float inv6 = 1f / 6f;
+                    final byte[] xq = new byte[inCh];
                     for (int pix = pixStart; pix < pixEnd; pix++) {
                         int iBase = pix * inCh;
                         int oBase = pix * outCh;
@@ -753,13 +756,13 @@ public final class QlLabelNet {
                             int q = Math.round(in[iBase + ic] * inv);
                             if (q > 127) q = 127;
                             else if (q < -127) q = -127;
-                            xq[iBase + ic] = (byte) q;
+                            xq[ic] = (byte) q;
                         }
                         for (int oc = 0; oc < outCh; oc++) {
                             int wBase = oc * inCh;
                             int acc = 0;
                             for (int ic = 0; ic < inCh; ic++) {
-                                acc += xq[iBase + ic] * wq[wBase + ic];
+                                acc += xq[ic] * wq[wBase + ic];
                             }
                             float v = b[oc] + acc * (xs * ws[oc]);
                             if (act == ACT_RELU) {
@@ -1283,12 +1286,12 @@ public final class QlLabelNet {
                 }
             }
             if (support >= 2 || seed.confidence >= 0.65f) {
-                proposals.add(new Detection(
-                        Math.max(0, Math.min(w - 2, Math.round(sx0 / wSum))),
-                        Math.max(0, Math.min(h - 2, Math.round(sy0 / wSum))),
-                        Math.max(1, Math.min(w - 1, Math.round(sx1 / wSum))),
-                        Math.max(1, Math.min(h - 1, Math.round(sy1 / wSum))),
-                        seed.kind, seed.confidence, 0f, 0f));
+                float invW = 1f / Math.max(1e-8f, wSum);
+                int px0 = Math.max(0, Math.min(w - 2, Math.round(sx0 * invW)));
+                int py0 = Math.max(0, Math.min(h - 2, Math.round(sy0 * invW)));
+                int px1 = Math.max(px0 + 1, Math.min(w - 1, Math.round(sx1 * invW)));
+                int py1 = Math.max(py0 + 1, Math.min(h - 1, Math.round(sy1 * invW)));
+                proposals.add(new Detection(px0, py0, px1, py1, seed.kind, seed.confidence, 0f, 0f));
             }
         }
 

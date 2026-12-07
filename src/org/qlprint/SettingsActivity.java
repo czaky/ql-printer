@@ -20,6 +20,7 @@ import android.provider.Settings;
 import android.text.Editable;
 import android.text.InputType;
 import android.text.TextWatcher;
+import android.text.format.DateFormat;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -917,7 +918,7 @@ public class SettingsActivity extends Activity {
         // Android service + last checked timestamp
         String checkedStr = cur.lastSeenMs > 0
                 ? " \u2022 " + getString(R.string.checked_time_fmt,
-                        new SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(new Date(cur.lastSeenMs)))
+                        DateFormat.getTimeFormat(this).format(new Date(cur.lastSeenMs)))
                 : "";
         stServiceCheck.setText(getString(svcOn ? R.string.service_active : R.string.service_disabled) + checkedStr);
 
@@ -1339,7 +1340,7 @@ public class SettingsActivity extends Activity {
                 try {
                     LanDiscovery.PreflightResult pf = LanDiscovery.preflightAndHeal(
                             SettingsActivity.this, cur, PrinterStore.readNetTimeoutMs(prefs));
-                    cur = pf.entry;
+                    if (pf.entry != null) cur = pf.entry;
                     if (pf.media != null) {
                         if (pf.media.error != null) {
                             throw new Exception(UiHelper.localizeError(SettingsActivity.this, pf.media.error, false));
@@ -1398,14 +1399,16 @@ public class SettingsActivity extends Activity {
             public void run() {
                 String msg;
                 try {
-                    String activeModel = cur.model;
-                    boolean dcMode = cur.effectiveIsDieCut();
-                    int rollMm = cur.effectiveRollMm();
-                    BrotherRaster.DieCutSpec spec = BrotherRaster.lookupDieCut(cur.effectiveDieCutId());
+                    PrinterStore.PrinterEntry target = cur;
+                    String activeModel = target.model;
+                    boolean dcMode = target.effectiveIsDieCut();
+                    int rollMm = target.effectiveRollMm();
+                    BrotherRaster.DieCutSpec spec = BrotherRaster.lookupDieCut(target.effectiveDieCutId());
 
-                    if (cur.autoDetect) {
+                    if (target.autoDetect) {
                         LanDiscovery.PreflightResult pf = LanDiscovery.preflightAndHeal(
-                                SettingsActivity.this, cur, PrinterStore.readNetTimeoutMs(prefs));
+                                SettingsActivity.this, target, PrinterStore.readNetTimeoutMs(prefs));
+                        if (pf.entry != null) target = pf.entry;
                         BrotherRaster.DetectedMedia det = pf.media;
                         if (det != null) {
                             if (det.error != null) {
@@ -1457,7 +1460,7 @@ public class SettingsActivity extends Activity {
                                     new int[] { rows }, activeModel, spec, cutMode, hq)
                             : BrotherRaster.encode(Collections.singletonList(raster),
                                     new int[] { rows }, activeModel, rollMm, cutMode, hq, Rasterizer.MAX_ROWS);
-                    String err = QlNet.send(cur.ip, cur.port, stream);
+                    String err = QlNet.send(target.ip, target.port, stream);
                     boolean imp = UiHelper.isImperial(SettingsActivity.this);
                     String mediaStr;
                     if (dcMode) {

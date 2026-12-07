@@ -1,6 +1,9 @@
 package org.qlprint;
 
 import java.io.ByteArrayOutputStream;
+import java.io.DataOutputStream;
+import java.io.IOException;
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Locale;
@@ -2446,32 +2449,34 @@ public final class BrotherRaster {
         float asp = Math.max(bw, bh) / (float) Math.max(1, Math.min(bw, bh));
         if (asp > 3.4f) return -1f;
 
-        long tot = 0, dark = 0;
+        int[] pHist = new int[256];
+        long tot = 0;
         int sx = Math.max(1, bw / 48);
         int sy = Math.max(1, bh / 48);
         for (int y = y0; y <= y1; y += sy) {
             int off = y * w;
             for (int x = x0; x <= x1; x += sx) {
+                int v = lum[off + x];
+                if (v < 0) v = 0;
+                else if (v > 255) v = 255;
+                pHist[v]++;
                 tot++;
-                if (lum[off + x] < 195) dark++;
             }
         }
-        if (tot == 0 || dark * 100L < tot * 2L || dark * 100L > tot * 78L) return -1f;
+        if (tot == 0) return -1f;
+        int p85 = percentileFromHist(pHist, tot, 85);
+        int inkThr = p85 < 215 ? Math.max(80, p85 - 35) : 195;
+        long dark = 0;
+        for (int v = 0; v < inkThr; v++) dark += pHist[v];
+        if (dark * 100L < tot * 2L || dark * 100L > tot * 78L) return -1f;
 
         boolean hasSym = hasBarcode1D(lum, w, h, x0, y0, x1, y1)
                 || hasMatrixCode2D(lum, w, h, x0, y0, x1, y1);
         if (isPredominantlyPhoto(lum, w, h)) {
-            if (!hasSym || rawConf < 0.78f) return -1f;
-            int[] pHist = new int[256];
-            long pCnt = 0;
-            for (int y = y0; y <= y1; y += sy) {
-                int off = y * w;
-                for (int x = x0; x <= x1; x += sx) {
-                    int v = lum[off + x];
-                    if (v >= 0 && v < 256) { pHist[v]++; pCnt++; }
-                }
-            }
-            if (pCnt == 0 || percentileFromHist(pHist, pCnt, 85) < 195) return -1f;
+            if (rawConf < 0.74f && !(hasSym && rawConf >= 0.54f)) return -1f;
+            int p02 = percentileFromHist(pHist, tot, 2);
+            int p90 = percentileFromHist(pHist, tot, 90);
+            if (p85 < 130 || (p90 - p02) < 55) return -1f;
         } else if (isAxisAlignedDigitalScreen(lum, w, h) && !hasSym) {
             if (rawConf < 0.88f || detectFramedLabels(lum, w, h).isEmpty()) return -1f;
         }
@@ -3082,6 +3087,11 @@ public final class BrotherRaster {
      * so Smart Auto preserves the Full Photo instead of cropping to an accidental background QR.
      */
     public static boolean shouldKeepFullPhotoInSmartAuto(int[] lum, int w, int h, int[] candidateLabel) {
+        return shouldKeepFullPhotoInSmartAuto(lum, w, h, candidateLabel, -1f);
+    }
+
+    public static boolean shouldKeepFullPhotoInSmartAuto(int[] lum, int w, int h,
+                                                         int[] candidateLabel, float neuralConf) {
         if (lum == null || w < 64 || h < 64 || lum.length < w * h) return false;
         if (!isPredominantlyPhoto(lum, w, h)) return false;
         if (candidateLabel == null || candidateLabel.length < 4) return true;
@@ -3091,13 +3101,20 @@ public final class BrotherRaster {
         int y1 = Math.max(y0 + 1, Math.min(h - 1, candidateLabel[3]));
         int cw = x1 - x0 + 1;
         int ch = y1 - y0 + 1;
-        if ((long) cw * ch * 100L < (long) w * h * 32L) return true;
+        if (neuralConf >= 0.54f && (long) cw * ch * 100L >= (long) w * h * 10L) {
+            boolean hasSym = hasBarcode1D(lum, w, h, x0, y0, x1, y1)
+                    || hasMatrixCode2D(lum, w, h, x0, y0, x1, y1);
+            if (neuralConf >= 0.74f || hasSym) {
+                return false;
+            }
+        }
+        if ((long) cw * ch * 100L < (long) w * h * 22L) return true;
         if (cw >= 64 && ch >= 64) {
             int[] sub = new int[cw * ch];
             for (int y = 0; y < ch; y++) {
                 System.arraycopy(lum, (y0 + y) * w + x0, sub, y * cw, cw);
             }
-            if (isPredominantlyPhoto(sub, cw, ch)) return true;
+            if (isPredominantlyPhoto(autoLevelPaper(sub, cw, ch), cw, ch)) return true;
         }
         return false;
     }
@@ -3686,17 +3703,14 @@ public final class BrotherRaster {
 
     private static byte[] encodeAsn1Len(int len) {
         if (len < 128) return new byte[]{(byte) len};
-        ByteArrayOutputStream o = new ByteArrayOutputStream(4);
-        int tmp = len;
-        byte[] rev = new byte[4];
-        int n = 0;
-        while (tmp > 0) {
-            rev[n++] = (byte) (tmp & 0xff);
-            tmp >>>= 8;
+        int n = (32 - Integer.numberOfLeadingZeros(len) + 7) >>> 3;
+        byte[] out = new byte[1 + n];
+        out[0] = (byte) (0x80 | n);
+        for (int i = n; i >= 1; i--) {
+            out[i] = (byte) (len & 0xff);
+            len >>>= 8;
         }
-        o.write(0x80 | n);
-        for (int i = n - 1; i >= 0; i--) o.write(rev[i]);
-        return o.toByteArray();
+        return out;
     }
 
     private static byte[] asn1Tlv(int tag, byte[] val) {
@@ -3746,12 +3760,7 @@ public final class BrotherRaster {
         byte[] oidTlv = asn1Tlv(0x06, encodeOid(BROTHER_SNMP_STATUS_OID));
         byte[] varBind = asn1Tlv(0x30, concatBytes(oidTlv, new byte[]{0x05, 0x00}));
         byte[] varBindList = asn1Tlv(0x30, varBind);
-        byte[] reqIdBytes = new byte[]{
-                (byte) ((requestId >> 24) & 0xff),
-                (byte) ((requestId >> 16) & 0xff),
-                (byte) ((requestId >> 8) & 0xff),
-                (byte) (requestId & 0xff)
-        };
+        byte[] reqIdBytes = ByteBuffer.allocate(4).putInt(requestId).array();
         byte[] pdu = asn1Tlv(0xA0, concatBytes(
                 asn1Tlv(0x02, reqIdBytes),
                 new byte[]{0x02, 0x01, 0x00, 0x02, 0x01, 0x00},
@@ -3896,49 +3905,64 @@ public final class BrotherRaster {
                 latency, twoColor, issueCode);
     }
 
+    private static final Pattern PAT_IPP_MEDIAXFEED = Pattern.compile("mediaxfeed=(\\d+)", Pattern.CASE_INSENSITIVE);
+    private static final Pattern PAT_IPP_MEDIAFEED = Pattern.compile("mediafeed=(\\d+)", Pattern.CASE_INSENSITIVE);
+    private static final Pattern PAT_FIRST_INT = Pattern.compile("(\\d+)");
+    private static final Pattern PAT_DIMS_X = Pattern.compile("(\\d+)\\s*[xX\u00d7]\\s*(\\d+)");
+    private static final Pattern PAT_HTML_TITLE = Pattern.compile("<title[^>]*>(.*?)</title>",
+            Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
+    private static final Pattern PAT_HTML_DT_DD = Pattern.compile("<dt[^>]*>(.*?)</dt>\\s*<dd[^>]*>(.*?)</dd>",
+            Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
+    private static final Pattern PAT_MM_DIMS = Pattern.compile("(\\d+)\\s*mm\\s*[xX\u00d7]\\s*(\\d+)\\s*mm",
+            Pattern.CASE_INSENSITIVE);
+    private static final Pattern PAT_MM_ROLL = Pattern.compile("(\\d+)\\s*mm", Pattern.CASE_INSENSITIVE);
+    private static final Pattern PAT_HTML_TAG = Pattern.compile("<[^>]+>");
+    private static final Pattern PAT_WHITESPACE = Pattern.compile("\\s+");
+
     /** Builds an IPP 1.1 Get-Printer-Attributes request for loaded media and printer state. */
     public static byte[] ippStatusRequest(String printerUri) {
-        ByteArrayOutputStream o = new ByteArrayOutputStream(256);
-        o.write(0x01); o.write(0x01);           // IPP 1.1
-        o.write(0x00); o.write(0x0B);           // Get-Printer-Attributes
-        o.write(0x00); o.write(0x00); o.write(0x00); o.write(0x01); // request-id = 1
-        o.write(0x01);                          // operation-attributes-tag
-        writeIppAttr(o, 0x47, "attributes-charset", "utf-8");
-        writeIppAttr(o, 0x48, "attributes-natural-language", "en");
-        writeIppAttr(o, 0x45, "printer-uri", printerUri);
-        String[] reqAttrs = {
-                "media-ready", "media-col-ready", "printer-input-tray",
-                "printer-state", "printer-state-reasons", "printer-make-and-model",
-                "queued-job-count", "printer-up-time",
-                "printer-firmware-string-version", "printer-is-accepting-jobs",
-                "printer-uuid"
-        };
-        for (int i = 0; i < reqAttrs.length; i++) {
-            writeIppAttr(o, 0x44, i == 0 ? "requested-attributes" : "", reqAttrs[i]);
+        ByteArrayOutputStream raw = new ByteArrayOutputStream(256);
+        try (DataOutputStream o = new DataOutputStream(raw)) {
+            o.writeShort(0x0101);               // IPP 1.1
+            o.writeShort(0x000B);               // Get-Printer-Attributes
+            o.writeInt(1);                      // request-id = 1
+            o.writeByte(0x01);                  // operation-attributes-tag
+            writeIppAttr(o, 0x47, "attributes-charset", "utf-8");
+            writeIppAttr(o, 0x48, "attributes-natural-language", "en");
+            writeIppAttr(o, 0x45, "printer-uri", printerUri);
+            String[] reqAttrs = {
+                    "media-ready", "media-col-ready", "printer-input-tray",
+                    "printer-state", "printer-state-reasons", "printer-make-and-model",
+                    "queued-job-count", "printer-up-time",
+                    "printer-firmware-string-version", "printer-is-accepting-jobs",
+                    "printer-uuid"
+            };
+            for (int i = 0; i < reqAttrs.length; i++) {
+                writeIppAttr(o, 0x44, i == 0 ? "requested-attributes" : "", reqAttrs[i]);
+            }
+            o.writeByte(0x03);                  // end-of-attributes-tag
+        } catch (IOException impossible) {
+            // ByteArrayOutputStream never throws IOException
         }
-        o.write(0x03);                          // end-of-attributes-tag
-        return o.toByteArray();
+        return raw.toByteArray();
     }
 
-    private static void writeIppAttr(ByteArrayOutputStream o, int tag, String name, String val) {
+    private static void writeIppAttr(DataOutputStream o, int tag, String name, String val) throws IOException {
         byte[] nb = name.getBytes(StandardCharsets.UTF_8);
         byte[] vb = val.getBytes(StandardCharsets.UTF_8);
-        o.write(tag);
-        o.write((nb.length >> 8) & 0xff); o.write(nb.length & 0xff);
-        o.write(nb, 0, nb.length);
-        o.write((vb.length >> 8) & 0xff); o.write(vb.length & 0xff);
-        o.write(vb, 0, vb.length);
+        o.writeByte(tag);
+        o.writeShort(nb.length);
+        o.write(nb);
+        o.writeShort(vb.length);
+        o.write(vb);
     }
 
     private static int beUint16(byte[] b, int off) {
-        return ((b[off] & 0xff) << 8) | (b[off + 1] & 0xff);
+        return ByteBuffer.wrap(b, off, 2).getShort() & 0xffff;
     }
 
     private static int beInt32(byte[] b, int off) {
-        return ((b[off] & 0xff) << 24)
-                | ((b[off + 1] & 0xff) << 16)
-                | ((b[off + 2] & 0xff) << 8)
-                | (b[off + 3] & 0xff);
+        return ByteBuffer.wrap(b, off, 4).getInt();
     }
 
     /** Parses an IPP Get-Printer-Attributes response into {@link DetectedMedia}, or null if invalid. */
@@ -4109,12 +4133,12 @@ public final class BrotherRaster {
 
         if (!hasAnyAttr) return null;
         if (xDimMm <= 0 && inputTray != null) {
-            Matcher mx = Pattern.compile("mediaxfeed=(\\d+)", Pattern.CASE_INSENSITIVE).matcher(inputTray);
+            Matcher mx = PAT_IPP_MEDIAXFEED.matcher(inputTray);
             if (mx.find()) {
                 int rawX = Integer.parseInt(mx.group(1));
                 if (rawX > 0) xDimMm = rawX >= 1000 ? Math.round(rawX / 100.0f) : rawX;
             }
-            Matcher my = Pattern.compile("mediafeed=(\\d+)", Pattern.CASE_INSENSITIVE).matcher(inputTray);
+            Matcher my = PAT_IPP_MEDIAFEED.matcher(inputTray);
             if (my.find()) {
                 int rawY = Integer.parseInt(my.group(1));
                 if (rawY > 0) yDimMm = rawY >= 1000 ? Math.round(rawY / 100.0f) : rawY;
@@ -4147,7 +4171,7 @@ public final class BrotherRaster {
         if (isContinuous) {
             int w = xDimMm;
             if (w <= 0 && mediaReady != null) {
-                Matcher m = Pattern.compile("(\\d+)").matcher(mediaReady);
+                Matcher m = PAT_FIRST_INT.matcher(mediaReady);
                 if (m.find()) w = Integer.parseInt(m.group(1));
             }
             int rollMm = matchRollWidth(w);
@@ -4159,7 +4183,7 @@ public final class BrotherRaster {
         int w = xDimMm;
         int h = yDimMm;
         if ((w <= 0 || h <= 0) && mediaReady != null) {
-            Matcher m = Pattern.compile("(\\d+)\\s*[xX\u00d7]\\s*(\\d+)").matcher(mediaReady);
+            Matcher m = PAT_DIMS_X.matcher(mediaReady);
             if (m.find()) {
                 w = Integer.parseInt(m.group(1));
                 h = Integer.parseInt(m.group(2));
@@ -4177,8 +4201,7 @@ public final class BrotherRaster {
         if (html == null || html.isEmpty()) return null;
 
         String model = null;
-        Matcher tm = Pattern.compile("<title[^>]*>(.*?)</title>",
-                Pattern.CASE_INSENSITIVE | Pattern.DOTALL).matcher(html);
+        Matcher tm = PAT_HTML_TITLE.matcher(html);
         if (tm.find()) {
             model = matchModel(cleanHtmlText(tm.group(1)));
         }
@@ -4188,8 +4211,7 @@ public final class BrotherRaster {
         boolean httpPrinting = false;
         String mediaTypeText = null;
 
-        Matcher dm = Pattern.compile("<dt[^>]*>(.*?)</dt>\\s*<dd[^>]*>(.*?)</dd>",
-                Pattern.CASE_INSENSITIVE | Pattern.DOTALL).matcher(html);
+        Matcher dm = PAT_HTML_DT_DD.matcher(html);
         while (dm.find()) {
             String k = cleanHtmlText(dm.group(1)).toLowerCase(Locale.US);
             String v = cleanHtmlText(dm.group(2));
@@ -4236,8 +4258,7 @@ public final class BrotherRaster {
                     httpState, null, -1, null, -1, null, null, -1L, false);
         }
         if (mediaTypeText != null) {
-            Matcher dc = Pattern.compile("(\\d+)\\s*mm\\s*[xX\u00d7]\\s*(\\d+)\\s*mm",
-                    Pattern.CASE_INSENSITIVE).matcher(mediaTypeText);
+            Matcher dc = PAT_MM_DIMS.matcher(mediaTypeText);
             if (dc.find()) {
                 int w = Integer.parseInt(dc.group(1));
                 int h = Integer.parseInt(dc.group(2));
@@ -4248,8 +4269,7 @@ public final class BrotherRaster {
                         -1, spec, err, model, "HTTP",
                         httpState, null, -1, null, -1, null, null, -1L, false);
             }
-            Matcher rc = Pattern.compile("(\\d+)\\s*mm", Pattern.CASE_INSENSITIVE)
-                    .matcher(mediaTypeText);
+            Matcher rc = PAT_MM_ROLL.matcher(mediaTypeText);
             if (rc.find()) {
                 int w = Integer.parseInt(rc.group(1));
                 int rollMm = matchRollWidth(w);
@@ -4263,11 +4283,9 @@ public final class BrotherRaster {
     }
 
     private static String cleanHtmlText(String s) {
-        return s.replaceAll("<[^>]+>", "")
-                .replace("&#32;", " ")
-                .replace("&nbsp;", " ")
-                .replaceAll("\\s+", " ")
-                .trim();
+        String noTags = PAT_HTML_TAG.matcher(s).replaceAll("");
+        String unescaped = noTags.replace("&#32;", " ").replace("&nbsp;", " ");
+        return PAT_WHITESPACE.matcher(unescaped).replaceAll(" ").trim();
     }
 
     private static void appendErrUnique(StringBuilder sb, String msg) {
@@ -4619,40 +4637,46 @@ public final class BrotherRaster {
         int total = w * h;
         int[] out = new int[total];
         if (lum == null || w <= 0 || h <= 0 || lum.length < total) return out;
-        int stride = w + 1;
-        long[] sum = new long[(h + 1) * stride];
-        long[] sq = new long[(h + 1) * stride];
-        for (int y = 0; y < h; y++) {
-            long rowS = 0L;
-            long rowSq = 0L;
-            int srcRow = y * w;
-            int curRow = (y + 1) * stride;
-            int prevRow = y * stride;
-            for (int x = 0; x < w; x++) {
-                int v = lum[srcRow + x];
-                if (v < 0) v = 0;
-                else if (v > 255) v = 255;
-                rowS += v;
-                rowSq += (long) v * v;
-                sum[curRow + x + 1] = sum[prevRow + x + 1] + rowS;
-                sq[curRow + x + 1] = sq[prevRow + x + 1] + rowSq;
-            }
-        }
         int r = Math.max(15, Math.min(48, Math.min(w, h) / 24));
+        int ringRows = 2 * r + 3;
+        long[][] sumRing = new long[ringRows][w + 1];
+        long[][] sqRing = new long[ringRows][w + 1];
+        int built = 0;
         for (int y = 0; y < h; y++) {
             int y0 = Math.max(0, y - r);
             int y1 = Math.min(h - 1, y + r);
-            int topOff = y0 * stride;
-            int botOff = (y1 + 1) * stride;
+            while (built <= y1) {
+                long[] prevS = sumRing[built % ringRows];
+                long[] curS = sumRing[(built + 1) % ringRows];
+                long[] prevSq = sqRing[built % ringRows];
+                long[] curSq = sqRing[(built + 1) % ringRows];
+                curS[0] = 0L;
+                curSq[0] = 0L;
+                long rowS = 0L;
+                long rowSq = 0L;
+                int bOff = built * w;
+                for (int x = 0; x < w; x++) {
+                    int v = lum[bOff + x];
+                    if (v < 0) v = 0;
+                    else if (v > 255) v = 255;
+                    rowS += v;
+                    rowSq += (long) v * v;
+                    curS[x + 1] = prevS[x + 1] + rowS;
+                    curSq[x + 1] = prevSq[x + 1] + rowSq;
+                }
+                built++;
+            }
+            long[] topS = sumRing[y0 % ringRows];
+            long[] botS = sumRing[(y1 + 1) % ringRows];
+            long[] topSq = sqRing[y0 % ringRows];
+            long[] botSq = sqRing[(y1 + 1) % ringRows];
             int srcRow = y * w;
             for (int x = 0; x < w; x++) {
                 int x0 = Math.max(0, x - r);
                 int x1 = Math.min(w - 1, x + r);
                 int cnt = (x1 - x0 + 1) * (y1 - y0 + 1);
-                long bSum = sum[botOff + x1 + 1] - sum[topOff + x1 + 1]
-                        - sum[botOff + x0] + sum[topOff + x0];
-                long bSq = sq[botOff + x1 + 1] - sq[topOff + x1 + 1]
-                        - sq[botOff + x0] + sq[topOff + x0];
+                long bSum = botS[x1 + 1] - topS[x1 + 1] - botS[x0] + topS[x0];
+                long bSq = botSq[x1 + 1] - topSq[x1 + 1] - botSq[x0] + topSq[x0];
                 double mean = bSum / (double) cnt;
                 double var = (bSq / (double) cnt) - mean * mean;
                 double std = var > 0.0 ? Math.sqrt(var) : 0.0;
@@ -4947,14 +4971,14 @@ public final class BrotherRaster {
                             && extreme * 100 >= count * 70) {
                         bimodalTextTiles++;
                     }
-                    if (count > 0 && (maxV >= 235 || minV <= 22)
-                            && (maxV - minV) >= 140 && sharpEdges >= 18) {
+                    if (count > 0 && (minV <= 55 || maxV >= 230)
+                            && (maxV - minV) >= 105 && sharpEdges >= 16) {
                         highContrastTextTiles++;
                     }
                 }
             }
             if (rawPhoto * 100 >= rawActive * 92 && bimodalTextTiles <= 1
-                    && highContrastTextTiles * 100 <= totalTiles * 4
+                    && highContrastTextTiles * 100 <= totalTiles * 5
                     && distinctBins >= 24) {
                 return HALFTONE_DITHER;
             }
@@ -4963,7 +4987,7 @@ public final class BrotherRaster {
                     && rawActive >= 6
                     && rawPhoto * 100 >= rawActive * 72
                     && bimodalTextTiles * 100 <= totalTiles * 3
-                    && highContrastTextTiles * 100 <= totalTiles * 4
+                    && highContrastTextTiles * 100 <= totalTiles * 5
                     && distinctBins >= 48) {
                 return HALFTONE_DITHER;
             }
@@ -5170,30 +5194,33 @@ public final class BrotherRaster {
     private static byte[] computePhotoGlyphPins(int[] work, byte[] tileClass, int w, int h) {
         byte[] pin = new byte[w * h];
         if (tileClass == null || w <= 0 || h <= 0) return pin;
-        int stride = w + 1;
-        long[] ii = new long[stride * (h + 1)];
-        for (int y = 0; y < h; y++) {
-            int rowOff = y * w;
-            int iiRow = (y + 1) * stride;
-            int iiPrev = y * stride;
-            long rowSum = 0;
-            for (int x = 0; x < w; x++) {
-                int v = work[rowOff + x];
-                if (v < 0) v = 0;
-                else if (v > 255) v = 255;
-                rowSum += v;
-                ii[iiRow + x + 1] = ii[iiPrev + x + 1] + rowSum;
-            }
-        }
+        final int ringRows = 9;
+        long[][] iiRing = new long[ringRows][w + 1];
+        int built = 0;
         int tw = (w + 15) >> 4;
         for (int y = 0; y < h; y++) {
             int rowOff = y * w;
             int tyRow = (y >> 4) * tw;
             int y0 = Math.max(0, y - 3);
             int y1 = Math.min(h - 1, y + 3);
+            while (built <= y1) {
+                long[] prev = iiRing[built % ringRows];
+                long[] cur = iiRing[(built + 1) % ringRows];
+                cur[0] = 0L;
+                long rowSum = 0L;
+                int bOff = built * w;
+                for (int x = 0; x < w; x++) {
+                    int v = work[bOff + x];
+                    if (v < 0) v = 0;
+                    else if (v > 255) v = 255;
+                    rowSum += v;
+                    cur[x + 1] = prev[x + 1] + rowSum;
+                }
+                built++;
+            }
             int yCount = y1 - y0 + 1;
-            int iiTop = y0 * stride;
-            int iiBot = (y1 + 1) * stride;
+            long[] top = iiRing[y0 % ringRows];
+            long[] bot = iiRing[(y1 + 1) % ringRows];
             for (int x = 0; x < w; x++) {
                 if (tileClass[tyRow + (x >> 4)] != TILE_PHOTO) continue;
                 int v = work[rowOff + x];
@@ -5201,7 +5228,7 @@ public final class BrotherRaster {
                 else if (v > 255) v = 255;
                 int x0 = Math.max(0, x - 3);
                 int x1 = Math.min(w - 1, x + 3);
-                long sum = ii[iiBot + x1 + 1] - ii[iiTop + x1 + 1] - ii[iiBot + x0] + ii[iiTop + x0];
+                long sum = bot[x1 + 1] - top[x1 + 1] - bot[x0] + top[x0];
                 int avg7 = (int) (sum / (yCount * (x1 - x0 + 1)));
                 if ((v >= 170 && (v - avg7) >= 42 && avg7 <= 175) || (v >= 248 && avg7 >= 244)) {
                     pin[rowOff + x] = 1;
@@ -5766,7 +5793,7 @@ public final class BrotherRaster {
                 o.write((cutEndBit ? 0x08 : 0x00) | (twoColor ? 0x01 : 0x00));
             }
             o.write(0x1b); o.write('i'); o.write('d');                 // Feed margin
-            o.write(feedMargin & 0xff); o.write(0x00);                 // Continuous: 35, die-cut: 0
+            o.write(feedMargin & 0xff); o.write((feedMargin >> 8) & 0xff); // Continuous: 35, die-cut: 0
 
             if (twoColor) {
                 for (int rowIdx = 0; rowIdx < r; rowIdx++) {
@@ -5777,7 +5804,8 @@ public final class BrotherRaster {
                     o.write(redRaw != null ? redRaw : emptyRow, redRaw != null ? off : 0, bpr);
                 }
             } else {
-                for (int off = 0; off + bpr <= raw.length; off += bpr) {
+                for (int rowIdx = 0; rowIdx < r; rowIdx++) {
+                    int off = rowIdx * bpr;
                     o.write('g'); o.write(0x00); o.write(bpr);         // Raster line
                     o.write(raw, off, bpr);
                 }
@@ -5884,7 +5912,9 @@ public final class BrotherRaster {
         double rightLen = Math.hypot(quad8[4] - quad8[2], quad8[5] - quad8[3]);
         double hDiff = Math.abs(topLen - botLen) / Math.max(1.0, Math.max(topLen, botLen));
         double vDiff = Math.abs(leftLen - rightLen) / Math.max(1.0, Math.max(leftLen, rightLen));
-        return hDiff >= 0.055 || vDiff >= 0.055;
+        double topTilt = Math.abs(quad8[3] - quad8[1]) / Math.max(1.0, topLen);
+        double leftTilt = Math.abs(quad8[6] - quad8[0]) / Math.max(1.0, leftLen);
+        return hDiff >= 0.055 || vDiff >= 0.055 || topTilt >= 0.045 || leftTilt >= 0.045;
     }
 
     /**
@@ -6129,5 +6159,283 @@ public final class BrotherRaster {
             }
         }
         return out;
+    }
+
+    /** Returns intrinsic [avgHorizEdgeLen, avgVertEdgeLen] of a 4-corner quad (TL, TR, BR, BL). */
+    public static float[] intrinsicQuadDims(float[] quad8) {
+        if (quad8 == null || quad8.length < 8) return new float[]{1f, 1f};
+        double topLen = Math.hypot(quad8[2] - quad8[0], quad8[3] - quad8[1]);
+        double botLen = Math.hypot(quad8[4] - quad8[6], quad8[5] - quad8[7]);
+        double leftLen = Math.hypot(quad8[6] - quad8[0], quad8[7] - quad8[1]);
+        double rightLen = Math.hypot(quad8[4] - quad8[2], quad8[5] - quad8[3]);
+        return new float[]{(float) ((topLen + botLen) * 0.5), (float) ((leftLen + rightLen) * 0.5)};
+    }
+
+    private static boolean hasDarkBackdropAroundQuad(int[] lum, int w, int h, float[] pts, int numPts) {
+        if (lum == null || w < 32 || h < 32 || lum.length < w * h || pts == null || pts.length < numPts * 2) {
+            return false;
+        }
+        int[] borderSample = new int[256];
+        int bCnt = 0;
+        int bxStep = Math.max(1, w / 64);
+        int byStep = Math.max(1, h / 64);
+        for (int x = 0; x < w && bCnt < 128; x += bxStep) {
+            borderSample[bCnt++] = lum[x];
+            if (bCnt < 128) borderSample[bCnt++] = lum[(h - 1) * w + x];
+        }
+        for (int y = 0; y < h && bCnt < 256; y += byStep) {
+            borderSample[bCnt++] = lum[y * w];
+            if (bCnt < 256) borderSample[bCnt++] = lum[y * w + (w - 1)];
+        }
+        if (bCnt < 16) return false;
+        java.util.Arrays.sort(borderSample, 0, bCnt);
+        int borderMed = borderSample[bCnt / 2];
+
+        float minX = w - 1f, minY = h - 1f, maxX = 0f, maxY = 0f;
+        for (int i = 0; i < numPts; i++) {
+            float x = pts[i * 2], y = pts[i * 2 + 1];
+            if (x < minX) minX = x;
+            if (y < minY) minY = y;
+            if (x > maxX) maxX = x;
+            if (y > maxY) maxY = y;
+        }
+        int ix0 = Math.max(0, Math.round(minX + (maxX - minX) * 0.2f));
+        int ix1 = Math.min(w - 1, Math.round(maxX - (maxX - minX) * 0.2f));
+        int iy0 = Math.max(0, Math.round(minY + (maxY - minY) * 0.2f));
+        int iy1 = Math.min(h - 1, Math.round(maxY - (maxY - minY) * 0.2f));
+        if (ix1 <= ix0 || iy1 <= iy0) return false;
+        int[] hist = new int[256];
+        long tot = 0;
+        int sx = Math.max(1, (ix1 - ix0) / 32);
+        int sy = Math.max(1, (iy1 - iy0) / 32);
+        for (int y = iy0; y <= iy1; y += sy) {
+            int off = y * w;
+            for (int x = ix0; x <= ix1; x += sx) {
+                int v = lum[off + x];
+                if (v >= 0 && v < 256) { hist[v]++; tot++; }
+            }
+        }
+        if (tot == 0) return false;
+        int paperP80 = percentileFromHist(hist, tot, 80);
+        return paperP80 >= 125 && borderMed < paperP80 - 35;
+    }
+
+    /** Expands a 4-corner quad outward from its centroid by {@code factor} when on a dark desk/cardboard backdrop. */
+    public static float[] expandQuadIfDarkBackdrop(int[] lum, int w, int h, float[] quad8, float factor) {
+        if (quad8 == null || quad8.length < 8) return quad8;
+        float[] out = new float[8];
+        System.arraycopy(quad8, 0, out, 0, 8);
+        if (factor <= 1.0f || !hasDarkBackdropAroundQuad(lum, w, h, quad8, 4)) return out;
+        float cx = 0.25f * (quad8[0] + quad8[2] + quad8[4] + quad8[6]);
+        float cy = 0.25f * (quad8[1] + quad8[3] + quad8[5] + quad8[7]);
+        for (int i = 0; i < 4; i++) {
+            out[i * 2] = Math.max(0f, Math.min(w - 1f, cx + (quad8[i * 2] - cx) * factor));
+            out[i * 2 + 1] = Math.max(0f, Math.min(h - 1f, cy + (quad8[i * 2 + 1] - cy) * factor));
+        }
+        return out;
+    }
+
+    /** Expands a 9x9 mesh outward from its centroid by {@code factor} when on a dark desk/cardboard backdrop. */
+    public static float[] expandMeshIfDarkBackdrop(int[] lum, int w, int h, float[] mesh162, float factor) {
+        if (mesh162 == null || mesh162.length < 162) return mesh162;
+        float[] out = new float[162];
+        System.arraycopy(mesh162, 0, out, 0, 162);
+        if (factor <= 1.0f || !hasDarkBackdropAroundQuad(lum, w, h, mesh162, 81)) return out;
+        double sx = 0, sy = 0;
+        for (int i = 0; i < 81; i++) { sx += mesh162[i * 2]; sy += mesh162[i * 2 + 1]; }
+        float cx = (float) (sx / 81.0);
+        float cy = (float) (sy / 81.0);
+        for (int i = 0; i < 81; i++) {
+            out[i * 2] = Math.max(0f, Math.min(w - 1f, cx + (mesh162[i * 2] - cx) * factor));
+            out[i * 2 + 1] = Math.max(0f, Math.min(h - 1f, cy + (mesh162[i * 2 + 1] - cy) * factor));
+        }
+        return out;
+    }
+
+    /**
+     * Rotation-invariant circular-aperture projection-derivative residual fine skew estimator (-22..+22 deg
+     * in 0.5 deg steps) for post-homography/mesh camera stickers (immune to rectangular-frame 0-deg bias).
+     */
+    public static float estimateResidualStickerSkewDeg(int[] lum, int w, int h) {
+        if (lum == null || w < 96 || h < 96 || lum.length < w * h) return 0f;
+        int[] lev = autoLevelPaper(lum, w, h);
+        int cx = w / 2, cy = h / 2;
+        int rx = (w * 34) / 100, ry = (h * 34) / 100;
+        if (rx < 32 || ry < 32) return 0f;
+        int step = Math.max(1, Math.max(rx, ry) / 110);
+        int maxPts = ((2 * rx) / step + 4) * ((2 * ry) / step + 4);
+        int[] px = new int[maxPts], py = new int[maxPts], pe = new int[maxPts];
+        int nPts = 0;
+        for (int y = cy - ry; y <= cy + ry - step; y += step) {
+            double ny = (y - cy) / (double) ry;
+            int row = y * w;
+            int nextRow = (y + step) * w;
+            for (int x = cx - rx; x <= cx + rx - step; x += step) {
+                double nx = (x - cx) / (double) rx;
+                if (nx * nx + ny * ny > 1.0) continue;
+                int v = lev[row + x];
+                int dx = v - lev[row + x + step];
+                int dy = v - lev[nextRow + x];
+                if (dx < 0) dx = -dx;
+                if (dy < 0) dy = -dy;
+                int e = dy * 2 + dx;
+                if (e >= 40 && nPts < maxPts) {
+                    px[nPts] = (x - cx) / step;
+                    py[nPts] = (y - cy) / step;
+                    pe[nPts] = e;
+                    nPts++;
+                }
+            }
+        }
+        if (nPts < 80) return 0f;
+        int diag = (int) Math.ceil(Math.hypot(rx / (double) step, ry / (double) step)) + 4;
+        int hLen = diag * 2 + 1;
+        long[] hy = new long[hLen];
+        long[] hx = new long[hLen];
+        double bestSc = -1.0, zeroSc = 0.0;
+        float bestDeg = 0f;
+        for (int k = 0; k <= 88; k++) {
+            float deg = -22.0f + k * 0.5f;
+            double rad = deg * (Math.PI / 180.0);
+            double c = Math.cos(rad), s = Math.sin(rad);
+            java.util.Arrays.fill(hy, 0L);
+            java.util.Arrays.fill(hx, 0L);
+            for (int i = 0; i < nPts; i++) {
+                int prY = (int) Math.round(-px[i] * s + py[i] * c) + diag;
+                int prX = (int) Math.round(px[i] * c + py[i] * s) + diag;
+                if (prY >= 0 && prY < hLen) hy[prY] += pe[i];
+                if (prX >= 0 && prX < hLen) hx[prX] += pe[i];
+            }
+            double sc = 0.0;
+            for (int i = 1; i < hLen; i++) {
+                double dY = hy[i] - hy[i - 1];
+                double dX = hx[i] - hx[i - 1];
+                sc += dY * dY + 0.35 * dX * dX;
+            }
+            if (k == 44) zeroSc = sc;
+            if (sc > bestSc) {
+                bestSc = sc;
+                bestDeg = deg;
+            }
+        }
+        if (Math.abs(bestDeg) < 1.0f || zeroSc <= 0.0 || bestSc < zeroSc * 1.06) return 0f;
+        return -bestDeg;
+    }
+
+    /**
+     * Removes dark exterior desk/cardboard backdrop pixels (and disconnected outer bright corner islands)
+     * around a rectified white paper sticker in-place on {@code argb} (setting exterior pixels to white),
+     * and returns the tight inclusive bounding box {@code [x0, y0, x1, y1]} of the connected sticker.
+     */
+    public static int[] cleanExteriorBackdropOnArgb(int[] argb, int w, int h) {
+        if (argb == null || w < 48 || h < 48 || argb.length < w * h) {
+            return new int[]{0, 0, Math.max(0, w - 1), Math.max(0, h - 1)};
+        }
+        int n = w * h;
+        int[] lum = new int[n];
+        for (int i = 0; i < n; i++) {
+            int p = argb[i];
+            lum[i] = (((p >> 16) & 0xff) * 77 + ((p >> 8) & 0xff) * 150 + (p & 0xff) * 29) >> 8;
+        }
+        int ix0 = w / 5, ix1 = w - 1 - w / 5;
+        int iy0 = h / 5, iy1 = h - 1 - h / 5;
+        int[] hist = new int[256];
+        long tot = 0;
+        for (int y = iy0; y <= iy1; y += 2) {
+            int off = y * w;
+            for (int x = ix0; x <= ix1; x += 2) {
+                hist[lum[off + x]]++;
+                tot++;
+            }
+        }
+        if (tot == 0) return new int[]{0, 0, w - 1, h - 1};
+        int paperP80 = percentileFromHist(hist, tot, 80);
+        if (paperP80 < 120) return new int[]{0, 0, w - 1, h - 1};
+        int darkCut = paperP80 - 42;
+
+        int perimTot = 0, perimDark = 0;
+        for (int x = 0; x < w; x += 2) {
+            perimTot += 2;
+            if (lum[x] < darkCut) perimDark++;
+            if (lum[(h - 1) * w + x] < darkCut) perimDark++;
+        }
+        for (int y = 0; y < h; y += 2) {
+            perimTot += 2;
+            if (lum[y * w] < darkCut) perimDark++;
+            if (lum[y * w + (w - 1)] < darkCut) perimDark++;
+        }
+        if (perimTot == 0 || perimDark * 100 < perimTot * 10) {
+            return new int[]{0, 0, w - 1, h - 1};
+        }
+
+        boolean[] extDark = new boolean[n];
+        int[] queue = new int[n];
+        int qh = 0, qt = 0;
+        for (int x = 0; x < w; x++) {
+            int t = x, b = (h - 1) * w + x;
+            if (lum[t] < darkCut && !extDark[t]) { extDark[t] = true; queue[qt++] = t; }
+            if (lum[b] < darkCut && !extDark[b]) { extDark[b] = true; queue[qt++] = b; }
+        }
+        for (int y = 1; y < h - 1; y++) {
+            int l = y * w, r = y * w + (w - 1);
+            if (lum[l] < darkCut && !extDark[l]) { extDark[l] = true; queue[qt++] = l; }
+            if (lum[r] < darkCut && !extDark[r]) { extDark[r] = true; queue[qt++] = r; }
+        }
+        while (qh < qt) {
+            int cur = queue[qh++];
+            int cy = cur / w, cx = cur - cy * w;
+            if (cx > 0) { int nb = cur - 1; if (!extDark[nb] && lum[nb] < darkCut) { extDark[nb] = true; queue[qt++] = nb; } }
+            if (cx + 1 < w) { int nb = cur + 1; if (!extDark[nb] && lum[nb] < darkCut) { extDark[nb] = true; queue[qt++] = nb; } }
+            if (cy > 0) { int nb = cur - w; if (!extDark[nb] && lum[nb] < darkCut) { extDark[nb] = true; queue[qt++] = nb; } }
+            if (cy + 1 < h) { int nb = cur + w; if (!extDark[nb] && lum[nb] < darkCut) { extDark[nb] = true; queue[qt++] = nb; } }
+        }
+
+        boolean[] mainPaper = new boolean[n];
+        qh = 0; qt = 0;
+        for (int y = (h * 35) / 100; y <= (h * 65) / 100; y += 4) {
+            int off = y * w;
+            for (int x = (w * 35) / 100; x <= (w * 65) / 100; x += 4) {
+                int idx = off + x;
+                if (!extDark[idx] && !mainPaper[idx]) {
+                    mainPaper[idx] = true;
+                    queue[qt++] = idx;
+                }
+            }
+        }
+        while (qh < qt) {
+            int cur = queue[qh++];
+            int cy = cur / w, cx = cur - cy * w;
+            if (cx > 0) { int nb = cur - 1; if (!extDark[nb] && !mainPaper[nb]) { mainPaper[nb] = true; queue[qt++] = nb; } }
+            if (cx + 1 < w) { int nb = cur + 1; if (!extDark[nb] && !mainPaper[nb]) { mainPaper[nb] = true; queue[qt++] = nb; } }
+            if (cy > 0) { int nb = cur - w; if (!extDark[nb] && !mainPaper[nb]) { mainPaper[nb] = true; queue[qt++] = nb; } }
+            if (cy + 1 < h) { int nb = cur + w; if (!extDark[nb] && !mainPaper[nb]) { mainPaper[nb] = true; queue[qt++] = nb; } }
+        }
+
+        int bx0 = w - 1, by0 = h - 1, bx1 = 0, by1 = 0;
+        int[] colPaper = new int[w];
+        for (int y = 0; y < h; y++) {
+            int off = y * w;
+            int rowPaper = 0;
+            for (int x = 0; x < w; x++) {
+                if (mainPaper[off + x]) {
+                    rowPaper++;
+                    colPaper[x]++;
+                } else {
+                    argb[off + x] = 0xFFFFFFFF;
+                }
+            }
+            if (rowPaper >= w / 12) {
+                if (y < by0) by0 = y;
+                if (y > by1) by1 = y;
+            }
+        }
+        for (int x = 0; x < w; x++) {
+            if (colPaper[x] >= h / 12) {
+                if (x < bx0) bx0 = x;
+                if (x > bx1) bx1 = x;
+            }
+        }
+        if (bx1 <= bx0 + w / 3 || by1 <= by0 + h / 3) return new int[]{0, 0, w - 1, h - 1};
+        return new int[]{bx0, by0, bx1, by1};
     }
 }

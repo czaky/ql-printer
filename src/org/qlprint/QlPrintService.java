@@ -45,6 +45,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Independent Android Print Service for Brother QL label printers.
@@ -116,13 +117,14 @@ public class QlPrintService extends PrintService {
     }
 
     private static final String CHANNEL_PREVIEW = "ql_preview";
+    private static final AtomicInteger NEXT_NOTIF_SEQ = new AtomicInteger(0);
     private static final ConcurrentHashMap<String, PendingServiceJob> PENDING_JOBS =
             new ConcurrentHashMap<>();
     private static volatile QlPrintService activeInstance = null;
 
     static boolean canOverlayPopup(Context c) {
         if (c == null) return false;
-        return Build.VERSION.SDK_INT < 23 || Settings.canDrawOverlays(c);
+        return Build.VERSION.SDK_INT < 29 || Settings.canDrawOverlays(c);
     }
 
     static boolean canPostNotifications(Context c) {
@@ -678,7 +680,19 @@ public class QlPrintService extends PrintService {
 
     @Override
     protected void onRequestCancelPrintJob(PrintJob printJob) {
-        printJob.cancel();
+        if (printJob != null && printJob.getId() != null) {
+            Iterator<Map.Entry<String, PendingServiceJob>> it = PENDING_JOBS.entrySet().iterator();
+            while (it.hasNext()) {
+                Map.Entry<String, PendingServiceJob> en = it.next();
+                PendingServiceJob pj = en.getValue();
+                if (pj.printJob != null && printJob.getId().equals(pj.printJob.getId())) {
+                    it.remove();
+                    dismissNotification(this, pj.notifId);
+                    if (pj.pdfFile != null) pj.pdfFile.delete();
+                }
+            }
+        }
+        if (printJob != null) printJob.cancel();
     }
 
     static final class JobOptions {
@@ -840,6 +854,7 @@ public class QlPrintService extends PrintService {
         return pdf;
     }
 
+    @SuppressWarnings("deprecation")
     private void postPreviewNotification(PendingServiceJob pj) {
         NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
         if (nm == null) {
@@ -936,7 +951,7 @@ public class QlPrintService extends PrintService {
 
         pruneStalePendingJobs();
         final String token = UUID.randomUUID().toString();
-        final int notifId = 4100 + (Math.abs(token.hashCode()) % 4000);
+        final int notifId = 4100 + ((NEXT_NOTIF_SEQ.getAndIncrement() & 0x7fff) % 2000) * 4;
         final PendingServiceJob pj = new PendingServiceJob(
                 token, job, spoolPdf, opts, explicitScope, System.currentTimeMillis(), notifId);
         PENDING_JOBS.put(token, pj);
@@ -1091,10 +1106,9 @@ public class QlPrintService extends PrintService {
 
             List<Rasterizer.PageRaster> rendered = new ArrayList<>();
             boolean twoColor = entry.effectiveTwoColor() && !diecut && rollMm == 62;
-            ParcelFileDescriptor fd = ParcelFileDescriptor.open(
+            try (ParcelFileDescriptor fd = ParcelFileDescriptor.open(
                     pdf, ParcelFileDescriptor.MODE_READ_ONLY);
-            PdfRenderer renderer = new PdfRenderer(fd);
-            try {
+                 PdfRenderer renderer = new PdfRenderer(fd)) {
                 BrotherRaster.TargetGeometry geom =
                         BrotherRaster.resolveGeometry(model, diecut, spec, rollMm);
                 int th = Rasterizer.thresholdPercentToByte(thresholdPct);
@@ -1134,11 +1148,8 @@ public class QlPrintService extends PrintService {
                             prevBmp = Rasterizer.previewBitmap(rendered.get(0),
                                     geom.devicePx, geom.printablePx, geom.rightMargin);
                             File outPng = new File(extCache, "last_printed_label.png");
-                            FileOutputStream fos = new FileOutputStream(outPng);
-                            try {
+                            try (FileOutputStream fos = new FileOutputStream(outPng)) {
                                 prevBmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, fos);
-                            } finally {
-                                fos.close();
                             }
                         } catch (Throwable ignored) {
                         } finally {
@@ -1146,8 +1157,6 @@ public class QlPrintService extends PrintService {
                         }
                     }
                 }
-            } finally {
-                renderer.close();
             }
 
             byte[] stream = Rasterizer.encodePages(rendered, opts.copies, model, diecut, spec,

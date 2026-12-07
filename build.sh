@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/usr/bin/env bash
 # Builds the QL-Printer APK.
 # Requires: JDK 11+, Android build-tools (aapt2, d8, zipalign, apksigner), and android.jar.
 # Usage:    BT=/path/to/build-tools AJ=/path/to/android.jar ./build.sh
@@ -8,8 +8,8 @@ BT="${BT:?Set environment variable BT to Android build-tools directory (aapt2, d
 AJ="${AJ:?Set environment variable AJ to android.jar}"
 
 # Version (override via environment variables if needed):
-VERSION_CODE="${VERSION_CODE:-45}"
-VERSION_NAME="${VERSION_NAME:-3.3.1}"
+VERSION_CODE="${VERSION_CODE:-46}"
+VERSION_NAME="${VERSION_NAME:-3.3.2}"
 ARCHIVE_DIR="releases"
 
 cd "$(dirname "$0")"
