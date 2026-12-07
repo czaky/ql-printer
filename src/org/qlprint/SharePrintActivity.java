@@ -29,6 +29,7 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.webkit.MimeTypeMap;
+import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
@@ -112,6 +113,7 @@ public class SharePrintActivity extends Activity {
     private boolean psJobCompleted = false;
     private volatile int previewLabelIndex = 0;
     private final AtomicInteger previewSeq = new AtomicInteger(0);
+    private final AtomicInteger textRenderSeq = new AtomicInteger(0);
     private volatile boolean sensorPollInFlight = false;
     private volatile boolean printJobInFlight = false;
 
@@ -167,6 +169,25 @@ public class SharePrintActivity extends Activity {
 
         applyPendingPrintServiceJob();
         classifyIntent();
+        if (savedInstanceState != null) {
+            copies = Math.max(1, Math.min(99, savedInstanceState.getInt("copies", copies)));
+            optRotation = Math.max(0, Math.min(rotLabels.length - 1,
+                    savedInstanceState.getInt("opt_rotation", optRotation)));
+            optPrintScope = Math.max(0, Math.min(3, savedInstanceState.getInt("opt_print_scope", optPrintScope)));
+            userPickedScope = savedInstanceState.getBoolean("user_picked_scope", userPickedScope);
+            optCropMode = Math.max(0, Math.min(2, savedInstanceState.getInt("opt_crop_mode", optCropMode)));
+            optHalftone = Math.max(0, Math.min(2, savedInstanceState.getInt("opt_halftone", optHalftone)));
+            userChangedHalftone = savedInstanceState.getBoolean("user_changed_halftone", userChangedHalftone);
+            optCutMode = Math.max(0, Math.min(2, savedInstanceState.getInt("opt_cut_mode", optCutMode)));
+            optFitMode = Math.max(0, Math.min(3, savedInstanceState.getInt("opt_fit_mode", optFitMode)));
+            optThresholdPct = Math.max(10, Math.min(95, savedInstanceState.getInt("opt_threshold", optThresholdPct)));
+            optGammaX100 = Math.max(80, Math.min(240, savedInstanceState.getInt("opt_gamma", optGammaX100)));
+            optAutoCrop = savedInstanceState.getBoolean("opt_auto_crop", optAutoCrop);
+            optAutoLength = savedInstanceState.getBoolean("opt_auto_length", optAutoLength);
+            optSplitMulti = savedInstanceState.getBoolean("opt_split_multi", optSplitMulti);
+            boldFirstLine = savedInstanceState.getBoolean("bold_first_line", boldFirstLine);
+            previewLabelIndex = Math.max(0, savedInstanceState.getInt("preview_label_idx", previewLabelIndex));
+        }
         if (inputMode == MODE_TEXT && optHalftone == BrotherRaster.HALFTONE_AUTO) {
             optHalftone = BrotherRaster.HALFTONE_SHARP;
         }
@@ -178,6 +199,27 @@ public class SharePrintActivity extends Activity {
             refreshSensorAsync();
         }
         loadInputAsync();
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle out) {
+        super.onSaveInstanceState(out);
+        out.putInt("copies", copies);
+        out.putInt("opt_rotation", optRotation);
+        out.putInt("opt_print_scope", optPrintScope);
+        out.putBoolean("user_picked_scope", userPickedScope);
+        out.putInt("opt_crop_mode", optCropMode);
+        out.putInt("opt_halftone", optHalftone);
+        out.putBoolean("user_changed_halftone", userChangedHalftone);
+        out.putInt("opt_cut_mode", optCutMode);
+        out.putInt("opt_fit_mode", optFitMode);
+        out.putInt("opt_threshold", optThresholdPct);
+        out.putInt("opt_gamma", optGammaX100);
+        out.putBoolean("opt_auto_crop", optAutoCrop);
+        out.putBoolean("opt_auto_length", optAutoLength);
+        out.putBoolean("opt_split_multi", optSplitMulti);
+        out.putBoolean("bold_first_line", boldFirstLine);
+        out.putInt("preview_label_idx", previewLabelIndex);
     }
 
     @Override
@@ -1192,6 +1234,23 @@ public class SharePrintActivity extends Activity {
                 View.MeasureSpec.makeMeasureSpec(1600, View.MeasureSpec.EXACTLY));
         webView.layout(0, 0, webW, 1600);
         webView.setWebViewClient(new WebViewClient() {
+            private boolean isAllowedWebUrl(Uri u) {
+                if (u == null || u.getScheme() == null) return false;
+                String s = u.getScheme().toLowerCase(Locale.US);
+                return "https".equals(s) || "http".equals(s);
+            }
+
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                return request == null || !isAllowedWebUrl(request.getUrl());
+            }
+
+            @SuppressWarnings("deprecation")
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView view, String url) {
+                return url == null || !isAllowedWebUrl(Uri.parse(url));
+            }
+
             @Override
             public void onPageFinished(final WebView view, String url) {
                 uiHandler.postDelayed(new Runnable() {
@@ -1222,18 +1281,36 @@ public class SharePrintActivity extends Activity {
     }
 
     private void renderTextAndPreview() {
-        PrinterStore.PrinterEntry cur = selectedPrinter;
-        String model = cur != null ? cur.model : "QL-1110NWB";
-        boolean dieCut = cur != null && cur.effectiveIsDieCut();
-        int rollMm = cur != null ? cur.effectiveRollMm() : 62;
-        BrotherRaster.DieCutSpec spec = dieCut ? BrotherRaster.lookupDieCut(cur.effectiveDieCutId()) : null;
-        BrotherRaster.TargetGeometry geom = BrotherRaster.resolveGeometry(model, dieCut, spec, rollMm);
+        final PrinterStore.PrinterEntry cur = selectedPrinter;
+        final String model = cur != null ? cur.model : "QL-1110NWB";
+        final boolean dieCut = cur != null && cur.effectiveIsDieCut();
+        final int rollMm = cur != null ? cur.effectiveRollMm() : 62;
+        final BrotherRaster.DieCutSpec spec = dieCut ? BrotherRaster.lookupDieCut(cur.effectiveDieCutId()) : null;
+        final String txt = textEdit != null ? textEdit.getText().toString() : initialText;
+        final boolean bold = boldFirstLine;
+        final int seq = textRenderSeq.incrementAndGet();
 
-        String txt = textEdit != null ? textEdit.getText().toString() : initialText;
-        Bitmap bmp = Rasterizer.renderTextBitmap(txt, geom.printablePx, geom.fixedRows, boldFirstLine);
-        setSourceBitmap(bmp);
-        pageCount = 1;
-        rebuildPreviewAsync();
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                BrotherRaster.TargetGeometry geom = BrotherRaster.resolveGeometry(model, dieCut, spec, rollMm);
+                Bitmap bmp = Rasterizer.renderTextBitmap(txt, geom.printablePx, geom.fixedRows, bold);
+                if (seq != textRenderSeq.get() || !UiHelper.isActivityAlive(SharePrintActivity.this)) {
+                    bmp.recycle();
+                    return;
+                }
+                setSourceBitmap(bmp);
+                pageCount = 1;
+                runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (UiHelper.isActivityAlive(SharePrintActivity.this) && seq == textRenderSeq.get()) {
+                            rebuildPreviewAsync();
+                        }
+                    }
+                });
+            }
+        }).start();
     }
 
     private void setHalftoneProgrammatic(final int mode) {

@@ -124,8 +124,7 @@ public class PrintOptionsActivity extends Activity {
         super.onResume();
         if (previewPermBanner != null) {
             SharedPreferences p = getSharedPreferences("ql", MODE_PRIVATE);
-            previewPermBanner.setVisibility(
-                    UiHelper.needsPreviewPermissionBanner(this, p) ? View.VISIBLE : View.GONE);
+            UiHelper.refreshPreviewPermBanner(this, previewPermBanner, p, null);
         }
     }
 
@@ -134,8 +133,7 @@ public class PrintOptionsActivity extends Activity {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
         if (previewPermBanner != null) {
             SharedPreferences p = getSharedPreferences("ql", MODE_PRIVATE);
-            previewPermBanner.setVisibility(
-                    UiHelper.needsPreviewPermissionBanner(this, p) ? View.VISIBLE : View.GONE);
+            UiHelper.refreshPreviewPermBanner(this, previewPermBanner, p, null);
         }
     }
 
@@ -191,8 +189,7 @@ public class PrintOptionsActivity extends Activity {
 
         SharedPreferences p = getSharedPreferences("ql", MODE_PRIVATE);
         previewPermBanner = UiHelper.buildPreviewPermBanner(this);
-        previewPermBanner.setVisibility(
-                UiHelper.needsPreviewPermissionBanner(this, p) ? View.VISIBLE : View.GONE);
+        UiHelper.refreshPreviewPermBanner(this, previewPermBanner, p, null);
         optCard.addView(previewPermBanner);
 
         printScopeSpin = UiHelper.addLabeledSpinner(this, optCard,

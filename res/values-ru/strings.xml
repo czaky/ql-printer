@@ -332,4 +332,36 @@
     <string name="banner_popup_perm">Разрешите уведомления для баннера предпросмотра после «Печать» — иначе печать начнётся сразу.</string>
     <string name="notif_preview_title">Этикетка готова к просмотру</string>
     <string name="notif_preview_body">Нажмите: обрезка, Вся стр. или QR</string>
+
+    <!-- Настройка и разрешения -->
+    <string name="perm_dialog_title">Настройка и разрешения</string>
+    <string name="perm_summary_fmt">%1$d/%2$d активно</string>
+    <string name="perm_pill_ok">ВКЛ</string>
+    <string name="perm_pill_req">ОБЯЗАТ.</string>
+    <string name="perm_pill_opt">ОПЦИЯ</string>
+    <string name="perm_print_title">1. Служба печати Android</string>
+    <string name="perm_print_desc">Делает принтеры Brother QL доступными в меню «Печать» в Chrome, Gmail, PDF и других приложениях.</string>
+    <string name="perm_overlay_title">2. Поверх других приложений</string>
+    <string name="perm_overlay_desc">Мгновенно открывает окно предпросмотра и обрезки при нажатии «Печать» — без уведомлений.</string>
+    <string name="perm_restricted_tip">Android 13+: Если переключатель неактивен («Ограниченная настройка»), нажмите Шаг 1 → ⋮ в правом верхнем углу → «Разрешить ограниченные настройки», затем Шаг 2.</string>
+    <string name="btn_perm_step1_appinfo">1. О приложении (⋮)</string>
+    <string name="btn_perm_step2_overlay">2. Настройки наложения</string>
+    <string name="btn_perm_open_overlay">Настройки наложения</string>
+    <string name="perm_notif_title">3. Уведомления предпросмотра</string>
+    <string name="perm_notif_desc">Показывает баннер «Просмотр / Печать», если показ поверх других приложений выключен.</string>
+    <string name="btn_perm_allow_notif">Разрешить уведомления</string>
+    <string name="perm_notif_rationale">Разрешите уведомления, чтобы QL-Printer показывал баннер предпросмотра при печати из других приложений.</string>
+    <string name="btn_continue">Продолжить</string>
+    <string name="btn_done">Готово</string>
+    <string name="btn_setup_permissions">Настройка и разрешения</string>
+    <string name="btn_setup_overlay">Настроить быстрый просмотр</string>
+    <string name="btn_permissions_short">Права</string>
+    <string name="btn_perm_progress_fmt">⚙ Настройка и права (%1$d/%2$d)</string>
+    <string name="btn_perm_all_ok">✔ Разрешения (%1$d/%2$d)</string>
+    <string name="banner_overlay_active">✔ Мгновенный предпросмотр активен</string>
+    <string name="banner_overlay_recommended">Баннер активен. Включите «Поверх других приложений» для мгновенного окна предпросмотра.</string>
+    <string name="guide_card1_hdr">1. О прилож. → ⋮</string>
+    <string name="guide_card1_menu">Разрешить огр.</string>
+    <string name="guide_card2_hdr">2. Поверх других</string>
+    <string name="guide_card2_toggle">Включить ВКЛ</string>
 </resources>

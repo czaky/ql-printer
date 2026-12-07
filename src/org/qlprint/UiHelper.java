@@ -1,12 +1,19 @@
 package org.qlprint;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.Context;
+import android.content.DialogInterface;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.net.Uri;
 import android.net.wifi.WifiManager;
 import android.os.Build;
 import android.os.SystemClock;
+import android.provider.Settings;
 import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.Gravity;
@@ -125,6 +132,7 @@ public final class UiHelper {
 
         ImageView icon = new ImageView(c);
         icon.setImageResource(R.drawable.ic_printer);
+        icon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(dp(c, 32), dp(c, 32));
         ilp.rightMargin = dp(c, 12);
         row.addView(icon, ilp);
@@ -399,8 +407,9 @@ public final class UiHelper {
         row.addView(lbl, llp);
 
         TextView minus = chipButton(c, "\u2212", onMinus);
-        minus.setMinWidth(dp(c, 42));
-        minus.setMinHeight(dp(c, 38));
+        minus.setMinWidth(dp(c, 48));
+        minus.setMinHeight(dp(c, 48));
+        minus.setContentDescription(label + " \u2212");
         minus.setPadding(dp(c, 10), dp(c, 4), dp(c, 10), dp(c, 4));
         row.addView(minus);
 
@@ -413,8 +422,9 @@ public final class UiHelper {
         if (outValueView != null && outValueView.length > 0) outValueView[0] = val;
 
         TextView plus = chipButton(c, "+", onPlus);
-        plus.setMinWidth(dp(c, 42));
-        plus.setMinHeight(dp(c, 38));
+        plus.setMinWidth(dp(c, 48));
+        plus.setMinHeight(dp(c, 48));
+        plus.setContentDescription(label + " +");
         plus.setPadding(dp(c, 10), dp(c, 4), dp(c, 10), dp(c, 4));
         row.addView(plus);
 
@@ -431,7 +441,7 @@ public final class UiHelper {
         t.setGravity(Gravity.CENTER);
         t.setSingleLine(true);
         t.setEllipsize(TextUtils.TruncateAt.END);
-        t.setMinHeight(dp(c, 44));
+        t.setMinHeight(dp(c, 48));
         t.setPadding(dp(c, 10), dp(c, 8), dp(c, 10), dp(c, 8));
         t.setClickable(true);
         t.setOnClickListener(onClick);
@@ -590,10 +600,23 @@ public final class UiHelper {
         tlp.rightMargin = dp(c, 12);
         row.addView(textCol, tlp);
 
-        Switch sw = new Switch(c);
+        final Switch sw = new Switch(c);
         sw.setChecked(checked);
         sw.setOnCheckedChangeListener(listener);
         row.addView(sw);
+
+        TypedValue outVal = new TypedValue();
+        if (c.getTheme().resolveAttribute(android.R.attr.selectableItemBackground, outVal, true)) {
+            row.setBackgroundResource(outVal.resourceId);
+        }
+        row.setClickable(true);
+        row.setFocusable(true);
+        row.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                sw.toggle();
+            }
+        });
         return row;
     }
 
@@ -609,7 +632,7 @@ public final class UiHelper {
         int ph = dp(c, 12);
         int pv = dp(c, 10);
         et.setPadding(ph, pv, ph, pv);
-        et.setMinHeight(dp(c, 44));
+        et.setMinHeight(dp(c, 48));
         return et;
     }
 
@@ -780,19 +803,67 @@ public final class UiHelper {
         }
     }
 
-    /**
-     * Requests standard non-restricted Notification permission (POST_NOTIFICATIONS on Android 13+,
-     * or opens App Notification Settings if previously dismissed) so QL-Printer can display a
-     * 1-tap Heads-Up Preview banner after Print without triggering Android 15+ ECM restrictions.
-     */
-    public static void openPreviewPermissionSetup(Activity act) {
+    /** Opens Android App Info for QL-Printer (needed on Android 13+ for ⋮ -> Allow restricted settings). */
+    public static void openAppInfoSettings(Activity act) {
         if (act == null) return;
-        android.content.SharedPreferences p = act.getSharedPreferences("ql", Context.MODE_PRIVATE);
+        try {
+            Intent ai = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    Uri.fromParts("package", act.getPackageName(), null));
+            act.startActivity(ai);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** Opens Android "Display over other apps" settings for QL-Printer (with safe fallbacks). */
+    public static void openOverlayPermissionSettings(Activity act) {
+        if (act == null) return;
+        if (Build.VERSION.SDK_INT >= 23) {
+            try {
+                Intent oi = new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                        Uri.fromParts("package", act.getPackageName(), null));
+                act.startActivity(oi);
+                return;
+            } catch (Throwable ignored) {
+            }
+            try {
+                act.startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION));
+                return;
+            } catch (Throwable ignored) {
+            }
+        }
+        openAppInfoSettings(act);
+    }
+
+    /**
+     * Requests Notification permission (POST_NOTIFICATIONS on Android 13+ following the 3-state
+     * rationale / permanent-denial flow, or App Notification Settings if disabled in system settings).
+     */
+    public static void openPreviewPermissionSetup(final Activity act) {
+        if (act == null) return;
+        final SharedPreferences p = act.getSharedPreferences("ql", Context.MODE_PRIVATE);
         if (Build.VERSION.SDK_INT >= 33
                 && act.checkSelfPermission("android.permission.POST_NOTIFICATIONS")
-                != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                != PackageManager.PERMISSION_GRANTED) {
             boolean askedBefore = p.getBoolean("asked_notif_perm", false);
-            if (!askedBefore || act.shouldShowRequestPermissionRationale("android.permission.POST_NOTIFICATIONS")) {
+            if (act.shouldShowRequestPermissionRationale("android.permission.POST_NOTIFICATIONS")) {
+                new AlertDialog.Builder(act)
+                        .setTitle(act.getString(R.string.perm_notif_title))
+                        .setMessage(act.getString(R.string.perm_notif_rationale))
+                        .setPositiveButton(act.getString(R.string.btn_continue), new DialogInterface.OnClickListener() {
+                            @Override
+                            public void onClick(DialogInterface d, int w) {
+                                p.edit().putBoolean("asked_notif_perm", true).apply();
+                                try {
+                                    act.requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 101);
+                                } catch (Throwable ignored) {
+                                }
+                            }
+                        })
+                        .setNegativeButton(act.getString(R.string.btn_cancel), null)
+                        .show();
+                return;
+            }
+            if (!askedBefore) {
                 p.edit().putBoolean("asked_notif_perm", true).apply();
                 try {
                     act.requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 101);
@@ -803,46 +874,85 @@ public final class UiHelper {
         }
         if (Build.VERSION.SDK_INT >= 26) {
             try {
-                android.content.Intent ni = new android.content.Intent(
-                        android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS);
-                ni.putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, act.getPackageName());
+                Intent ni = new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS);
+                ni.putExtra(Settings.EXTRA_APP_PACKAGE, act.getPackageName());
                 act.startActivity(ni);
                 return;
             } catch (Throwable ignored) {
             }
         }
-        try {
-            android.content.Intent ai = new android.content.Intent(
-                    android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                    android.net.Uri.parse("package:" + act.getPackageName()));
-            act.startActivity(ai);
-        } catch (Throwable ignored) {
-        }
+        openAppInfoSettings(act);
+    }
+
+    /** Dynamically counts how many of the 3 core setup items (Print Service, Overlay, Notifications) are enabled. */
+    public static int countGrantedSetupItems(Context c) {
+        if (c == null) return 0;
+        int n = 0;
+        if (QlPrintService.isServiceEnabled(c)) n++;
+        if (QlPrintService.canOverlayPopup(c)) n++;
+        if (QlPrintService.canPostNotifications(c)) n++;
+        return n;
     }
 
     /** Returns true when Preview before printing needs notification/overlay permission on Android 10+. */
-    public static boolean needsPreviewPermissionBanner(Context c, android.content.SharedPreferences p) {
+    public static boolean needsPreviewPermissionBanner(Context c, SharedPreferences p) {
         return Build.VERSION.SDK_INT >= 29
                 && PrinterStore.readPreviewPrintService(p)
                 && !QlPrintService.canOverlayPopup(c)
                 && !QlPrintService.canPostNotifications(c);
     }
 
-    /** Compact info panel + 1-tap "Allow pop-up preview" button shown when overlay permission is off. */
-    public static LinearLayout buildPreviewPermBanner(final Activity act) {
+    /** Compact status panel under "Preview before printing" that updates dynamically for all 3 permission states. */
+    public static LinearLayout buildPreviewPermBanner(Activity act) {
         LinearLayout panel = subPanel(act);
-        TextView msg = bodyText(act, act.getString(R.string.banner_popup_perm), true);
+        refreshPreviewPermBanner(act, panel, act.getSharedPreferences("ql", Context.MODE_PRIVATE), null);
+        return panel;
+    }
+
+    /** Refreshes the inline preview permission banner with live overlay/notification status and checklist launcher. */
+    public static void refreshPreviewPermBanner(final Activity act, LinearLayout panel,
+                                                SharedPreferences p, final Runnable openChecklist) {
+        if (act == null || panel == null) return;
+        if (Build.VERSION.SDK_INT < 23 || !PrinterStore.readPreviewPrintService(p)) {
+            panel.setVisibility(View.GONE);
+            return;
+        }
+        panel.setVisibility(View.VISIBLE);
+        panel.removeAllViews();
+
+        boolean overlayOk = QlPrintService.canOverlayPopup(act);
+        boolean notifOk = QlPrintService.canPostNotifications(act);
+        View.OnClickListener openClick = new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                if (openChecklist != null) openChecklist.run();
+                else openPreviewPermissionSetup(act);
+            }
+        };
+
+        if (overlayOk) {
+            TextView okTv = bodyText(act, act.getString(R.string.banner_overlay_active), false);
+            okTv.setTextSize(12);
+            okTv.setTypeface(null, Typeface.BOLD);
+            okTv.setTextColor(color(act, R.color.status_ok_fg));
+            TextView chkBtn = chipButton(act, act.getString(R.string.btn_permissions_short), openClick);
+            chkBtn.setTextSize(11);
+            chkBtn.setMinHeight(dp(act, 32));
+            chkBtn.setPadding(dp(act, 10), dp(act, 4), dp(act, 10), dp(act, 4));
+            panel.addView(headerWithAction(act, okTv, chkBtn));
+            return;
+        }
+
+        TextView msg = bodyText(act,
+                act.getString(notifOk ? R.string.banner_overlay_recommended : R.string.banner_popup_perm),
+                true);
         msg.setTextSize(12);
         msg.setPadding(0, 0, 0, dp(act, 8));
         panel.addView(msg);
-        TextView btn = chipButton(act, act.getString(R.string.btn_allow_popup), new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                openPreviewPermissionSetup(act);
-            }
-        });
+        TextView btn = chipButton(act,
+                act.getString(notifOk ? R.string.btn_setup_overlay : R.string.btn_setup_permissions),
+                openClick);
         panel.addView(btn, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        return panel;
     }
 }

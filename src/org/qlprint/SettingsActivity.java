@@ -12,6 +12,7 @@ import android.graphics.Paint;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -130,6 +131,8 @@ public class SettingsActivity extends Activity {
     private boolean suppressAdvWatchers = false;
     private TextView diagLogOut;
     private LinearLayout previewPermBanner;
+    private TextView permStatusBtn;
+    private Runnable activePermDialogRefresh = null;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -138,22 +141,35 @@ public class SettingsActivity extends Activity {
         CrashLog.install(this);
         Rasterizer.initLabelNet(this);
 
-        if (getIntent() != null && getIntent().hasExtra("printer_id")) {
+        if (savedInstanceState != null) {
+            selectedPrinterId = savedInstanceState.getString("selected_printer_id", selectedPrinterId);
+            advancedExpanded = savedInstanceState.getBoolean("advanced_expanded", false);
+        } else if (getIntent() != null && getIntent().hasExtra("printer_id")) {
             selectedPrinterId = getIntent().getStringExtra("printer_id");
         }
         setContentView(buildUi());
+        if (advancedExpanded && advancedContent != null && advToggleChip != null) {
+            advancedContent.setVisibility(View.VISIBLE);
+            advToggleChip.setText("\u25B4");
+        }
         scanning = true;
         refreshAllUi();
         runMdnsAndRefreshStatus(false);
     }
 
     @Override
+    protected void onSaveInstanceState(Bundle outState) {
+        super.onSaveInstanceState(outState);
+        if (selectedPrinterId != null) {
+            outState.putString("selected_printer_id", selectedPrinterId);
+        }
+        outState.putBoolean("advanced_expanded", advancedExpanded);
+    }
+
+    @Override
     protected void onResume() {
         super.onResume();
-        if (previewPermBanner != null) {
-            previewPermBanner.setVisibility(
-                    UiHelper.needsPreviewPermissionBanner(this, prefs) ? View.VISIBLE : View.GONE);
-        }
+        refreshPermissionUi();
         refreshAllUi();
         PrinterStore.PrinterEntry cur = activePrinter();
         if (!scanning && (cur == null || !cur.online)) {
@@ -166,9 +182,26 @@ public class SettingsActivity extends Activity {
     @Override
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        refreshPermissionUi();
+    }
+
+    private void refreshPermissionUi() {
         if (previewPermBanner != null) {
-            previewPermBanner.setVisibility(
-                    UiHelper.needsPreviewPermissionBanner(this, prefs) ? View.VISIBLE : View.GONE);
+            UiHelper.refreshPreviewPermBanner(this, previewPermBanner, prefs, new Runnable() {
+                @Override
+                public void run() {
+                    showPermissionsDialog();
+                }
+            });
+        }
+        if (permStatusBtn != null) {
+            int granted = UiHelper.countGrantedSetupItems(this);
+            permStatusBtn.setText(granted >= 3
+                    ? getString(R.string.btn_perm_all_ok, granted, 3)
+                    : getString(R.string.btn_perm_progress_fmt, granted, 3));
+        }
+        if (activePermDialogRefresh != null) {
+            activePermDialogRefresh.run();
         }
     }
 
@@ -218,6 +251,16 @@ public class SettingsActivity extends Activity {
                         openAndroidPrintSettings();
                     }
                 }), enableLp);
+        LinearLayout.LayoutParams permObLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        permObLp.topMargin = UiHelper.dp(this, 8);
+        onboardingCard.addView(UiHelper.chipButton(this, getString(R.string.btn_setup_permissions),
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        showPermissionsDialog();
+                    }
+                }), permObLp);
         root.addView(onboardingCard);
 
         // ---- 2. Dedicated Printer Status & Diagnostics Card ----
@@ -276,6 +319,18 @@ public class SettingsActivity extends Activity {
         statusCard.addView(UiHelper.kvRow(this, getString(R.string.kv_ports), stPorts));
         statusCard.addView(UiHelper.kvRow(this, getString(R.string.kv_firmware), stFirmware));
         statusCard.addView(UiHelper.kvRow(this, getString(R.string.kv_android_service), stServiceCheck));
+
+        permStatusBtn = UiHelper.chipButton(this, getString(R.string.btn_setup_permissions),
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        showPermissionsDialog();
+                    }
+                });
+        LinearLayout.LayoutParams permBtnLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        permBtnLp.topMargin = UiHelper.dp(this, 8);
+        statusCard.addView(permStatusBtn, permBtnLp);
 
         // Quick Actions Row (responsive: horizontal on normal fonts, stacked full-width on large fonts)
         TextView btnRefresh = UiHelper.chipButton(this, getString(R.string.btn_refresh), new View.OnClickListener() {
@@ -378,17 +433,20 @@ public class SettingsActivity extends Activity {
                     @Override
                     public void onCheckedChanged(CompoundButton b, boolean checked) {
                         prefs.edit().putBoolean("preview_print_service", checked).apply();
-                        if (previewPermBanner != null) {
-                            previewPermBanner.setVisibility(
-                                    UiHelper.needsPreviewPermissionBanner(SettingsActivity.this, prefs)
-                                            ? View.VISIBLE : View.GONE);
+                        refreshPermissionUi();
+                        if (checked && !QlPrintService.canOverlayPopup(SettingsActivity.this)) {
+                            showPermissionsDialog();
                         }
                     }
                 }));
 
         previewPermBanner = UiHelper.buildPreviewPermBanner(this);
-        previewPermBanner.setVisibility(
-                UiHelper.needsPreviewPermissionBanner(this, prefs) ? View.VISIBLE : View.GONE);
+        UiHelper.refreshPreviewPermBanner(this, previewPermBanner, prefs, new Runnable() {
+            @Override
+            public void run() {
+                showPermissionsDialog();
+            }
+        });
         defCard.addView(previewPermBanner);
 
         defCard.addView(UiHelper.switchRow(this, getString(R.string.sw_auto_crop),
@@ -777,6 +835,7 @@ public class SettingsActivity extends Activity {
 
     private void refreshAllUi() {
         onboardingCard.setVisibility(isServiceEnabled() ? View.GONE : View.VISIBLE);
+        refreshPermissionUi();
         refreshStatusCard();
         refreshPrintersList();
     }
@@ -1306,6 +1365,175 @@ public class SettingsActivity extends Activity {
         } catch (Exception e) {
             Toast.makeText(this, getString(R.string.fb_settings_error, e.getMessage()),
                     Toast.LENGTH_LONG).show();
+        }
+    }
+
+    /**
+     * Interactive, live-refreshing Setup & Permissions Checklist dialog covering:
+     *   1. Android Print Service
+     *   2. Display Over Other Apps (with pure-Canvas annotated mini-screen visual guide
+     *      for Android 13+ "Restricted setting" unlock + overlay toggle)
+     *   3. Preview Notifications fallback
+     */
+    private void showPermissionsDialog() {
+        ScrollView sv = new ScrollView(this);
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        int pad = UiHelper.dp(this, 16);
+        root.setPadding(pad, UiHelper.dp(this, 10), pad, UiHelper.dp(this, 6));
+
+        final TextView summaryPill = UiHelper.pill(this, "", R.drawable.bg_pill_info, R.color.status_info_fg);
+        LinearLayout.LayoutParams sumLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        sumLp.bottomMargin = UiHelper.dp(this, 10);
+        root.addView(summaryPill, sumLp);
+
+        // ---- 1. Android Print Service ----
+        LinearLayout p1 = UiHelper.subPanel(this);
+        TextView t1 = UiHelper.bodyText(this, getString(R.string.perm_print_title), false);
+        t1.setTypeface(null, Typeface.BOLD);
+        final TextView pill1 = UiHelper.pill(this, "", R.drawable.bg_pill_warn, R.color.status_warn_fg);
+        p1.addView(UiHelper.headerWithAction(this, t1, pill1));
+        TextView d1 = UiHelper.bodyText(this, getString(R.string.perm_print_desc), true);
+        d1.setTextSize(12);
+        d1.setPadding(0, UiHelper.dp(this, 4), 0, UiHelper.dp(this, 8));
+        p1.addView(d1);
+        final TextView btn1 = UiHelper.chipButton(this, getString(R.string.btn_open_print_settings),
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        openAndroidPrintSettings();
+                    }
+                });
+        p1.addView(btn1, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        root.addView(p1);
+
+        // ---- 2. Display Over Other Apps (+ Visual Mini-Screen Walkthrough) ----
+        LinearLayout p2 = UiHelper.subPanel(this);
+        TextView t2 = UiHelper.bodyText(this, getString(R.string.perm_overlay_title), false);
+        t2.setTypeface(null, Typeface.BOLD);
+        final TextView pill2 = UiHelper.pill(this, "", R.drawable.bg_pill_info, R.color.status_info_fg);
+        p2.addView(UiHelper.headerWithAction(this, t2, pill2));
+        TextView d2 = UiHelper.bodyText(this, getString(R.string.perm_overlay_desc), true);
+        d2.setTextSize(12);
+        d2.setPadding(0, UiHelper.dp(this, 4), 0, UiHelper.dp(this, 8));
+        p2.addView(d2);
+
+        final PermissionGuideView guideView = new PermissionGuideView(this);
+        LinearLayout.LayoutParams gvLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        gvLp.bottomMargin = UiHelper.dp(this, 8);
+        p2.addView(guideView, gvLp);
+
+        final TextView restrictedTip = UiHelper.bodyText(this, getString(R.string.perm_restricted_tip), true);
+        restrictedTip.setTextSize(11.5f);
+        restrictedTip.setPadding(0, 0, 0, UiHelper.dp(this, 8));
+        p2.addView(restrictedTip);
+
+        final TextView btnAppInfo = UiHelper.chipButton(this, getString(R.string.btn_perm_step1_appinfo),
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        UiHelper.openAppInfoSettings(SettingsActivity.this);
+                    }
+                });
+        LinearLayout.LayoutParams s1Lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        s1Lp.bottomMargin = UiHelper.dp(this, 6);
+        p2.addView(btnAppInfo, s1Lp);
+
+        final TextView btnOverlay = UiHelper.primaryButton(this, getString(R.string.btn_perm_step2_overlay),
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        UiHelper.openOverlayPermissionSettings(SettingsActivity.this);
+                    }
+                });
+        p2.addView(btnOverlay, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        root.addView(p2);
+
+        // ---- 3. Preview Notifications ----
+        LinearLayout p3 = UiHelper.subPanel(this);
+        TextView t3 = UiHelper.bodyText(this, getString(R.string.perm_notif_title), false);
+        t3.setTypeface(null, Typeface.BOLD);
+        final TextView pill3 = UiHelper.pill(this, "", R.drawable.bg_pill_info, R.color.status_info_fg);
+        p3.addView(UiHelper.headerWithAction(this, t3, pill3));
+        TextView d3 = UiHelper.bodyText(this, getString(R.string.perm_notif_desc), true);
+        d3.setTextSize(12);
+        d3.setPadding(0, UiHelper.dp(this, 4), 0, UiHelper.dp(this, 8));
+        p3.addView(d3);
+        final TextView btn3 = UiHelper.chipButton(this, getString(R.string.btn_perm_allow_notif),
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        UiHelper.openPreviewPermissionSetup(SettingsActivity.this);
+                    }
+                });
+        p3.addView(btn3, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        root.addView(p3);
+
+        sv.addView(root);
+
+        final Runnable refreshDialog = new Runnable() {
+            @Override
+            public void run() {
+                boolean svcOk = isServiceEnabled();
+                boolean ovlOk = QlPrintService.canOverlayPopup(SettingsActivity.this);
+                boolean ntfOk = QlPrintService.canPostNotifications(SettingsActivity.this);
+                int count = (svcOk ? 1 : 0) + (ovlOk ? 1 : 0) + (ntfOk ? 1 : 0);
+
+                summaryPill.setText(getString(R.string.perm_summary_fmt, count, 3));
+                summaryPill.setBackgroundResource(count == 3 ? R.drawable.bg_pill_ok : R.drawable.bg_pill_info);
+                summaryPill.setTextColor(UiHelper.color(SettingsActivity.this,
+                        count == 3 ? R.color.status_ok_fg : R.color.status_info_fg));
+
+                applyPermPill(pill1, svcOk, true);
+                applyPermPill(pill2, ovlOk, false);
+                applyPermPill(pill3, ntfOk, false);
+
+                boolean showRestricted = Build.VERSION.SDK_INT >= 33 && !ovlOk;
+                guideView.setState(showRestricted, ovlOk);
+                restrictedTip.setVisibility(showRestricted ? View.VISIBLE : View.GONE);
+                btnAppInfo.setVisibility(showRestricted ? View.VISIBLE : View.GONE);
+                btnOverlay.setText(getString(showRestricted
+                        ? R.string.btn_perm_step2_overlay : R.string.btn_perm_open_overlay));
+            }
+        };
+        refreshDialog.run();
+        activePermDialogRefresh = refreshDialog;
+
+        AlertDialog dlg = new AlertDialog.Builder(this)
+                .setTitle(getString(R.string.perm_dialog_title))
+                .setView(sv)
+                .setPositiveButton(getString(R.string.btn_done), null)
+                .create();
+        dlg.setOnDismissListener(new DialogInterface.OnDismissListener() {
+            @Override
+            public void onDismiss(DialogInterface dialog) {
+                if (activePermDialogRefresh == refreshDialog) {
+                    activePermDialogRefresh = null;
+                }
+            }
+        });
+        dlg.show();
+    }
+
+    private void applyPermPill(TextView pill, boolean granted, boolean required) {
+        if (granted) {
+            pill.setText("\u2714 " + getString(R.string.perm_pill_ok));
+            pill.setBackgroundResource(R.drawable.bg_pill_ok);
+            pill.setTextColor(UiHelper.color(this, R.color.status_ok_fg));
+        } else if (required) {
+            pill.setText(getString(R.string.perm_pill_req));
+            pill.setBackgroundResource(R.drawable.bg_pill_warn);
+            pill.setTextColor(UiHelper.color(this, R.color.status_warn_fg));
+        } else {
+            pill.setText(getString(R.string.perm_pill_opt));
+            pill.setBackgroundResource(R.drawable.bg_pill_info);
+            pill.setTextColor(UiHelper.color(this, R.color.status_info_fg));
         }
     }
 

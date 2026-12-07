@@ -332,4 +332,36 @@
     <string name="banner_popup_perm">Erlauben Sie Benachrichtigungen für das 1-Tipp-Vorschau-Banner nach „Drucken“ — sonst wird direkt gedruckt.</string>
     <string name="notif_preview_title">Etikett bereit zur Vorschau</string>
     <string name="notif_preview_body">Tippen für Zuschnitt, Ganze Seite oder QR</string>
+
+    <!-- Einrichtung & Berechtigungen -->
+    <string name="perm_dialog_title">Einrichtung &amp; Berechtigungen</string>
+    <string name="perm_summary_fmt">%1$d/%2$d aktiv</string>
+    <string name="perm_pill_ok">AKTIV</string>
+    <string name="perm_pill_req">ERFORDERL.</string>
+    <string name="perm_pill_opt">OPTIONAL</string>
+    <string name="perm_print_title">1. Android-Druckdienst</string>
+    <string name="perm_print_desc">Zeigt Brother-QL-Drucker im Druckdialog von Chrome, Gmail, PDF-Readern und anderen Apps an.</string>
+    <string name="perm_overlay_title">2. Über anderen Apps anzeigen</string>
+    <string name="perm_overlay_desc">Öffnet Vorschau &amp; Zuschnitt direkt beim Tippen auf Drucken — ganz ohne Benachrichtigung.</string>
+    <string name="perm_restricted_tip">Android 13+ Hinweis: Ist der Schalter ausgegraut („Eingeschränkte Einstellung“), Schritt 1 tippen → oben rechts ⋮ → „Eingeschränkte Einstellungen zulassen“, dann Schritt 2.</string>
+    <string name="btn_perm_step1_appinfo">1. App-Info öffnen (⋮)</string>
+    <string name="btn_perm_step2_overlay">2. Overlay-Einstellung</string>
+    <string name="btn_perm_open_overlay">Overlay-Einstellung</string>
+    <string name="perm_notif_title">3. Vorschau-Benachrichtigungen</string>
+    <string name="perm_notif_desc">Zeigt ein 1-Tipp-Banner für Vorschau / Drucken, falls „Über anderen Apps“ deaktiviert ist.</string>
+    <string name="btn_perm_allow_notif">Benachrichtig. erlauben</string>
+    <string name="perm_notif_rationale">Erlauben Sie Benachrichtigungen, damit QL-Printer beim Drucken aus anderen Apps ein Vorschau-Banner zeigen kann.</string>
+    <string name="btn_continue">Weiter</string>
+    <string name="btn_done">Fertig</string>
+    <string name="btn_setup_permissions">Einrichtung &amp; Rechte</string>
+    <string name="btn_setup_overlay">Sofort-Pop-up einrichten</string>
+    <string name="btn_permissions_short">Rechte</string>
+    <string name="btn_perm_progress_fmt">⚙ Einrichtung &amp; Rechte (%1$d/%2$d)</string>
+    <string name="btn_perm_all_ok">✔ Berechtigungen (%1$d/%2$d)</string>
+    <string name="banner_overlay_active">✔ Sofort-Pop-up-Vorschau aktiv</string>
+    <string name="banner_overlay_recommended">Benachrichtigung aktiv. Aktivieren Sie „Über anderen Apps“ für eine sofortige Pop-up-Vorschau.</string>
+    <string name="guide_card1_hdr">1. App-Info → ⋮</string>
+    <string name="guide_card1_menu">Eingeschränkt zul.</string>
+    <string name="guide_card2_hdr">2. Über anderen Apps</string>
+    <string name="guide_card2_toggle">Schalter AN</string>
 </resources>

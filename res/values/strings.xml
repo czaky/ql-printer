@@ -332,4 +332,36 @@
     <string name="banner_popup_perm">Allow Notifications so QL-Printer can show a 1-tap Preview banner when you tap Print — otherwise jobs print directly.</string>
     <string name="notif_preview_title">Label ready to preview</string>
     <string name="notif_preview_body">Tap to preview crop, Full Page, or QR</string>
+
+    <!-- Setup & Permissions Checklist Dialog -->
+    <string name="perm_dialog_title">Setup &amp; Permissions</string>
+    <string name="perm_summary_fmt">%1$d/%2$d enabled</string>
+    <string name="perm_pill_ok">ENABLED</string>
+    <string name="perm_pill_req">REQUIRED</string>
+    <string name="perm_pill_opt">OPTIONAL</string>
+    <string name="perm_print_title">1. Android Print Service</string>
+    <string name="perm_print_desc">Makes Brother QL printers available in Print across Chrome, Gmail, PDF viewers, and other apps.</string>
+    <string name="perm_overlay_title">2. Display Over Other Apps</string>
+    <string name="perm_overlay_desc">Opens the label preview &amp; crop sheet instantly when you tap Print — zero notification tap needed.</string>
+    <string name="perm_restricted_tip">Android 13+ tip: If the switch is greyed out (\"Restricted setting\"), tap Step 1 → tap ⋮ in the top-right corner → tap \"Allow restricted settings\", then tap Step 2.</string>
+    <string name="btn_perm_step1_appinfo">1. Open App Info (⋮)</string>
+    <string name="btn_perm_step2_overlay">2. Open Overlay Settings</string>
+    <string name="btn_perm_open_overlay">Open Overlay Settings</string>
+    <string name="perm_notif_title">3. Preview Notifications</string>
+    <string name="perm_notif_desc">Shows a 1-tap Preview / Print banner if Display over other apps is turned off.</string>
+    <string name="btn_perm_allow_notif">Allow Notifications</string>
+    <string name="perm_notif_rationale">Allow notifications so QL-Printer can post a 1-tap Preview banner when you print from other apps.</string>
+    <string name="btn_continue">Continue</string>
+    <string name="btn_done">Done</string>
+    <string name="btn_setup_permissions">Setup &amp; Permissions</string>
+    <string name="btn_setup_overlay">Setup Instant Pop-Up</string>
+    <string name="btn_permissions_short">Permissions</string>
+    <string name="btn_perm_progress_fmt">⚙ Setup &amp; Permissions (%1$d/%2$d)</string>
+    <string name="btn_perm_all_ok">✔ Permissions (%1$d/%2$d)</string>
+    <string name="banner_overlay_active">✔ Instant pop-up preview active</string>
+    <string name="banner_overlay_recommended">Notification banner active. Enable \"Display over other apps\" for instant zero-tap pop-up preview.</string>
+    <string name="guide_card1_hdr">1. App info → ⋮</string>
+    <string name="guide_card1_menu">Allow restricted</string>
+    <string name="guide_card2_hdr">2. Display over apps</string>
+    <string name="guide_card2_toggle">Allow ON</string>
 </resources>
