@@ -282,6 +282,47 @@ public class TestRotate {
         check("warpPerspectiveLuminance rectifies 3D trapezoid barcode back to hasBarcode1D == true",
                 BrotherRaster.hasBarcode1D(rectified, flatW, flatH, 0, 0, flatW - 1, flatH - 1));
 
+        // 9x9 Curved-cylinder backward mesh dewarper: bow a 1D barcode onto a cylindrical poly-mailer & rectify
+        int cylW = 480, cylH = 360;
+        int[] curvedLum = new int[cylW * cylH];
+        int[] curvedArgb = new int[cylW * cylH];
+        java.util.Arrays.fill(curvedLum, 220);
+        java.util.Arrays.fill(curvedArgb, 0xFFDCDCDC);
+        double cylCx = 240.0, cylCy = 180.0;
+        double arcAmp = 34.0; // strong vertical cylinder bow across the barcode bars
+        for (int cy = 0; cy < cylH; cy++) {
+            for (int cx = 0; cx < cylW; cx++) {
+                double uc = (cx - cylCx) / flatW; // [-0.5..+0.5]
+                double lyFlat = (cy - cylCy) - arcAmp * (1.0 - 4.0 * uc * uc);
+                double vc = lyFlat / flatH;
+                if (uc >= -0.5 && uc <= 0.5 && vc >= -0.5 && vc <= 0.5) {
+                    int fx = Math.max(0, Math.min(flatW - 1, (int) Math.round((uc + 0.5) * (flatW - 1))));
+                    int fy = Math.max(0, Math.min(flatH - 1, (int) Math.round((vc + 0.5) * (flatH - 1))));
+                    int v = flatBc[fy * flatW + fx];
+                    curvedLum[cy * cylW + cx] = v;
+                    curvedArgb[cy * cylW + cx] = 0xFF000000 | (v << 16) | (v << 8) | v;
+                }
+            }
+        }
+        float[] cylMesh = new float[9 * 9 * 2];
+        for (int gy = 0; gy < 9; gy++) {
+            double vc = gy / 8.0 - 0.5;
+            for (int gx = 0; gx < 9; gx++) {
+                double uc = gx / 8.0 - 0.5;
+                int idx = (gy * 9 + gx) * 2;
+                cylMesh[idx] = (float) (cylCx + uc * flatW);
+                cylMesh[idx + 1] = (float) (cylCy + vc * flatH + arcAmp * (1.0 - 4.0 * uc * uc));
+            }
+        }
+        int[] meshRectLum = BrotherRaster.warpMeshLuminance(curvedLum, cylW, cylH, cylMesh, flatW, flatH);
+        check("warpMeshLuminance rectifies curved-cylinder 1D barcode back to hasBarcode1D == true",
+                BrotherRaster.hasBarcode1D(meshRectLum, flatW, flatH, 0, 0, flatW - 1, flatH - 1));
+        int[] meshRectArgb = BrotherRaster.warpMeshArgb(curvedArgb, cylW, cylH, cylMesh, flatW, flatH);
+        int[] argbLum = new int[flatW * flatH];
+        for (int i = 0; i < argbLum.length; i++) argbLum[i] = meshRectArgb[i] & 0xFF;
+        check("warpMeshArgb rectifies curved-cylinder 1D barcode back to hasBarcode1D == true",
+                BrotherRaster.hasBarcode1D(argbLum, flatW, flatH, 0, 0, flatW - 1, flatH - 1));
+
         System.out.println(fails == 0 ? "TestRotate: ALL PASSED" : fails + " FAILURES");
         if (fails > 0) System.exit(1);
     }

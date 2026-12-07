@@ -85,9 +85,9 @@ public class TestLabelNet {
     public static void main(String[] args) throws Exception {
         Random rnd = new Random(12345L);
 
-        // 1. Model file size & INT8 load check (QLN6: ~3.1 MiB, 1.5..10 MB)
+        // 1. Model file size & INT8 load check (QLN7: ~5.0-5.5 MB, 1.5..10 MB)
         File modelFile = new File("res/raw/ql_label_net.bin");
-        check("Embedded QLN6 Flat-NHWC Mixed INT8-H model exists & 1.5..10 MB (" + modelFile.length() + " bytes)",
+        check("Embedded QLN7 Flat-NHWC Mixed INT8-H model exists & 1.5..10 MB (" + modelFile.length() + " bytes)",
                 modelFile.exists() && modelFile.length() > 1500000 && modelFile.length() < 10000000);
         QlLabelNet net;
         try (FileInputStream fis = new FileInputStream(modelFile)) {
@@ -283,7 +283,7 @@ public class TestLabelNet {
                         d.x0, d.y0, d.x1, d.y1, Arrays.toString(snap), d.confidence, d.rot90Prob, d.angleDeg, ms);
             }
             check("Live Amazon Page 1: QlLabelNet + edge snap matches exact UPS box & rot90=true", okP1);
-            check("QlLabelNet QLN6 inference latency < 1000 ms (" + String.format(Locale.US, "%.1f ms", ms) + ")", ms < 1000.0);
+            check("QlLabelNet QLN7 inference latency < 1000 ms (" + String.format(Locale.US, "%.1f ms", ms) + ")", ms < 1000.0);
         }
 
         File realP2 = new File("/home/a/.gemini/antigravity-cli/brain/2007aba7-b04e-4056-a71f-ee7f4d01e622/scratch/amazon_page2_preview.png");
@@ -598,6 +598,36 @@ public class TestLabelNet {
             okHomog = BrotherRaster.hasBarcode1D(rectBc, hw, hh, 0, 0, hw - 1, hh - 1);
         }
         check("QLN6 solveHomography3x3 + warpPerspectiveLuminance rectifies trapezoid 1D barcode", okHomog);
+
+        // 20. QLN7 9x9 Curved-Cylinder Backward Mesh Dewarper: curved 1D barcode -> hasBarcode1D == true
+        int cylW = 480, cylH = 360;
+        int[] curvedBc = new int[cylW * cylH];
+        Arrays.fill(curvedBc, 220);
+        double cylCx = 240.0, cylCy = 180.0, arcAmp = 34.0;
+        for (int cy = 0; cy < cylH; cy++) {
+            for (int cx = 0; cx < cylW; cx++) {
+                double uc = (cx - cylCx) / hw;
+                double vc = ((cy - cylCy) - arcAmp * (1.0 - 4.0 * uc * uc)) / hh;
+                if (uc >= -0.5 && uc <= 0.5 && vc >= -0.5 && vc <= 0.5) {
+                    int fx = Math.max(0, Math.min(hw - 1, (int) Math.round((uc + 0.5) * (hw - 1))));
+                    int fy = Math.max(0, Math.min(hh - 1, (int) Math.round((vc + 0.5) * (hh - 1))));
+                    curvedBc[cy * cylW + cx] = flatBc[fy * hw + fx];
+                }
+            }
+        }
+        float[] cylMesh = new float[9 * 9 * 2];
+        for (int gy = 0; gy < 9; gy++) {
+            double vc = gy / 8.0 - 0.5;
+            for (int gx = 0; gx < 9; gx++) {
+                double uc = gx / 8.0 - 0.5;
+                int idx = (gy * 9 + gx) * 2;
+                cylMesh[idx] = (float) (cylCx + uc * hw);
+                cylMesh[idx + 1] = (float) (cylCy + vc * hh + arcAmp * (1.0 - 4.0 * uc * uc));
+            }
+        }
+        int[] meshRect = BrotherRaster.warpMeshLuminance(curvedBc, cylW, cylH, cylMesh, hw, hh);
+        check("QLN7 warpMeshLuminance rectifies curved-cylinder 1D barcode back to hasBarcode1D == true",
+                BrotherRaster.hasBarcode1D(meshRect, hw, hh, 0, 0, hw - 1, hh - 1));
 
         System.out.println(fails == 0 ? "TestLabelNet: ALL PASSED" : fails + " FAILURES");
         if (fails > 0) System.exit(1);

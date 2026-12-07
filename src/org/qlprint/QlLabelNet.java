@@ -13,35 +13,39 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ThreadFactory;
 
 /**
- * Pure-Java multi-core QLN6 (v3.0) flat-NHWC two-stage MobileNetV3 + Lite-PAN + GFLv2/QFL +
- * Power-Spaced DFL + 4-Corner Homography Quad Crop-Zoom detector.
+ * Pure-Java multi-core QLN7 (v3.1) flat-NHWC two-stage MobileNetV3-Large + 288x288 Haar Wavelet (HWD) +
+ * RepVGG-PAN + GFLv2/Normalized-QFL + Power-Spaced DFL + +12% Decoupled AABB/Quad/9x9 UVDoc Mesh detector.
  *
- * Stage A (256x256x8 -> 32x32x66, ~1.95M params):
- *   Pretrained ImageNet-1K V2 MobileNetV3-Large backbone (features[0..13] + compact C5 block) +
- *   Bi-directional Lite-PAN neck (C2 64x64 + C3 32x32 + C4 16x16 + C5 8x8 -> P3 32x32x128) +
+ * Stage A (288x288x8 -> 36x36x66):
+ *   Lossless 2x2 Haar Wavelet Downsampling (HWD on ch0 & ch4 -> 144x144x8 -> 1x1x16) fused into
+ *   stem + ALL 15 pretrained ImageNet-1K V2 MobileNetV3-Large blocks (features[1..15]) + lat5 (160->128) +
+ *   Bi-directional RepVGG-folded Lite-PAN neck (C2 72x72 + C3 36x36 + C4 18x18 + C5 9x9 -> P3 36x36x128) +
  *   FP32 Power-Spaced (gamma=1.5) 16-bin DFL + GFLv2 Top-4 Quality Refinement Head.
  *
- * Stage B (160x160x8 -> 136):
+ * Stage B (160x160x8, +12% Context Padding -> 363 FP32 logits):
  *   Pretrained ImageNet-1K MobileNetV3-Small backbone (features[0..12]) zooming into each
- *   +20%-padded candidate ROI with a spatial-preserving 5x5x64 NHWC head predicting:
- *   [0] roiValid, [1..128] 8x16-bin uniform DFL 4-corner quad (page-TL, TR, BR, BL),
- *   [129..132] 4-class orientation softmax (0/90/180/270 deg),
- *   [133] logAspectFix, [134] illuminationNeed, [135] sharpenNeed.
+ *   +12%-padded candidate ROI with a spatial-preserving 5x5x64 NHWC head predicting:
+ *   [0] roiValid, [1..64] 4x16-bin uniform DFL tight AABB, [65..192] 8x16-bin uniform DFL 4-corner quad,
+ *   [193..196] 4-class orientation softmax (0/90/180/270 deg), [197] fine skew residual (25*tanh),
+ *   [198] logAspectFix, [199] illuminationNeed, [200] sharpenNeed,
+ *   [201..362] 9x9 residual backward mesh displacement (du, dv) = 0.12*tanh(z).
  *
  * Zero Android dependencies, zero native .so libraries, zero external API keys.
  */
 public final class QlLabelNet {
 
-    public static final int IN_SIZE = 256;
+    public static final int IN_SIZE = 288;
     public static final int STAGE_B_IN = 160;
     public static final int IN_CH = 8;
-    public static final int GRID = 32;
+    public static final int GRID = 36;
     public static final int DFL_BINS = 16;
+    public static final int MESH_GRID = 9;
+    public static final int STAGE_B_OUT = 363;
 
     public static final int KIND_SHIPPING = 0;
     public static final int KIND_SLIP = 1;
 
-    private static final int MAGIC_V6 = 0x514C4E36; // "QLN6"
+    private static final int MAGIC_V7 = 0x514C4E37; // "QLN7"
     private static final int ACT_NONE = 0;
     private static final int ACT_RELU = 1;
     private static final int ACT_HSWISH = 2;
@@ -59,13 +63,31 @@ public final class QlLabelNet {
             WORKERS - 1, new ThreadFactory() {
                 @Override
                 public Thread newThread(Runnable r) {
-                    Thread t = new Thread(r, "qln6-worker");
+                    Thread t = new Thread(r, "qln7-worker");
                     t.setDaemon(true);
                     return t;
                 }
             }) : null;
 
-    /** Single detected label or RMA slip region with 4-corner quad, orientation & restoration predictions. */
+    /** Thread-local ping-pong scratch arena for sequential forwardConv buffers (4 slots: expand, dw, pp0, pp1). */
+    private static final ThreadLocal<float[][]> SCRATCH_ARENA = new ThreadLocal<float[][]>() {
+        @Override
+        protected float[][] initialValue() {
+            return new float[4][];
+        }
+    };
+
+    private static float[] acquireScratch(int slot, int minLen) {
+        float[][] arena = SCRATCH_ARENA.get();
+        float[] buf = arena[slot];
+        if (buf == null || buf.length < minLen) {
+            buf = new float[minLen];
+            arena[slot] = buf;
+        }
+        return buf;
+    }
+
+    /** Single detected label or RMA slip region with 4-corner quad, 9x9 mesh, orientation & restoration predictions. */
     public static final class Detection {
         public final int x0;
         public final int y0;
@@ -82,17 +104,19 @@ public final class QlLabelNet {
         public final float sharpenNeed;
         public final float[] quadXY;
         public final int orientQuadrant;
+        public final float[] meshXY;
+        public final float maxMeshCurvature;
 
         public Detection(int x0, int y0, int x1, int y1, int kind,
                          float confidence, float rot90Prob, float stretchedProb) {
             this(x0, y0, x1, y1, kind, confidence, rot90Prob, 0f, 0f, 1.0f, 0f, 0f, null,
-                    rot90Prob >= 0.5f ? 1 : 0);
+                    rot90Prob >= 0.5f ? 1 : 0, null, 0f);
         }
 
         public Detection(int x0, int y0, int x1, int y1, int kind,
                          float confidence, float rot90Prob, float stretchedProb, float angleDeg) {
             this(x0, y0, x1, y1, kind, confidence, rot90Prob, 0f, angleDeg, 1.0f, 0f, 0f, null,
-                    rot90Prob >= 0.5f ? 1 : 0);
+                    rot90Prob >= 0.5f ? 1 : 0, null, 0f);
         }
 
         public Detection(int x0, int y0, int x1, int y1, int kind,
@@ -101,7 +125,8 @@ public final class QlLabelNet {
                          float illuminationNeed, float sharpenNeed) {
             this(x0, y0, x1, y1, kind, confidence, rot90Prob, rot180Prob, angleDeg, aspectFix,
                     illuminationNeed, sharpenNeed, null,
-                    (rot90Prob >= 0.5f) ? (rot180Prob >= 0.5f ? 3 : 1) : (rot180Prob >= 0.5f ? 2 : 0));
+                    (rot90Prob >= 0.5f) ? (rot180Prob >= 0.5f ? 3 : 1) : (rot180Prob >= 0.5f ? 2 : 0),
+                    null, 0f);
         }
 
         public Detection(int x0, int y0, int x1, int y1, int kind,
@@ -109,6 +134,16 @@ public final class QlLabelNet {
                          float angleDeg, float aspectFix,
                          float illuminationNeed, float sharpenNeed,
                          float[] quadXY, int orientQuadrant) {
+            this(x0, y0, x1, y1, kind, confidence, rot90Prob, rot180Prob, angleDeg, aspectFix,
+                    illuminationNeed, sharpenNeed, quadXY, orientQuadrant, null, 0f);
+        }
+
+        public Detection(int x0, int y0, int x1, int y1, int kind,
+                         float confidence, float rot90Prob, float rot180Prob,
+                         float angleDeg, float aspectFix,
+                         float illuminationNeed, float sharpenNeed,
+                         float[] quadXY, int orientQuadrant,
+                         float[] meshXY, float maxMeshCurvature) {
             this.x0 = x0;
             this.y0 = y0;
             this.x1 = x1;
@@ -123,12 +158,14 @@ public final class QlLabelNet {
             this.sharpenNeed = sharpenNeed;
             this.quadXY = quadXY;
             this.orientQuadrant = orientQuadrant;
+            this.meshXY = meshXY;
+            this.maxMeshCurvature = maxMeshCurvature;
             this.stretchedProb = Math.min(1f,
                     Math.abs((float) Math.log(Math.max(0.25f, aspectFix))) / 0.35f);
         }
     }
 
-    /** Self-describing NHWC Conv2d (pointwise 1x1, tap-major depthwise, or standard k x k) with folded BN weights. */
+    /** Self-describing NHWC Conv2d (tiled [OC/4][IC][4] pointwise 1x1, tap-major depthwise, or standard k x k). */
     public static final class ConvOp {
         public final int inCh;
         public final int outCh;
@@ -138,6 +175,7 @@ public final class QlLabelNet {
         public final int pad;
         public final int act;
         public final float[] w;
+        public final float[] wTiled;
         public final float[] b;
 
         public ConvOp(int inCh, int outCh, int kSize, int stride, int groups,
@@ -151,6 +189,28 @@ public final class QlLabelNet {
             this.act = act;
             this.w = w;
             this.b = b;
+            if (kSize == 1 && stride == 1 && pad == 0 && groups == 1) {
+                int ocBlocks = (outCh + 3) / 4;
+                float[] tiled = new float[ocBlocks * inCh * 4];
+                for (int ob = 0; ob < ocBlocks; ob++) {
+                    int oc0 = ob * 4;
+                    int blkBase = ob * inCh * 4;
+                    int r0 = oc0 * inCh;
+                    int r1 = (oc0 + 1 < outCh) ? (oc0 + 1) * inCh : -1;
+                    int r2 = (oc0 + 2 < outCh) ? (oc0 + 2) * inCh : -1;
+                    int r3 = (oc0 + 3 < outCh) ? (oc0 + 3) * inCh : -1;
+                    for (int ic = 0; ic < inCh; ic++) {
+                        int dst = blkBase + ic * 4;
+                        tiled[dst] = w[r0 + ic];
+                        tiled[dst + 1] = (r1 >= 0) ? w[r1 + ic] : 0f;
+                        tiled[dst + 2] = (r2 >= 0) ? w[r2 + ic] : 0f;
+                        tiled[dst + 3] = (r3 >= 0) ? w[r3 + ic] : 0f;
+                    }
+                }
+                this.wTiled = tiled;
+            } else {
+                this.wTiled = null;
+            }
         }
     }
 
@@ -178,10 +238,11 @@ public final class QlLabelNet {
         }
     }
 
-    // Stage A: MobileNetV3-Large (features[0..13]) + compact C5 + Lite-PAN + Power-DFL + GFLv2
+    // Stage A: Full 15-block MobileNetV3-Large + 288x288 HWD + RepVGG-PAN + Power-DFL + GFLv2
     private final ConvOp sAStem;
-    private final MV3Block[] sABlocks; // 13 blocks (mv3_large.features[1..13])
-    private final MV3Block c5Block;    // 160 -> 480 -> 128 (k=5, se=40)
+    private final ConvOp hwdProj;      // 8 -> 16 HSWISH (144x144)
+    private final MV3Block[] sABlocks; // 15 blocks (mv3_large.features[1..15])
+    private final ConvOp lat5;         // 160 -> 128 HSWISH (9x9)
     private final ConvOp lat4;
     private final MV3Block pan4;
     private final ConvOp lat3;
@@ -193,15 +254,15 @@ public final class QlLabelNet {
     private final ConvOp gflFc1;       // 16 -> 32 ReLU (FP32)
     private final ConvOp gflFc2;       // 32 -> 2 (FP32)
 
-    // Stage B: MobileNetV3-Small Crop-Zoom Verifier + 4-Corner Homography Quad + 4-Class Orientation
+    // Stage B: MobileNetV3-Small +12% Crop-Zoom Verifier + Decoupled AABB + 4-Corner Quad + 9x9 Mesh
     private final ConvOp sBStem;
     private final MV3Block[] sBBlocks; // 11 blocks (mv3_small.features[1..11])
     private final ConvOp sBLastConv;
     private final ConvOp sBProj;
     private final ConvOp sBFc1;
-    private final ConvOp sBHead;       // 384 -> 136 (FP32)
+    private final ConvOp sBHead;       // 384 -> 363 (FP32)
 
-    private QlLabelNet(ConvOp sAStem, MV3Block[] sABlocks, MV3Block c5Block,
+    private QlLabelNet(ConvOp sAStem, ConvOp hwdProj, MV3Block[] sABlocks, ConvOp lat5,
                        ConvOp lat4, MV3Block pan4,
                        ConvOp lat3, ConvOp down2Dw, ConvOp down2Pw,
                        MV3Block pan3a, MV3Block pan3b, ConvOp headA,
@@ -209,8 +270,9 @@ public final class QlLabelNet {
                        ConvOp sBStem, MV3Block[] sBBlocks, ConvOp sBLastConv,
                        ConvOp sBProj, ConvOp sBFc1, ConvOp sBHead) {
         this.sAStem = sAStem;
+        this.hwdProj = hwdProj;
         this.sABlocks = sABlocks;
-        this.c5Block = c5Block;
+        this.lat5 = lat5;
         this.lat4 = lat4;
         this.pan4 = pan4;
         this.lat3 = lat3;
@@ -303,17 +365,18 @@ public final class QlLabelNet {
         return new MV3Block(hasExpand, hasSe, residual, pwExpand, dwConv, seFc1, seFc2, pwProject);
     }
 
-    /** Loads a quantized QLN6 (Flat-NHWC MobileNetV3-PAN + GFLv2/Power-DFL + 4-Corner Quad) model. */
+    /** Loads a quantized QLN7 (Flat-NHWC Full MV3-Large+288 HWD+PAN + Decoupled AABB/Quad/9x9 Mesh) model. */
     public static QlLabelNet load(InputStream in) throws IOException {
         DataInputStream dis = new DataInputStream(in);
         int magic = dis.readInt();
-        if (magic != MAGIC_V6) {
+        if (magic != MAGIC_V7) {
             throw new IOException("Invalid QlLabelNet magic: 0x" + Integer.toHexString(magic));
         }
         ConvOp sAStem = readConvOp(dis);
-        MV3Block[] sABlocks = new MV3Block[13];
-        for (int i = 0; i < 13; i++) sABlocks[i] = readMV3Block(dis);
-        MV3Block c5Block = readMV3Block(dis);
+        ConvOp hwdProj = readConvOp(dis);
+        MV3Block[] sABlocks = new MV3Block[15];
+        for (int i = 0; i < 15; i++) sABlocks[i] = readMV3Block(dis);
+        ConvOp lat5 = readConvOp(dis);
         ConvOp lat4 = readConvOp(dis);
         MV3Block pan4 = readMV3Block(dis);
         ConvOp lat3 = readConvOp(dis);
@@ -333,7 +396,7 @@ public final class QlLabelNet {
         ConvOp sBFc1 = readConvOp(dis);
         ConvOp sBHead = readConvOp(dis);
 
-        return new QlLabelNet(sAStem, sABlocks, c5Block, lat4, pan4, lat3, down2Dw, down2Pw,
+        return new QlLabelNet(sAStem, hwdProj, sABlocks, lat5, lat4, pan4, lat3, down2Dw, down2Pw,
                 pan3a, pan3b, headA, gflFc1, gflFc2,
                 sBStem, sBBlocks, sBLastConv, sBProj, sBFc1, sBHead);
     }
@@ -511,60 +574,72 @@ public final class QlLabelNet {
         }
     }
 
-    /** Multi-core NHWC ConvOp forward (4x-unrolled pointwise 1x1, tap-major depthwise, or standard k x k). */
+    /** Multi-core NHWC ConvOp forward (tiled [OC/4][IC][4] pointwise 1x1, tap-major depthwise, or standard k x k). */
     public static float[] forwardConv(final ConvOp l, final float[] in, final int inH, final int inW) {
+        return forwardConvInto(l, in, inH, inW, null);
+    }
+
+    private static float[] forwardConvInto(final ConvOp l, final float[] in, final int inH, final int inW,
+                                           final float[] outBuf) {
         final int outH = (inH + 2 * l.pad - l.kSize) / l.stride + 1;
         final int outW = (inW + 2 * l.pad - l.kSize) / l.stride + 1;
         final int outPlane = outH * outW;
         final int inCh = l.inCh;
         final int outCh = l.outCh;
-        final float[] out = new float[outPlane * outCh];
+        final int outLen = outPlane * outCh;
+        final float[] out = (outBuf != null && outBuf.length >= outLen) ? outBuf : new float[outLen];
         final float[] w = l.w;
         final float[] b = l.b;
         final int k = l.kSize;
 
-        // Fast path 1: Pointwise 1x1 in NHWC (4x output-channel unrolled, contiguous ic inner loop)
-        if (k == 1 && l.stride == 1 && l.pad == 0 && l.groups == 1) {
+        // Fast path 1: Pointwise 1x1 in NHWC with [OC/4][IC][4] cache-line-tiled weights & register accumulators
+        if (k == 1 && l.stride == 1 && l.pad == 0 && l.groups == 1 && l.wTiled != null) {
+            final float[] wt = l.wTiled;
+            final int act = l.act;
             final boolean doParallel = outPlane >= WORKERS * 2
                     && (long) outCh * inCh * outPlane >= 131072L;
             RangeTask pwTask = new RangeTask() {
                 @Override
                 public void run(int pixStart, int pixEnd) {
+                    final float inv6 = 1f / 6f;
                     for (int pix = pixStart; pix < pixEnd; pix++) {
-                        int iPix = pix * inCh;
-                        int oPix = pix * outCh;
-                        int oc = 0;
-                        for (; oc + 3 < outCh; oc += 4) {
-                            float s0 = b[oc];
-                            float s1 = b[oc + 1];
-                            float s2 = b[oc + 2];
-                            float s3 = b[oc + 3];
-                            int w0 = oc * inCh;
-                            int w1 = w0 + inCh;
-                            int w2 = w1 + inCh;
-                            int w3 = w2 + inCh;
+                        int iBase = pix * inCh;
+                        int oBase = pix * outCh;
+                        int wOff = 0;
+                        for (int oc = 0; oc < outCh; oc += 4) {
+                            float acc0 = b[oc];
+                            float acc1 = (oc + 1 < outCh) ? b[oc + 1] : 0f;
+                            float acc2 = (oc + 2 < outCh) ? b[oc + 2] : 0f;
+                            float acc3 = (oc + 3 < outCh) ? b[oc + 3] : 0f;
                             for (int ic = 0; ic < inCh; ic++) {
-                                float xv = in[iPix + ic];
-                                s0 += xv * w[w0 + ic];
-                                s1 += xv * w[w1 + ic];
-                                s2 += xv * w[w2 + ic];
-                                s3 += xv * w[w3 + ic];
+                                float xv = in[iBase + ic];
+                                acc0 += xv * wt[wOff];
+                                acc1 += xv * wt[wOff + 1];
+                                acc2 += xv * wt[wOff + 2];
+                                acc3 += xv * wt[wOff + 3];
+                                wOff += 4;
                             }
-                            out[oPix + oc] = s0;
-                            out[oPix + oc + 1] = s1;
-                            out[oPix + oc + 2] = s2;
-                            out[oPix + oc + 3] = s3;
-                        }
-                        for (; oc < outCh; oc++) {
-                            float s = b[oc];
-                            int w0 = oc * inCh;
-                            for (int ic = 0; ic < inCh; ic++) {
-                                s += in[iPix + ic] * w[w0 + ic];
+                            if (act == ACT_RELU) {
+                                if (acc0 < 0f) acc0 = 0f;
+                                if (acc1 < 0f) acc1 = 0f;
+                                if (acc2 < 0f) acc2 = 0f;
+                                if (acc3 < 0f) acc3 = 0f;
+                            } else if (act == ACT_HSWISH) {
+                                acc0 = (acc0 <= -3f) ? 0f : (acc0 < 3f ? acc0 * (acc0 + 3f) * inv6 : acc0);
+                                acc1 = (acc1 <= -3f) ? 0f : (acc1 < 3f ? acc1 * (acc1 + 3f) * inv6 : acc1);
+                                acc2 = (acc2 <= -3f) ? 0f : (acc2 < 3f ? acc2 * (acc2 + 3f) * inv6 : acc2);
+                                acc3 = (acc3 <= -3f) ? 0f : (acc3 < 3f ? acc3 * (acc3 + 3f) * inv6 : acc3);
                             }
-                            out[oPix + oc] = s;
-                        }
-                        if (l.act != ACT_NONE) {
-                            applyAct(out, oPix, outCh, l.act);
+                            if (oc + 3 < outCh) {
+                                out[oBase + oc] = acc0;
+                                out[oBase + oc + 1] = acc1;
+                                out[oBase + oc + 2] = acc2;
+                                out[oBase + oc + 3] = acc3;
+                            } else {
+                                out[oBase + oc] = acc0;
+                                if (oc + 1 < outCh) out[oBase + oc + 1] = acc1;
+                                if (oc + 2 < outCh) out[oBase + oc + 2] = acc2;
+                            }
                         }
                     }
                 }
@@ -669,11 +744,18 @@ public final class QlLabelNet {
         return out;
     }
 
-    private static float[] forwardMV3(MV3Block blk, float[] in, int inH, int inW) {
-        float[] x = blk.hasExpand ? forwardConv(blk.pwExpand, in, inH, inW) : in;
-        x = forwardConv(blk.dwConv, x, inH, inW);
+    private static float[] forwardMV3(MV3Block blk, float[] in, int inH, int inW, float[] outBuf) {
+        float[] x;
+        if (blk.hasExpand) {
+            int expLen = inH * inW * blk.pwExpand.outCh;
+            x = forwardConvInto(blk.pwExpand, in, inH, inW, acquireScratch(0, expLen));
+        } else {
+            x = in;
+        }
         int outH = (inH + 2 * blk.dwConv.pad - blk.dwConv.kSize) / blk.dwConv.stride + 1;
         int outW = (inW + 2 * blk.dwConv.pad - blk.dwConv.kSize) / blk.dwConv.stride + 1;
+        int dwLen = outH * outW * blk.dwConv.outCh;
+        x = forwardConvInto(blk.dwConv, x, inH, inW, acquireScratch(1, dwLen));
         if (blk.hasSe) {
             int ch = blk.dwConv.outCh;
             int plane = outH * outW;
@@ -698,9 +780,10 @@ public final class QlLabelNet {
                 for (int c = 0; c < ch; c++) x[pBase + c] *= gate[c];
             }
         }
-        float[] out = forwardConv(blk.pwProject, x, outH, outW);
-        if (blk.residual && out.length == in.length) {
-            for (int i = 0; i < out.length; i++) out[i] += in[i];
+        int outLen = outH * outW * blk.pwProject.outCh;
+        float[] out = forwardConvInto(blk.pwProject, x, outH, outW, outBuf);
+        if (blk.residual) {
+            for (int i = 0; i < outLen; i++) out[i] += in[i];
         }
         return out;
     }
@@ -730,35 +813,75 @@ public final class QlLabelNet {
         return out;
     }
 
-    /** Runs Stage A (C5-pruned MV3-Large + Lite-PAN + GFLv2) on 256x256x8 NHWC input -> 32x32x66 NHWC logits. */
-    public float[] forwardStageA(float[] feat256) {
-        float[] x = forwardConv(sAStem, feat256, 256, 256); // 128x128x16
-        int cur = 128;
+    /** Runs Stage A (288x288 HWD + Full 15-block MV3-Large + RepVGG-PAN + GFLv2) -> 36x36x66 NHWC logits. */
+    public float[] forwardStageA(float[] feat288) {
+        // Lossless 2x2 Haar Wavelet Downsampling (HWD) on ch0 & ch4 -> 144x144x8 NHWC
+        final int half = IN_SIZE / 2; // 144
+        float[] hwd = acquireScratch(0, half * half * 8);
+        for (int y = 0; y < half; y++) {
+            int r0 = (2 * y) * IN_SIZE;
+            int r1 = r0 + IN_SIZE;
+            for (int x = 0; x < half; x++) {
+                int i00 = (r0 + 2 * x) * IN_CH;
+                int i01 = i00 + IN_CH;
+                int i10 = (r1 + 2 * x) * IN_CH;
+                int i11 = i10 + IN_CH;
+                int o = (y * half + x) * 8;
+                float a = feat288[i00];
+                float b = feat288[i01];
+                float c = feat288[i10];
+                float d = feat288[i11];
+                hwd[o] = 0.25f * (a + b + c + d);
+                hwd[o + 1] = 0.25f * (a + b - c - d);
+                hwd[o + 2] = 0.25f * (a - b + c - d);
+                hwd[o + 3] = 0.25f * (a - b - c + d);
+                a = feat288[i00 + 4];
+                b = feat288[i01 + 4];
+                c = feat288[i10 + 4];
+                d = feat288[i11 + 4];
+                hwd[o + 4] = 0.25f * (a + b + c + d);
+                hwd[o + 5] = 0.25f * (a + b - c - d);
+                hwd[o + 6] = 0.25f * (a - b + c - d);
+                hwd[o + 7] = 0.25f * (a - b - c + d);
+            }
+        }
+        int stemLen = half * half * 16;
+        float[] x = forwardConvInto(sAStem, feat288, IN_SIZE, IN_SIZE, acquireScratch(2, stemLen));
+        float[] hwdFeat = forwardConvInto(hwdProj, hwd, half, half, acquireScratch(1, stemLen));
+        for (int i = 0; i < stemLen; i++) x[i] += hwdFeat[i];
+
+        int cur = half; // 144
+        int ppSlot = 3; // x currently lives in slot 2
         float[] c2 = null, c3 = null, c4 = null, c5 = null;
         for (int i = 0; i < sABlocks.length; i++) {
             MV3Block b = sABlocks[i];
-            x = forwardMV3(b, x, cur, cur);
-            cur = (cur + 2 * b.dwConv.pad - b.dwConv.kSize) / b.dwConv.stride + 1;
-            if (i == 2) c2 = x;       // 64x64x24
-            else if (i == 5) c3 = x;  // 32x32x40
-            else if (i == 11) c4 = x; // 16x16x112
-            else if (i == 12) c5 = x; // 8x8x160
+            int nextCur = (cur + 2 * b.dwConv.pad - b.dwConv.kSize) / b.dwConv.stride + 1;
+            boolean keepTap = (i == 2 || i == 5 || i == 11 || i == 14);
+            float[] dst = keepTap ? null : acquireScratch(ppSlot, nextCur * nextCur * b.pwProject.outCh);
+            x = forwardMV3(b, x, cur, cur, dst);
+            cur = nextCur;
+            if (i == 2) c2 = x;       // 72x72x24
+            else if (i == 5) c3 = x;  // 36x36x40
+            else if (i == 11) c4 = x; // 18x18x112
+            else if (i == 14) c5 = x; // 9x9x160
+            else ppSlot = (ppSlot == 2) ? 3 : 2;
         }
-        float[] l5 = forwardMV3(c5Block, c5, 8, 8);     // 8x8x128
-        float[] l4 = forwardConv(lat4, c4, 16, 16);     // 16x16x128
-        float[] p4 = forwardMV3(pan4, upsample2xAdd(l5, 8, 8, 128, l4), 16, 16); // 16x16x128
-        float[] l3 = forwardConv(lat3, c3, 32, 32);     // 32x32x128
-        float[] d2 = forwardConv(down2Dw, c2, 64, 64);  // 32x32x24
-        d2 = forwardConv(down2Pw, d2, 32, 32);          // 32x32x128
-        float[] p3In = upsample2xAdd(p4, 16, 16, 128, l3);
-        for (int i = 0; i < p3In.length; i++) p3In[i] += d2[i];
-        float[] p3 = forwardMV3(pan3a, p3In, 32, 32);
-        p3 = forwardMV3(pan3b, p3, 32, 32);
-        float[] raw = forwardConv(headA, p3, 32, 32);   // 32x32x66 NHWC
+        float[] l5 = forwardConv(lat5, c5, 9, 9);       // 9x9x128
+        float[] l4 = forwardConv(lat4, c4, 18, 18);     // 18x18x128
+        float[] p4 = forwardMV3(pan4, upsample2xAdd(l5, 9, 9, 128, l4), 18, 18, null); // 18x18x128
+        float[] l3 = forwardConv(lat3, c3, 36, 36);     // 36x36x128
+        float[] d2 = forwardConvInto(down2Dw, c2, 72, 72, acquireScratch(2, 36 * 36 * 24));
+        d2 = forwardConvInto(down2Pw, d2, 36, 36, acquireScratch(3, 36 * 36 * 128));
+        float[] p3In = upsample2xAdd(p4, 18, 18, 128, l3);
+        int p3Len = GRID * GRID * 128;
+        for (int i = 0; i < p3Len; i++) p3In[i] += d2[i];
+        float[] p3 = forwardMV3(pan3a, p3In, GRID, GRID, acquireScratch(2, p3Len));
+        p3 = forwardMV3(pan3b, p3, GRID, GRID, acquireScratch(3, p3Len));
+        float[] raw = forwardConv(headA, p3, GRID, GRID); // 36x36x66 NHWC
 
         // GFLv2 top-4 DFL probability quality refinement branch (16 -> 32 ReLU -> 2)
         final int plane = GRID * GRID;
-        float[] top4 = new float[plane * 16];
+        float[] top4 = acquireScratch(0, plane * 16);
         float[] probs = new float[DFL_BINS];
         for (int idx = 0; idx < plane; idx++) {
             int rawBase = idx * 66 + 2;
@@ -797,8 +920,8 @@ public final class QlLabelNet {
                 top4[o + 3] = a3;
             }
         }
-        float[] qMid = forwardConv(gflFc1, top4, GRID, GRID);
-        float[] qDelta = forwardConv(gflFc2, qMid, GRID, GRID);
+        float[] qMid = forwardConvInto(gflFc1, top4, GRID, GRID, acquireScratch(1, plane * 32));
+        float[] qDelta = forwardConvInto(gflFc2, qMid, GRID, GRID, acquireScratch(2, plane * 2));
         for (int idx = 0; idx < plane; idx++) {
             raw[idx * 66] += qDelta[idx * 2];
             raw[idx * 66 + 1] += qDelta[idx * 2 + 1];
@@ -806,19 +929,24 @@ public final class QlLabelNet {
         return raw;
     }
 
-    /** Runs Stage B (MobileNetV3-Small Crop-Zoom Refiner) on 160x160x8 NHWC input -> 136 logits. */
+    /** Runs Stage B (MobileNetV3-Small Crop-Zoom Refiner) on 160x160x8 NHWC input -> 363 FP32 logits. */
     public float[] forwardStageB(float[] feat160) {
-        float[] x = forwardConv(sBStem, feat160, 160, 160); // 80x80x16
         int cur = 80;
+        float[] x = forwardConvInto(sBStem, feat160, 160, 160, acquireScratch(2, cur * cur * 16));
+        int ppSlot = 3;
         for (int i = 0; i < sBBlocks.length; i++) {
             MV3Block b = sBBlocks[i];
-            x = forwardMV3(b, x, cur, cur);
-            cur = (cur + 2 * b.dwConv.pad - b.dwConv.kSize) / b.dwConv.stride + 1;
+            int nextCur = (cur + 2 * b.dwConv.pad - b.dwConv.kSize) / b.dwConv.stride + 1;
+            x = forwardMV3(b, x, cur, cur, acquireScratch(ppSlot, nextCur * nextCur * b.pwProject.outCh));
+            cur = nextCur;
+            ppSlot = (ppSlot == 2) ? 3 : 2;
         }
-        x = forwardConv(sBLastConv, x, cur, cur); // 5x5x576
-        x = forwardConv(sBProj, x, cur, cur);     // 5x5x64 = 1600 floats in NHWC
-        x = forwardConv(sBFc1, x, 1, 1);          // 384
-        return forwardConv(sBHead, x, 1, 1);      // 136
+        x = forwardConvInto(sBLastConv, x, cur, cur, acquireScratch(ppSlot, cur * cur * sBLastConv.outCh));
+        ppSlot = (ppSlot == 2) ? 3 : 2;
+        x = forwardConvInto(sBProj, x, cur, cur, acquireScratch(ppSlot, cur * cur * sBProj.outCh));
+        ppSlot = (ppSlot == 2) ? 3 : 2;
+        x = forwardConvInto(sBFc1, x, 1, 1, acquireScratch(ppSlot, sBFc1.outCh));
+        return forwardConv(sBHead, x, 1, 1); // 363 FP32 logits
     }
 
     public static float sigmoid(float z) {
@@ -867,16 +995,6 @@ public final class QlLabelNet {
         return weighted / Math.max(1e-7f, sumExp);
     }
 
-    /** Computes analytical fine skew correction angle (deg in [-25..+25]) from quad (TL, TR, BR, BL). */
-    private static float computeQuadAngleDeg(float[] q) {
-        double topAng = Math.toDegrees(Math.atan2(q[3] - q[1], Math.max(1e-3, q[2] - q[0])));
-        double botAng = Math.toDegrees(Math.atan2(q[5] - q[7], Math.max(1e-3, q[4] - q[6])));
-        double avg = -0.5 * (topAng + botAng);
-        if (avg > 25.0) avg = 25.0;
-        if (avg < -25.0) avg = -25.0;
-        return (float) avg;
-    }
-
     private void collectStageAProposals(int[] lum, int w, int h, int wy0, int wy1,
                                         float preThr, ArrayList<Detection> raw) {
         int tileH = wy1 - wy0 + 1;
@@ -911,27 +1029,82 @@ public final class QlLabelNet {
         }
     }
 
+    private static float[] decodeStageBAabb(float[] bOut, int zx0, int zy0, int zw, int zh, int w, int h) {
+        float rx0 = -0.06f + 1.12f * decodeDfl16(bOut, 1);
+        float ry0 = -0.06f + 1.12f * decodeDfl16(bOut, 17);
+        float rx1 = -0.06f + 1.12f * decodeDfl16(bOut, 33);
+        float ry1 = -0.06f + 1.12f * decodeDfl16(bOut, 49);
+        float bx0 = Math.max(0f, Math.min(w - 2f, zx0 + rx0 * zw));
+        float by0 = Math.max(0f, Math.min(h - 2f, zy0 + ry0 * zh));
+        float bx1 = Math.max(bx0 + 1f, Math.min(w - 1f, zx0 + rx1 * zw));
+        float by1 = Math.max(by0 + 1f, Math.min(h - 1f, zy0 + ry1 * zh));
+        return new float[]{bx0, by0, bx1, by1};
+    }
+
     private static float[] decodeStageBQuad(float[] bOut, int zx0, int zy0, int zw, int zh, int w, int h) {
         float[] quad = new float[8];
         for (int ci = 0; ci < 4; ci++) {
-            float rx = -0.08f + 1.16f * decodeDfl16(bOut, 1 + ci * 32);
-            float ry = -0.08f + 1.16f * decodeDfl16(bOut, 1 + ci * 32 + 16);
+            float rx = -0.06f + 1.12f * decodeDfl16(bOut, 65 + ci * 32);
+            float ry = -0.06f + 1.12f * decodeDfl16(bOut, 65 + ci * 32 + 16);
             quad[ci * 2] = Math.max(0f, Math.min(w - 1f, zx0 + rx * zw));
             quad[ci * 2 + 1] = Math.max(0f, Math.min(h - 1f, zy0 + ry * zh));
         }
         return quad;
     }
 
+    private static float[] decodeStageBMesh(float[] bOut, float[] quad, int fx0, int fy0, int fx1, int fy1,
+                                            int zw, int zh, int w, int h, float[] outMaxCurv) {
+        float maxCurv = 0f;
+        float[] duv = new float[MESH_GRID * MESH_GRID * 2];
+        for (int i = 0; i < MESH_GRID * MESH_GRID; i++) {
+            float du = 0.12f * (float) Math.tanh(bOut[201 + i * 2]);
+            float dv = 0.12f * (float) Math.tanh(bOut[201 + i * 2 + 1]);
+            duv[i * 2] = du;
+            duv[i * 2 + 1] = dv;
+            float mag = (float) Math.hypot(du, dv);
+            if (mag > maxCurv) maxCurv = mag;
+        }
+        outMaxCurv[0] = maxCurv;
+        if (maxCurv < 0.020f || quad == null || quad.length < 8) return null;
+
+        float qx0 = Math.min(Math.min(quad[0], quad[2]), Math.min(quad[4], quad[6]));
+        float qy0 = Math.min(Math.min(quad[1], quad[3]), Math.min(quad[5], quad[7]));
+        float qx1 = Math.max(Math.max(quad[0], quad[2]), Math.max(quad[4], quad[6]));
+        float qy1 = Math.max(Math.max(quad[1], quad[3]), Math.max(quad[5], quad[7]));
+        float qIou = BrotherRaster.boxIou(Math.round(qx0), Math.round(qy0), Math.round(qx1), Math.round(qy1),
+                fx0, fy0, fx1, fy1);
+        if (qIou < 0.68f) return null;
+
+        double[] H = BrotherRaster.solveHomography3x3(quad, MESH_GRID, MESH_GRID);
+        if (H == null) return null;
+
+        float[] mesh = new float[MESH_GRID * MESH_GRID * 2];
+        for (int gy = 0; gy < MESH_GRID; gy++) {
+            for (int gx = 0; gx < MESH_GRID; gx++) {
+                double dn = H[6] * gx + H[7] * gy + H[8];
+                if (Math.abs(dn) < 1e-9) return null;
+                double bx = (H[0] * gx + H[1] * gy + H[2]) / dn;
+                double by = (H[3] * gx + H[4] * gy + H[5]) / dn;
+                int idx = (gy * MESH_GRID + gx) * 2;
+                float mx = (float) (bx + duv[idx] * zw);
+                float my = (float) (by + duv[idx + 1] * zh);
+                mesh[idx] = Math.max(0f, Math.min(w - 1f, mx));
+                mesh[idx + 1] = Math.max(0f, Math.min(h - 1f, my));
+            }
+        }
+        return mesh;
+    }
+
     private static void decodeOrient4(float[] bOut, float[] outProbs, int[] outQuadrant) {
-        float m = bOut[129];
+        float m = bOut[193];
         for (int i = 1; i < 4; i++) {
-            if (bOut[129 + i] > m) m = bOut[129 + i];
+            if (bOut[193 + i] > m) m = bOut[193 + i];
         }
         float sum = 0f;
         int best = 0;
         float bestP = -1f;
         for (int i = 0; i < 4; i++) {
-            float e = (float) Math.exp(bOut[129 + i] - m);
+            float e = (float) Math.exp(bOut[193 + i] - m);
             outProbs[i] = e;
             sum += e;
         }
@@ -946,12 +1119,12 @@ public final class QlLabelNet {
         outQuadrant[0] = best;
     }
 
-    /** Two-stage QLN6 prediction: 256x256 GFLv2/Power-DFL proposals -> 160x160 +20% 4-corner quad refiner. */
+    /** Two-stage QLN7 prediction: 288x288 HWD+MV3-Large proposals -> 160x160 +12% decoupled AABB/quad/9x9 mesh refiner. */
     public List<Detection> predict(int[] lum, int w, int h, float confThr) {
         ArrayList<Detection> out = new ArrayList<>();
         if (lum == null || w < 64 || h < 64 || lum.length < w * h) return out;
 
-        // ---- Stage A: 256x256x8 Full-Page Multi-Scale Proposals (+ vertical tiling for >1.95:1 tall pages) ----
+        // ---- Stage A: 288x288x8 Full-Page Multi-Scale Proposals (+ vertical tiling for >1.95:1 tall pages) ----
         final float preThr = confThr * 0.65f;
         ArrayList<Detection> raw = new ArrayList<>();
         collectStageAProposals(lum, w, h, 0, h - 1, preThr, raw);
@@ -1003,15 +1176,16 @@ public final class QlLabelNet {
             }
         }
 
-        // ---- Stage B: 160x160x8 +20% Context Crop-Zoom Verifier, 4-Corner Quad & 4-Class Orientation ----
+        // ---- Stage B: 160x160x8 +12% Context Crop-Zoom Verifier, Decoupled AABB, 4-Corner Quad & 9x9 Mesh ----
         ArrayList<Detection> kept = new ArrayList<>();
         float[] oProbs = new float[4];
         int[] oQuad = new int[1];
+        float[] maxCurvArr = new float[1];
         for (Detection p : proposals) {
             int pw = p.x1 - p.x0 + 1;
             int ph = p.y1 - p.y0 + 1;
-            int padX = Math.max(10, Math.round(pw * 0.20f));
-            int padY = Math.max(10, Math.round(ph * 0.20f));
+            int padX = Math.max(8, Math.round(pw * 0.12f));
+            int padY = Math.max(8, Math.round(ph * 0.12f));
             int zx0 = Math.max(0, p.x0 - padX);
             int zy0 = Math.max(0, p.y0 - padY);
             int zx1 = Math.min(w - 1, p.x1 + padX);
@@ -1026,25 +1200,26 @@ public final class QlLabelNet {
             float finalConf = 0.42f * p.confidence + 0.58f * roiValid;
             if (roiValid < 0.32f || finalConf < confThr) continue;
 
-            float[] quad = decodeStageBQuad(bOut, zx0, zy0, zw, zh, w, h);
-            float bx0 = Math.min(Math.min(quad[0], quad[2]), Math.min(quad[4], quad[6]));
-            float by0 = Math.min(Math.min(quad[1], quad[3]), Math.min(quad[5], quad[7]));
-            float bx1 = Math.max(Math.max(quad[0], quad[2]), Math.max(quad[4], quad[6]));
-            float by1 = Math.max(Math.max(quad[1], quad[3]), Math.max(quad[5], quad[7]));
+            float[] aabb = decodeStageBAabb(bOut, zx0, zy0, zw, zh, w, h);
+            float bx0 = aabb[0], by0 = aabb[1], bx1 = aabb[2], by1 = aabb[3];
             int fx0 = Math.max(0, Math.min(w - 2, Math.round(0.20f * p.x0 + 0.80f * bx0)));
             int fy0 = Math.max(0, Math.min(h - 2, Math.round(0.20f * p.y0 + 0.80f * by0)));
             int fx1 = Math.max(fx0 + 1, Math.min(w - 1, Math.round(0.20f * p.x1 + 0.80f * bx1)));
             int fy1 = Math.max(fy0 + 1, Math.min(h - 1, Math.round(0.20f * p.y1 + 0.80f * by1)));
             if ((fx1 - fx0 + 1) < w / 10 || (fy1 - fy0 + 1) < h / 12) continue;
 
+            float[] quad = decodeStageBQuad(bOut, zx0, zy0, zw, zh, w, h);
+            float[] meshXY = decodeStageBMesh(bOut, quad, fx0, fy0, fx1, fy1, zw, zh, w, h, maxCurvArr);
+            float maxMeshCurv = maxCurvArr[0];
+
             decodeOrient4(bOut, oProbs, oQuad);
             float rot90 = oProbs[1] + oProbs[3];
             float rot180 = oProbs[2] + oProbs[3];
             int orientQuadrant = oQuad[0];
-            float angleDeg = computeQuadAngleDeg(quad);
-            float aspectFix = (float) Math.exp(Math.tanh(bOut[133]) * 0.85);
-            float illumNeed = sigmoid(bOut[134]);
-            float sharpNeed = sigmoid(bOut[135]);
+            float angleDeg = 25f * (float) Math.tanh(bOut[197]);
+            float aspectFix = (float) Math.exp(Math.tanh(bOut[198]) * 0.85);
+            float illumNeed = sigmoid(bOut[199]);
+            float sharpNeed = sigmoid(bOut[200]);
 
             // Conditional 2nd Stage B zoom pass on shifted/clipped boxes (>7.5% edge shift) or >8 deg skew
             boolean bigShift = Math.abs(bx0 - p.x0) > pw * 0.075f
@@ -1055,8 +1230,8 @@ public final class QlLabelNet {
             if (bigShift) {
                 int pw2 = fx1 - fx0 + 1;
                 int ph2 = fy1 - fy0 + 1;
-                int padX2 = Math.max(10, Math.round(pw2 * 0.20f));
-                int padY2 = Math.max(10, Math.round(ph2 * 0.20f));
+                int padX2 = Math.max(8, Math.round(pw2 * 0.12f));
+                int padY2 = Math.max(8, Math.round(ph2 * 0.12f));
                 int zx0_2 = Math.max(0, fx0 - padX2);
                 int zy0_2 = Math.max(0, fy0 - padY2);
                 int zx1_2 = Math.min(w - 1, fx1 + padX2);
@@ -1068,37 +1243,35 @@ public final class QlLabelNet {
                 float[] bOut2 = forwardStageB(featB2);
                 float roiValid2 = sigmoid(bOut2[0]);
                 if (roiValid2 >= 0.40f) {
-                    float[] quad2 = decodeStageBQuad(bOut2, zx0_2, zy0_2, zw2, zh2, w, h);
-                    float bx0_2 = Math.min(Math.min(quad2[0], quad2[2]), Math.min(quad2[4], quad2[6]));
-                    float by0_2 = Math.min(Math.min(quad2[1], quad2[3]), Math.min(quad2[5], quad2[7]));
-                    float bx1_2 = Math.max(Math.max(quad2[0], quad2[2]), Math.max(quad2[4], quad2[6]));
-                    float by1_2 = Math.max(Math.max(quad2[1], quad2[3]), Math.max(quad2[5], quad2[7]));
-                    int nx0 = Math.max(0, Math.min(w - 2, Math.round(0.20f * fx0 + 0.80f * bx0_2)));
-                    int ny0 = Math.max(0, Math.min(h - 2, Math.round(0.20f * fy0 + 0.80f * by0_2)));
-                    int nx1 = Math.max(nx0 + 1, Math.min(w - 1, Math.round(0.20f * fx1 + 0.80f * bx1_2)));
-                    int ny1 = Math.max(ny0 + 1, Math.min(h - 1, Math.round(0.20f * fy1 + 0.80f * by1_2)));
+                    float[] aabb2 = decodeStageBAabb(bOut2, zx0_2, zy0_2, zw2, zh2, w, h);
+                    int nx0 = Math.max(0, Math.min(w - 2, Math.round(0.20f * fx0 + 0.80f * aabb2[0])));
+                    int ny0 = Math.max(0, Math.min(h - 2, Math.round(0.20f * fy0 + 0.80f * aabb2[1])));
+                    int nx1 = Math.max(nx0 + 1, Math.min(w - 1, Math.round(0.20f * fx1 + 0.80f * aabb2[2])));
+                    int ny1 = Math.max(ny0 + 1, Math.min(h - 1, Math.round(0.20f * fy1 + 0.80f * aabb2[3])));
                     if ((nx1 - nx0 + 1) >= w / 10 && (ny1 - ny0 + 1) >= h / 12) {
                         fx0 = nx0;
                         fy0 = ny0;
                         fx1 = nx1;
                         fy1 = ny1;
-                        quad = quad2;
                     }
+                    quad = decodeStageBQuad(bOut2, zx0_2, zy0_2, zw2, zh2, w, h);
+                    meshXY = decodeStageBMesh(bOut2, quad, fx0, fy0, fx1, fy1, zw2, zh2, w, h, maxCurvArr);
+                    maxMeshCurv = maxCurvArr[0];
                     decodeOrient4(bOut2, oProbs, oQuad);
                     rot90 = oProbs[1] + oProbs[3];
                     rot180 = oProbs[2] + oProbs[3];
                     orientQuadrant = oQuad[0];
-                    angleDeg = computeQuadAngleDeg(quad);
-                    aspectFix = (float) Math.exp(Math.tanh(bOut2[133]) * 0.85);
-                    illumNeed = sigmoid(bOut2[134]);
-                    sharpNeed = sigmoid(bOut2[135]);
+                    angleDeg = 25f * (float) Math.tanh(bOut2[197]);
+                    aspectFix = (float) Math.exp(Math.tanh(bOut2[198]) * 0.85);
+                    illumNeed = sigmoid(bOut2[199]);
+                    sharpNeed = sigmoid(bOut2[200]);
                     finalConf = Math.max(finalConf, 0.42f * p.confidence + 0.58f * roiValid2);
                 }
             }
 
             kept.add(new Detection(fx0, fy0, fx1, fy1, p.kind, finalConf,
                     rot90, rot180, angleDeg, aspectFix, illumNeed, sharpNeed,
-                    quad, orientQuadrant));
+                    quad, orientQuadrant, meshXY, maxMeshCurv));
         }
 
         // Asymmetric containment suppression: discard inner sub-boxes (>= 75% inside a larger label)

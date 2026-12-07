@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """
-Large-Scale (~890-image) Strictly Held-Out Bad-to-Good Transformation Benchmark:
+Large-Scale (~1,045-image) Strictly Held-Out Bad-to-Good Transformation Benchmark:
 Feeds real & synthetic "bad cases" through the ACTUAL pure-Java org.qlprint.QlLabelNet +
-org.qlprint.BrotherRaster transformation pipeline, then audits every transformed thermal output
-in GPU batches with the 22.5 MB YOLOv8s-Barcode Teacher (plus strict 0-FP audit on 100 unseen
-hard-negative invoices/tables/plain docs) and renders a visual Before -> After montage at
-scratch/bad_to_good_grid.png.
+org.qlprint.BrotherRaster transformation pipeline (including QLN7 9x9 curved mesh dewarping),
+then audits every transformed thermal output in GPU batches with the 22.5 MB YOLOv8s-Barcode
+Teacher (plus strict 0-FP audit on 100 unseen hard-negative invoices/tables/plain docs) and
+renders a visual Before -> After montage at scratch/bad_to_good_grid.png.
 """
 
 import json
@@ -90,6 +90,7 @@ public class BadToGoodRunner {
             float netRot90 = -1f, netRot180 = -1f, netAsp = 1.0f;
             float netIllum = 0f, netSharp = 0f;
             float[] netQuad = null;
+            float[] netMesh = null;
             if (!dets.isEmpty()) {
                 QlLabelNet.Detection d = dets.get(0);
                 conf = d.confidence;
@@ -100,6 +101,7 @@ public class BadToGoodRunner {
                 netIllum = d.illuminationNeed;
                 netSharp = d.sharpenNeed;
                 netQuad = d.quadXY;
+                netMesh = d.meshXY;
                 box = BrotherRaster.refinePredictedLabelBox(lum, w, h, d.x0, d.y0, d.x1, d.y1);
             } else {
                 List<int[]> framed = BrotherRaster.detectFramedLabels(lum, w, h);
@@ -112,11 +114,21 @@ public class BadToGoodRunner {
 
             int cw = Math.max(1, box[2] - box[0] + 1);
             int ch = Math.max(1, box[3] - box[1] + 1);
-            boolean usedPerspective = (netQuad != null && BrotherRaster.isPerspectiveQuadNeeded(
+            boolean usedMesh = (netMesh != null && netMesh.length >= 162);
+            boolean usedPerspective = (!usedMesh && netQuad != null && BrotherRaster.isPerspectiveQuadNeeded(
                     netQuad, box[0], box[1], box[2], box[3]));
             BufferedImage cropped;
             int[] cLum;
-            if (usedPerspective) {
+            if (usedMesh) {
+                cLum = BrotherRaster.warpMeshLuminance(lum, w, h, netMesh, cw, ch);
+                cropped = new BufferedImage(cw, ch, BufferedImage.TYPE_INT_RGB);
+                for (int yy = 0; yy < ch; yy++) {
+                    for (int xx = 0; xx < cw; xx++) {
+                        int v = cLum[yy * cw + xx];
+                        cropped.setRGB(xx, yy, (v << 16) | (v << 8) | v);
+                    }
+                }
+            } else if (usedPerspective) {
                 cLum = BrotherRaster.warpPerspectiveLuminance(lum, w, h, netQuad, cw, ch);
                 cropped = new BufferedImage(cw, ch, BufferedImage.TYPE_INT_RGB);
                 for (int yy = 0; yy < ch; yy++) {
@@ -134,7 +146,7 @@ public class BadToGoodRunner {
                     cLum, cw, ch, 1200, 1800, true, netRot90, netRot180, netAsp);
             float fineSkew = tf.autoStretch ? 0f
                     : BrotherRaster.estimateFineSkewDeg(cLum, cw, ch, 0, 0, cw - 1, ch - 1);
-            if (!tf.autoStretch && !usedPerspective && fineSkew == 0f && Math.abs(netAngle) >= 2.5f) {
+            if (!tf.autoStretch && !usedMesh && !usedPerspective && fineSkew == 0f && Math.abs(netAngle) >= 2.5f) {
                 fineSkew = netAngle;
             }
             float totalDeg = tf.rotDeg + fineSkew;
@@ -358,7 +370,59 @@ def main():
             cv2.imwrite(p_in, cv2.resize(doc, (480, 640), interpolation=cv2.INTER_AREA))
             cases.append(("hard_negatives", "neg", ["hard_negatives_unseen"], p_in, os.path.join(out_dir, f"neg_{i:03d}.png")))
 
-        # Suite 7: Live Amazon Page 1 & Page 2 phone screenshots (2 live Pixel 10 Pro captures)
+        # Suite 8: 100 unseen cylindrical/curved poly-mailer + specular packing-tape glare parcel labels
+        for i in range(100):
+            lbl = cv2.imread(os.path.join(ROOT, "labels_shipping", ship_val[(i + 305) % len(ship_val)]))
+            if lbl is None:
+                continue
+            bg_v = rng.randint(45, 140)
+            page = np.full((640, 480, 3), bg_v, dtype=np.uint8)
+            grad = np.linspace(-18, 18, 480, dtype=np.int16)[None, :, None]
+            page = np.clip(page.astype(np.int16) + grad, 15, 210).astype(np.uint8)
+            dw, dh = 280, 380
+            card = np.full((dh + 16, dw + 16, 3), 245, dtype=np.uint8)
+            card[8:8 + dh, 8:8 + dw] = cv2.resize(lbl, (dw, dh), interpolation=cv2.INTER_AREA)
+            ch_c, cw_c = card.shape[:2]
+            cx_c, cy_c = 240.0, 320.0
+            ang_rad = np.deg2rad(rng.uniform(-10.0, 10.0))
+            ca, sa = float(np.cos(ang_rad)), float(np.sin(ang_rad))
+            horiz_curve = (i % 2 == 0)
+            arc_sign = 1.0 if (i % 4 < 2) else -1.0
+            arc_frac = rng.uniform(0.06, 0.12)
+            yy_g, xx_g = np.mgrid[0:640, 0:480].astype(np.float32)
+            dx_g, dy_g = xx_g - cx_c, yy_g - cy_c
+            lx_g = dx_g * ca + dy_g * sa
+            ly_g = -dx_g * sa + dy_g * ca
+            if horiz_curve:
+                arc_amp = arc_frac * ch_c * arc_sign
+                u_c = lx_g / float(cw_c)
+                v_c = (ly_g - arc_amp * (1.0 - 4.0 * u_c * u_c)) / float(ch_c)
+                shade = 1.0 - 0.14 * np.clip(4.0 * u_c * u_c, 0.0, 1.0)
+            else:
+                arc_amp = arc_frac * cw_c * arc_sign
+                v_c = ly_g / float(ch_c)
+                u_c = (lx_g - arc_amp * (1.0 - 4.0 * v_c * v_c)) / float(cw_c)
+                shade = 1.0 - 0.14 * np.clip(4.0 * v_c * v_c, 0.0, 1.0)
+            map_x = (u_c + 0.5) * (cw_c - 1.0)
+            map_y = (v_c + 0.5) * (ch_c - 1.0)
+            valid_m = (u_c >= -0.5) & (u_c <= 0.5) & (v_c >= -0.5) & (v_c <= 0.5)
+            warped = cv2.remap(card, map_x, map_y, cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=(bg_v, bg_v, bg_v))
+            warped = np.clip(warped.astype(np.float32) * shade[:, :, None], 0, 255).astype(np.uint8)
+            page[valid_m] = warped[valid_m]
+            # Diagonal specular packing-tape glare streak
+            glare = np.zeros((640, 480), dtype=np.uint8)
+            g_ang = np.deg2rad(rng.uniform(28.0, 62.0) * (1.0 if i % 2 == 0 else -1.0))
+            gdx, gdy = float(np.cos(g_ang) * 260.0), float(np.sin(g_ang) * 260.0)
+            gox = cx_c + rng.uniform(-50.0, 50.0)
+            goy = cy_c + rng.uniform(-60.0, 60.0)
+            cv2.line(glare, (int(gox - gdx), int(goy - gdy)), (int(gox + gdx), int(goy + gdy)), rng.randint(50, 100), rng.randint(18, 36))
+            glare = cv2.GaussianBlur(glare, (0, 0), 11.0)
+            page = np.clip(page.astype(np.int16) + glare[:, :, None].astype(np.int16), 0, 255).astype(np.uint8)
+            p_in = os.path.join(comp_dir, f"curved_poly_{i:03d}.png")
+            cv2.imwrite(p_in, page)
+            cases.append(("curved_polymailer", "pos", ["curved_polymailer_unseen"], p_in, os.path.join(out_dir, f"cp_{i:03d}.png")))
+
+        # Live Amazon Page 1 & Page 2 phone screenshots (2 live Pixel 10 Pro captures)
         for tag, p_scr, y0 in [
             ("amazon_p1", "/home/a/.gemini/antigravity-cli/brain/2007aba7-b04e-4056-a71f-ee7f4d01e622/scratch/current_phone_screen.png", 652),
             ("amazon_p2", "/home/a/.gemini/antigravity-cli/brain/2007aba7-b04e-4056-a71f-ee7f4d01e622/scratch/amazon_page2_preview.png", 678),
@@ -420,7 +484,7 @@ def main():
             "skewed_waybill_unseen", "skewed_waybill_all", "skewed_waybill_legacy20",
             "dark_glare_cam_unseen", "dark_glare_cam_all", "dark_glare_cam_legacy20",
             "chopped_vs_good_unseen", "squeezed_aspect_unseen", "shadow_blur_skew_unseen",
-            "perspective_3d_box_unseen", "hard_negatives_unseen", "live_amazon_phone",
+            "perspective_3d_box_unseen", "curved_polymailer_unseen", "hard_negatives_unseen", "live_amazon_phone",
         ]
         for tg in order:
             if tg in stats:

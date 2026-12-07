@@ -253,7 +253,7 @@ public final class Rasterizer {
                             } catch (Throwable ignored) {
                             }
                         }
-                    }, "qln6-warmup");
+                    }, "qln7-warmup");
                     t.setDaemon(true);
                     t.setPriority(Thread.MIN_PRIORITY);
                     t.start();
@@ -354,13 +354,22 @@ public final class Rasterizer {
                 scaledQuad[i * 2 + 1] = Math.max(0f, Math.min(h - 1f, d.quadXY[i * 2 + 1] * step));
             }
         }
+        float[] scaledMesh = null;
+        if (d.meshXY != null && d.meshXY.length >= 162) {
+            scaledMesh = new float[162];
+            for (int i = 0; i < 81; i++) {
+                scaledMesh[i * 2] = Math.max(0f, Math.min(w - 1f, d.meshXY[i * 2] * step));
+                scaledMesh[i * 2 + 1] = Math.max(0f, Math.min(h - 1f, d.meshXY[i * 2 + 1] * step));
+            }
+        }
         int sx0 = Math.max(0, Math.min(w - 2, d.x0 * step));
         int sy0 = Math.max(0, Math.min(h - 2, d.y0 * step));
         int sx1 = Math.max(sx0 + 1, Math.min(w - 1, d.x1 * step + step - 1));
         int sy1 = Math.max(sy0 + 1, Math.min(h - 1, d.y1 * step + step - 1));
         return new QlLabelNet.Detection(sx0, sy0, sx1, sy1, d.kind, d.confidence,
                 d.rot90Prob, d.rot180Prob, d.angleDeg, d.aspectFix,
-                d.illuminationNeed, d.sharpenNeed, scaledQuad, d.orientQuadrant);
+                d.illuminationNeed, d.sharpenNeed, scaledQuad, d.orientQuadrant,
+                scaledMesh, d.maxMeshCurvature);
     }
 
     private static int[] detectCrop(Bitmap page300, int marginPx, int cropMode,
@@ -919,14 +928,18 @@ public final class Rasterizer {
 
         int shrinkPct = BrotherRaster.computeShrinkPercent(cw, ch, Math.min(scaleX, scaleY), rollMm, dieCut);
         String warning = BrotherRaster.checkShrinkWarning(cw, ch, Math.min(scaleX, scaleY), rollMm, dieCut);
-        boolean usePerspective = (neuralHint != null && neuralHint.quadXY != null && crop != null
+        boolean useMesh = (neuralHint != null && neuralHint.meshXY != null && neuralHint.meshXY.length >= 162);
+        boolean usePerspective = (!useMesh && neuralHint != null && neuralHint.quadXY != null && crop != null
                 && BrotherRaster.isPerspectiveQuadNeeded(
                         neuralHint.quadXY, crop[0], crop[1], crop[2], crop[3]));
-        Bitmap dst = usePerspective
-                ? placeOnCanvasPerspective(src, neuralHint.quadXY, rotDeg, wDim * scaleX, hDim * scaleY,
+        Bitmap dst = useMesh
+                ? placeOnCanvasMesh(src, neuralHint.meshXY, rotDeg, wDim * scaleX, hDim * scaleY,
                         devicePx, printablePx, rightMargin, rows)
-                : placeOnCanvas(src, crop, rotDeg + fineSkew, scaleX, scaleY, devicePx, printablePx,
-                        rightMargin, rows);
+                : (usePerspective
+                        ? placeOnCanvasPerspective(src, neuralHint.quadXY, rotDeg, wDim * scaleX, hDim * scaleY,
+                                devicePx, printablePx, rightMargin, rows)
+                        : placeOnCanvas(src, crop, rotDeg + fineSkew, scaleX, scaleY, devicePx, printablePx,
+                                rightMargin, rows));
         try {
             if (twoColor) {
                 byte[][] layers = packTwoColor(dst, thresholdByte, halftoneMode, tuning);
@@ -1208,8 +1221,17 @@ public final class Rasterizer {
         int drawW = Math.max(1, Math.round(wDim * scaleX));
         int drawH = Math.max(1, Math.round(hDim * scaleY));
 
+        float[] pdfMesh300 = null;
+        if (neuralHint != null && neuralHint.meshXY != null && neuralHint.meshXY.length >= 162 && crop300 != null) {
+            pdfMesh300 = new float[162];
+            for (int i = 0; i < 81; i++) {
+                pdfMesh300[i * 2] = Math.max(0f, Math.min(w300 - 1f, neuralHint.meshXY[i * 2] * proxyDiv));
+                pdfMesh300[i * 2 + 1] = Math.max(0f, Math.min(h300 - 1f, neuralHint.meshXY[i * 2 + 1] * proxyDiv));
+            }
+        }
         float[] pdfQuad300 = null;
-        if (neuralHint != null && neuralHint.quadXY != null && neuralHint.quadXY.length >= 8 && crop300 != null) {
+        if (pdfMesh300 == null && neuralHint != null && neuralHint.quadXY != null
+                && neuralHint.quadXY.length >= 8 && crop300 != null) {
             float[] q300 = new float[8];
             for (int i = 0; i < 4; i++) {
                 q300[i * 2] = Math.max(0f, Math.min(w300 - 1f, neuralHint.quadXY[i * 2] * proxyDiv));
@@ -1221,7 +1243,7 @@ public final class Rasterizer {
         }
 
         Bitmap dst;
-        if (pdfQuad300 != null) {
+        if (pdfMesh300 != null || pdfQuad300 != null) {
             int rawW = Math.max(1, Math.round(srcRect300.width()));
             int rawH = Math.max(1, Math.round(srcRect300.height()));
             Matrix rawM = new Matrix();
@@ -1231,13 +1253,23 @@ public final class Rasterizer {
             rawCropBmp.eraseColor(Color.WHITE);
             try {
                 page.render(rawCropBmp, null, rawM, PdfRenderer.Page.RENDER_MODE_FOR_PRINT);
-                float[] localQuad = new float[8];
-                for (int i = 0; i < 4; i++) {
-                    localQuad[i * 2] = pdfQuad300[i * 2] - srcRect300.left;
-                    localQuad[i * 2 + 1] = pdfQuad300[i * 2 + 1] - srcRect300.top;
+                if (pdfMesh300 != null) {
+                    float[] localMesh = new float[162];
+                    for (int i = 0; i < 81; i++) {
+                        localMesh[i * 2] = pdfMesh300[i * 2] - srcRect300.left;
+                        localMesh[i * 2 + 1] = pdfMesh300[i * 2 + 1] - srcRect300.top;
+                    }
+                    dst = placeOnCanvasMesh(rawCropBmp, localMesh, rotDeg, wDim * scaleX, hDim * scaleY,
+                            devicePx, printablePx, rightMargin, rows);
+                } else {
+                    float[] localQuad = new float[8];
+                    for (int i = 0; i < 4; i++) {
+                        localQuad[i * 2] = pdfQuad300[i * 2] - srcRect300.left;
+                        localQuad[i * 2 + 1] = pdfQuad300[i * 2 + 1] - srcRect300.top;
+                    }
+                    dst = placeOnCanvasPerspective(rawCropBmp, localQuad, rotDeg, wDim * scaleX, hDim * scaleY,
+                            devicePx, printablePx, rightMargin, rows);
                 }
-                dst = placeOnCanvasPerspective(rawCropBmp, localQuad, rotDeg, wDim * scaleX, hDim * scaleY,
-                        devicePx, printablePx, rightMargin, rows);
             } finally {
                 rawCropBmp.recycle();
             }
@@ -1401,6 +1433,55 @@ public final class Rasterizer {
         c.drawBitmap(src, pm, new Paint(Paint.FILTER_BITMAP_FLAG));
         c.restore();
         return dst;
+    }
+
+    /** Dewarps a curved 9x9 backward mesh via BrotherRaster.warpMeshArgb before rotating/placing on thermal canvas. */
+    private static Bitmap placeOnCanvasMesh(Bitmap src, float[] meshXY162, int rotDeg,
+                                            float drawW, float drawH,
+                                            int devicePx, int printablePx, int rightMargin,
+                                            int rows) {
+        int sw = src.getWidth();
+        int sh = src.getHeight();
+        float minX = sw - 1f, minY = sh - 1f, maxX = 0f, maxY = 0f;
+        for (int i = 0; i < 81; i++) {
+            float x = meshXY162[i * 2];
+            float y = meshXY162[i * 2 + 1];
+            if (x < minX) minX = x;
+            if (y < minY) minY = y;
+            if (x > maxX) maxX = x;
+            if (y > maxY) maxY = y;
+        }
+        int rx0 = Math.max(0, (int) Math.floor(minX) - 2);
+        int ry0 = Math.max(0, (int) Math.floor(minY) - 2);
+        int rx1 = Math.min(sw - 1, (int) Math.ceil(maxX) + 2);
+        int ry1 = Math.min(sh - 1, (int) Math.ceil(maxY) + 2);
+        int mw = Math.max(1, rx1 - rx0 + 1);
+        int mh = Math.max(1, ry1 - ry0 + 1);
+
+        int[] srcPixels = new int[mw * mh];
+        src.getPixels(srcPixels, 0, mw, rx0, ry0, mw, mh);
+
+        float[] localMesh = new float[162];
+        for (int i = 0; i < 81; i++) {
+            localMesh[i * 2] = meshXY162[i * 2] - rx0;
+            localMesh[i * 2 + 1] = meshXY162[i * 2 + 1] - ry0;
+        }
+
+        int normRot = ((rotDeg % 360) + 360) % 360;
+        boolean swapAxes = (normRot == 90 || normRot == 270);
+        int rectW = Math.max(16, Math.min(2400, Math.round(swapAxes ? drawH : drawW)));
+        int rectH = Math.max(16, Math.min(2400, Math.round(swapAxes ? drawW : drawH)));
+        int[] dewarpedPx = BrotherRaster.warpMeshArgb(srcPixels, mw, mh, localMesh, rectW, rectH);
+
+        Bitmap dewarped = Bitmap.createBitmap(rectW, rectH, Bitmap.Config.ARGB_8888);
+        dewarped.setPixels(dewarpedPx, 0, rectW, 0, 0, rectW, rectH);
+        try {
+            float sx = drawW / Math.max(1f, swapAxes ? rectH : rectW);
+            float sy = drawH / Math.max(1f, swapAxes ? rectW : rectH);
+            return placeOnCanvas(dewarped, null, normRot, sx, sy, devicePx, printablePx, rightMargin, rows);
+        } finally {
+            dewarped.recycle();
+        }
     }
 
     /** Packs a full device-width bitmap into raster rows (sharp threshold). */

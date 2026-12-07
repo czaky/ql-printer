@@ -5363,4 +5363,193 @@ public final class BrotherRaster {
         }
         return out;
     }
+
+    // ---- Pure-Java 16.16 Fixed-Point Scanline 9x9 Backward Mesh Dewarper (QLN7 UVDoc) ----
+
+    /**
+     * Dewarps a grayscale luminance image using a 9x9 backward surface mesh {@code meshXY162}
+     * (162 floats: row-major 9x9 source {@code (x, y)} coordinates) into a flat {@code outW x outH}
+     * luminance array using 16.16 fixed-point horizontal span stepping + bilinear sampling.
+     */
+    public static int[] warpMeshLuminance(int[] lum, int w, int h,
+                                          float[] meshXY162, int outW, int outH) {
+        int ow = Math.max(1, outW);
+        int oh = Math.max(1, outH);
+        int[] out = new int[ow * oh];
+        if (lum == null || w <= 0 || h <= 0 || meshXY162 == null || meshXY162.length < 162) {
+            for (int i = 0; i < out.length; i++) out[i] = 255;
+            return out;
+        }
+        final int maxX = w - 1;
+        final int maxY = h - 1;
+        final double invOutW = 8.0 / Math.max(1, ow - 1);
+        final double invOutH = 8.0 / Math.max(1, oh - 1);
+        final double[] rowX = new double[9];
+        final double[] rowY = new double[9];
+
+        // Precompute output column boundaries [colStart[cx], colEnd[cx]) for each of the 8 grid cells
+        final int[] colStart = new int[8];
+        final int[] colEnd = new int[8];
+        for (int cx = 0; cx < 8; cx++) {
+            colStart[cx] = (cx == 0) ? 0 : (int) Math.ceil(cx * (ow - 1) / 8.0);
+            colEnd[cx] = (cx == 7) ? ow : (int) Math.ceil((cx + 1) * (ow - 1) / 8.0);
+            if (colStart[cx] > ow) colStart[cx] = ow;
+            if (colEnd[cx] > ow) colEnd[cx] = ow;
+        }
+
+        for (int dy = 0; dy < oh; dy++) {
+            double gv = dy * invOutH;
+            int cy = (int) gv;
+            if (cy > 7) cy = 7;
+            double ty = gv - cy;
+            int r0Base = cy * 18;
+            int r1Base = r0Base + 18;
+            for (int gx = 0; gx < 9; gx++) {
+                int off = gx * 2;
+                double x0 = meshXY162[r0Base + off];
+                double y0 = meshXY162[r0Base + off + 1];
+                double x1 = meshXY162[r1Base + off];
+                double y1 = meshXY162[r1Base + off + 1];
+                rowX[gx] = x0 + (x1 - x0) * ty;
+                rowY[gx] = y0 + (y1 - y0) * ty;
+            }
+            int outRow = dy * ow;
+            for (int cx = 0; cx < 8; cx++) {
+                int xStart = colStart[cx];
+                int xEnd = colEnd[cx];
+                if (xStart >= xEnd) continue;
+                double dxSpan = rowX[cx + 1] - rowX[cx];
+                double dySpan = rowY[cx + 1] - rowY[cx];
+                double tx0 = xStart * invOutW - cx;
+                int uFix = (int) Math.round((rowX[cx] + dxSpan * tx0) * 65536.0);
+                int vFix = (int) Math.round((rowY[cx] + dySpan * tx0) * 65536.0);
+                int duFix = (int) Math.round(dxSpan * invOutW * 65536.0);
+                int dvFix = (int) Math.round(dySpan * invOutW * 65536.0);
+
+                for (int dx = xStart; dx < xEnd; dx++) {
+                    int ix = uFix >> 16;
+                    int iy = vFix >> 16;
+                    if (ix < 0 || iy < 0 || ix > maxX || iy > maxY) {
+                        out[outRow + dx] = 255;
+                    } else {
+                        int ix1 = (ix < maxX) ? (ix + 1) : maxX;
+                        int iy1 = (iy < maxY) ? (iy + 1) : maxY;
+                        int fx = (uFix >> 8) & 0xFF;
+                        int fy = (vFix >> 8) & 0xFF;
+                        int ifx = 256 - fx;
+                        int ify = 256 - fy;
+                        int yOff0 = iy * w;
+                        int yOff1 = iy1 * w;
+                        int top = (lum[yOff0 + ix] * ifx + lum[yOff0 + ix1] * fx) >> 8;
+                        int bot = (lum[yOff1 + ix] * ifx + lum[yOff1 + ix1] * fx) >> 8;
+                        int v = (top * ify + bot * fy + 128) >> 8;
+                        out[outRow + dx] = v < 0 ? 0 : (v > 255 ? 255 : v);
+                    }
+                    uFix += duFix;
+                    vFix += dvFix;
+                }
+            }
+        }
+        return out;
+    }
+
+    /**
+     * Dewarps an ARGB_8888 pixel array using a 9x9 backward surface mesh {@code meshXY162}
+     * (162 floats: row-major 9x9 source {@code (x, y)} coordinates) into a flat {@code outW x outH}
+     * ARGB_8888 array using 16.16 fixed-point horizontal span stepping + bilinear sampling.
+     */
+    public static int[] warpMeshArgb(int[] argb, int w, int h,
+                                     float[] meshXY162, int outW, int outH) {
+        int ow = Math.max(1, outW);
+        int oh = Math.max(1, outH);
+        int[] out = new int[ow * oh];
+        if (argb == null || w <= 0 || h <= 0 || meshXY162 == null || meshXY162.length < 162) {
+            for (int i = 0; i < out.length; i++) out[i] = 0xFFFFFFFF;
+            return out;
+        }
+        final int maxX = w - 1;
+        final int maxY = h - 1;
+        final double invOutW = 8.0 / Math.max(1, ow - 1);
+        final double invOutH = 8.0 / Math.max(1, oh - 1);
+        final double[] rowX = new double[9];
+        final double[] rowY = new double[9];
+
+        final int[] colStart = new int[8];
+        final int[] colEnd = new int[8];
+        for (int cx = 0; cx < 8; cx++) {
+            colStart[cx] = (cx == 0) ? 0 : (int) Math.ceil(cx * (ow - 1) / 8.0);
+            colEnd[cx] = (cx == 7) ? ow : (int) Math.ceil((cx + 1) * (ow - 1) / 8.0);
+            if (colStart[cx] > ow) colStart[cx] = ow;
+            if (colEnd[cx] > ow) colEnd[cx] = ow;
+        }
+
+        for (int dy = 0; dy < oh; dy++) {
+            double gv = dy * invOutH;
+            int cy = (int) gv;
+            if (cy > 7) cy = 7;
+            double ty = gv - cy;
+            int r0Base = cy * 18;
+            int r1Base = r0Base + 18;
+            for (int gx = 0; gx < 9; gx++) {
+                int off = gx * 2;
+                double x0 = meshXY162[r0Base + off];
+                double y0 = meshXY162[r0Base + off + 1];
+                double x1 = meshXY162[r1Base + off];
+                double y1 = meshXY162[r1Base + off + 1];
+                rowX[gx] = x0 + (x1 - x0) * ty;
+                rowY[gx] = y0 + (y1 - y0) * ty;
+            }
+            int outRow = dy * ow;
+            for (int cx = 0; cx < 8; cx++) {
+                int xStart = colStart[cx];
+                int xEnd = colEnd[cx];
+                if (xStart >= xEnd) continue;
+                double dxSpan = rowX[cx + 1] - rowX[cx];
+                double dySpan = rowY[cx + 1] - rowY[cx];
+                double tx0 = xStart * invOutW - cx;
+                int uFix = (int) Math.round((rowX[cx] + dxSpan * tx0) * 65536.0);
+                int vFix = (int) Math.round((rowY[cx] + dySpan * tx0) * 65536.0);
+                int duFix = (int) Math.round(dxSpan * invOutW * 65536.0);
+                int dvFix = (int) Math.round(dySpan * invOutW * 65536.0);
+
+                for (int dx = xStart; dx < xEnd; dx++) {
+                    int ix = uFix >> 16;
+                    int iy = vFix >> 16;
+                    if (ix < 0 || iy < 0 || ix > maxX || iy > maxY) {
+                        out[outRow + dx] = 0xFFFFFFFF;
+                    } else {
+                        int ix1 = (ix < maxX) ? (ix + 1) : maxX;
+                        int iy1 = (iy < maxY) ? (iy + 1) : maxY;
+                        int fx = (uFix >> 8) & 0xFF;
+                        int fy = (vFix >> 8) & 0xFF;
+                        int ifx = 256 - fx;
+                        int ify = 256 - fy;
+                        int yOff0 = iy * w;
+                        int yOff1 = iy1 * w;
+                        int p00 = argb[yOff0 + ix];
+                        int p10 = argb[yOff0 + ix1];
+                        int p01 = argb[yOff1 + ix];
+                        int p11 = argb[yOff1 + ix1];
+
+                        int rTop = (((p00 >> 16) & 0xFF) * ifx + ((p10 >> 16) & 0xFF) * fx) >> 8;
+                        int rBot = (((p01 >> 16) & 0xFF) * ifx + ((p11 >> 16) & 0xFF) * fx) >> 8;
+                        int r = (rTop * ify + rBot * fy + 128) >> 8;
+
+                        int gTop = (((p00 >> 8) & 0xFF) * ifx + ((p10 >> 8) & 0xFF) * fx) >> 8;
+                        int gBot = (((p01 >> 8) & 0xFF) * ifx + ((p11 >> 8) & 0xFF) * fx) >> 8;
+                        int g = (gTop * ify + gBot * fy + 128) >> 8;
+
+                        int bTop = ((p00 & 0xFF) * ifx + (p10 & 0xFF) * fx) >> 8;
+                        int bBot = ((p01 & 0xFF) * ifx + (p11 & 0xFF) * fx) >> 8;
+                        int b = (bTop * ify + bBot * fy + 128) >> 8;
+
+                        out[outRow + dx] = 0xFF000000 | (r << 16) | (g << 8) | b;
+                    }
+                    uFix += duFix;
+                    vFix += dvFix;
+                }
+            }
+        }
+        return out;
+    }
 }
