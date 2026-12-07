@@ -27,9 +27,9 @@ Brother QL printers are *continuous-roll* thermal printers designed to cut label
 ## App Interface & Live Engine Showcase
 
 ### Android Share-to-Print & Live Telemetry UI
-True-aspect physical paper preview with high-contrast rulers (dark green in Light Mode, bright red in Dark Mode), Smart Scope chips, pinned **Copies + Print** bar, and fused multi-protocol printer status.
+Real Android screenshots captured on a Pixel 10 Pro showing live multi-protocol telemetry, 4-port health, true-aspect physical paper rulers, Smart Scope chips, and the pinned **Copies + Print** bar (all network IDs, addresses, and barcodes sanitized with synthetic placeholders):
 
-![Android App Screenshots](docs/ui-screenshots.svg)
+![Android App Screenshots](docs/phone-screenshots.png)
 
 ### Real-Time `QLN8` Extraction, Rectification, Adaptive Halftoning & 2-Color Output
 Rendered directly by `org.qlprint.QlLabelNet` and `BrotherRaster` on synthetic demo inputs with randomized non-routable barcodes (zero PII):
