@@ -85,14 +85,15 @@ public class TestLabelNet {
     public static void main(String[] args) throws Exception {
         Random rnd = new Random(12345L);
 
-        // 1. Model file size & INT8 load check (QLN5: ~4.8 MiB, < 10 MB)
+        // 1. Model file size & INT8 load check (QLN6: ~3.1 MiB, 1.5..10 MB)
         File modelFile = new File("res/raw/ql_label_net.bin");
-        check("Embedded QLN5 Mixed INT8-H model exists & 2..10 MB (" + modelFile.length() + " bytes)",
-                modelFile.exists() && modelFile.length() > 2000000 && modelFile.length() < 10000000);
+        check("Embedded QLN6 Flat-NHWC Mixed INT8-H model exists & 1.5..10 MB (" + modelFile.length() + " bytes)",
+                modelFile.exists() && modelFile.length() > 1500000 && modelFile.length() < 10000000);
         QlLabelNet net;
         try (FileInputStream fis = new FileInputStream(modelFile)) {
             net = QlLabelNet.load(fis);
         }
+        net.warmup();
 
         // 2. 2D Matrix Code detector (QR positive vs plain text & 1D barcode negative)
         BufferedImage qrImg = new BufferedImage(300, 300, BufferedImage.TYPE_INT_RGB);
@@ -282,7 +283,7 @@ public class TestLabelNet {
                         d.x0, d.y0, d.x1, d.y1, Arrays.toString(snap), d.confidence, d.rot90Prob, d.angleDeg, ms);
             }
             check("Live Amazon Page 1: QlLabelNet + edge snap matches exact UPS box & rot90=true", okP1);
-            check("QlLabelNet QLN5 inference latency < 1000 ms (" + String.format(Locale.US, "%.1f ms", ms) + ")", ms < 1000.0);
+            check("QlLabelNet QLN6 inference latency < 1000 ms (" + String.format(Locale.US, "%.1f ms", ms) + ")", ms < 1000.0);
         }
 
         File realP2 = new File("/home/a/.gemini/antigravity-cli/brain/2007aba7-b04e-4056-a71f-ee7f4d01e622/scratch/amazon_page2_preview.png");
@@ -556,6 +557,47 @@ public class TestLabelNet {
         boolean blurWhiteBarOk = BrotherRaster.hasBarcode1D(blurWhiteRestored, 480, 320, 20, 60, 460, 260);
         check("QLN5 restoreLabelLuminance: blurred barcode on white page sharpened without ringing",
                 blurWhiteSharpened && blurWhiteQuietOk && blurWhiteBarOk);
+
+        // 19. QLN6 3D Perspective Homography: trapezoid-warped 1D barcode rectified back to hasBarcode1D == true
+        int hw = 360, hh = 240;
+        int[] flatBc = new int[hw * hh];
+        Arrays.fill(flatBc, 255);
+        for (int x = 36; x < hw - 36; x += 10) {
+            int bw = ((x / 10) % 3 == 0) ? 6 : 3;
+            for (int y = 40; y < hh - 40; y++) {
+                for (int dx = 0; dx < bw && x + dx < hw; dx++) {
+                    flatBc[y * hw + x + dx] = 0;
+                }
+            }
+        }
+        float[] trapQ = new float[]{100f, 40f, 380f, 60f, 440f, 320f, 40f, 300f};
+        double[] Hmat = BrotherRaster.solveHomography3x3(trapQ, hw, hh);
+        boolean okHomog = Hmat != null && BrotherRaster.isPerspectiveQuadNeeded(trapQ, 40, 40, 440, 320);
+        if (okHomog) {
+            double a00 = Hmat[0], a01 = Hmat[1], a02 = Hmat[2];
+            double a10 = Hmat[3], a11 = Hmat[4], a12 = Hmat[5];
+            double a20 = Hmat[6], a21 = Hmat[7], a22 = Hmat[8];
+            double det = a00 * (a11 * a22 - a12 * a21) - a01 * (a10 * a22 - a12 * a20) + a02 * (a10 * a21 - a11 * a20);
+            double[] invH = new double[]{
+                    (a11 * a22 - a12 * a21) / det, (a02 * a21 - a01 * a22) / det, (a01 * a12 - a02 * a11) / det,
+                    (a12 * a20 - a10 * a22) / det, (a00 * a22 - a02 * a20) / det, (a02 * a10 - a00 * a12) / det,
+                    (a10 * a21 - a11 * a20) / det, (a01 * a20 - a00 * a21) / det, (a00 * a11 - a01 * a10) / det
+            };
+            int cw = 480, ch = 360;
+            int[] warped = new int[cw * ch];
+            Arrays.fill(warped, 220);
+            for (int cy = 0; cy < ch; cy++) {
+                for (int cx = 0; cx < cw; cx++) {
+                    double dn = invH[6] * cx + invH[7] * cy + invH[8];
+                    int ix = (int) Math.round((invH[0] * cx + invH[1] * cy + invH[2]) / dn);
+                    int iy = (int) Math.round((invH[3] * cx + invH[4] * cy + invH[5]) / dn);
+                    if (ix >= 0 && ix < hw && iy >= 0 && iy < hh) warped[cy * cw + cx] = flatBc[iy * hw + ix];
+                }
+            }
+            int[] rectBc = BrotherRaster.warpPerspectiveLuminance(warped, cw, ch, trapQ, hw, hh);
+            okHomog = BrotherRaster.hasBarcode1D(rectBc, hw, hh, 0, 0, hw - 1, hh - 1);
+        }
+        check("QLN6 solveHomography3x3 + warpPerspectiveLuminance rectifies trapezoid 1D barcode", okHomog);
 
         System.out.println(fails == 0 ? "TestLabelNet: ALL PASSED" : fails + " FAILURES");
         if (fails > 0) System.exit(1);

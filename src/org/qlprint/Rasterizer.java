@@ -243,6 +243,21 @@ public final class Rasterizer {
                 } finally {
                     in.close();
                 }
+                final QlLabelNet loaded = cachedLabelNet;
+                if (loaded != null) {
+                    Thread t = new Thread(new Runnable() {
+                        @Override
+                        public void run() {
+                            try {
+                                loaded.warmup();
+                            } catch (Throwable ignored) {
+                            }
+                        }
+                    }, "qln6-warmup");
+                    t.setDaemon(true);
+                    t.setPriority(Thread.MIN_PRIORITY);
+                    t.start();
+                }
             } catch (Throwable ignored) {
             }
         }
@@ -328,6 +343,26 @@ public final class Rasterizer {
         return detectCrop(page300, marginPx, cropMode, null);
     }
 
+    private static QlLabelNet.Detection scaleDetectionToFull(QlLabelNet.Detection d, int step, int w, int h) {
+        if (d == null) return null;
+        if (step <= 1) return d;
+        float[] scaledQuad = null;
+        if (d.quadXY != null && d.quadXY.length >= 8) {
+            scaledQuad = new float[8];
+            for (int i = 0; i < 4; i++) {
+                scaledQuad[i * 2] = Math.max(0f, Math.min(w - 1f, d.quadXY[i * 2] * step));
+                scaledQuad[i * 2 + 1] = Math.max(0f, Math.min(h - 1f, d.quadXY[i * 2 + 1] * step));
+            }
+        }
+        int sx0 = Math.max(0, Math.min(w - 2, d.x0 * step));
+        int sy0 = Math.max(0, Math.min(h - 2, d.y0 * step));
+        int sx1 = Math.max(sx0 + 1, Math.min(w - 1, d.x1 * step + step - 1));
+        int sy1 = Math.max(sy0 + 1, Math.min(h - 1, d.y1 * step + step - 1));
+        return new QlLabelNet.Detection(sx0, sy0, sx1, sy1, d.kind, d.confidence,
+                d.rot90Prob, d.rot180Prob, d.angleDeg, d.aspectFix,
+                d.illuminationNeed, d.sharpenNeed, scaledQuad, d.orientQuadrant);
+    }
+
     private static int[] detectCrop(Bitmap page300, int marginPx, int cropMode,
                                     QlLabelNet.Detection[] outHint) {
         int w = page300.getWidth();
@@ -338,7 +373,9 @@ public final class Rasterizer {
                 List<QlLabelNet.Detection> dets = cachedLabelNet.predict(pl.lum, pl.w, pl.h, 0.42f);
                 if (!dets.isEmpty()) {
                     QlLabelNet.Detection d = dets.get(0);
-                    if (outHint != null && outHint.length > 0) outHint[0] = d;
+                    if (outHint != null && outHint.length > 0) {
+                        outHint[0] = scaleDetectionToFull(d, pl.step, w, h);
+                    }
                     int[] refined = BrotherRaster.refinePredictedLabelBox(
                             pl.lum, pl.w, pl.h, d.x0, d.y0, d.x1, d.y1);
                     int pad = Math.min(Math.max(0, marginPx), 10);
@@ -370,7 +407,9 @@ public final class Rasterizer {
                         }
                     }
                     if (bestRefined != null) {
-                        if (outHint != null && outHint.length > 0) outHint[0] = bestDet;
+                        if (outHint != null && outHint.length > 0) {
+                            outHint[0] = scaleDetectionToFull(bestDet, pl.step, w, h);
+                        }
                         return mapSubRect(bestRefined, pl.step, w, h, Math.max(0, marginPx));
                     }
                 }
@@ -451,7 +490,7 @@ public final class Rasterizer {
                         int[] refined = BrotherRaster.refinePredictedLabelBox(
                                 pl.lum, pl.w, pl.h, d.x0, d.y0, d.x1, d.y1);
                         crops.add(mapSubRect(refined, pl.step, w, h, pad));
-                        if (outHints != null) outHints.add(d);
+                        if (outHints != null) outHints.add(scaleDetectionToFull(d, pl.step, w, h));
                     }
                     return crops;
                 }
@@ -479,7 +518,7 @@ public final class Rasterizer {
                         if (BrotherRaster.scoreNeuralCandidate(
                                 pl.lum, pl.w, pl.h, refined, d.confidence) > 0f) {
                             crops.add(mapSubRect(refined, pl.step, w, h, Math.max(0, marginPx)));
-                            if (outHints != null) outHints.add(d);
+                            if (outHints != null) outHints.add(scaleDetectionToFull(d, pl.step, w, h));
                         }
                     }
                     if (!crops.isEmpty()) {
@@ -880,8 +919,14 @@ public final class Rasterizer {
 
         int shrinkPct = BrotherRaster.computeShrinkPercent(cw, ch, Math.min(scaleX, scaleY), rollMm, dieCut);
         String warning = BrotherRaster.checkShrinkWarning(cw, ch, Math.min(scaleX, scaleY), rollMm, dieCut);
-        Bitmap dst = placeOnCanvas(src, crop, rotDeg + fineSkew, scaleX, scaleY, devicePx, printablePx,
-                rightMargin, rows);
+        boolean usePerspective = (neuralHint != null && neuralHint.quadXY != null && crop != null
+                && BrotherRaster.isPerspectiveQuadNeeded(
+                        neuralHint.quadXY, crop[0], crop[1], crop[2], crop[3]));
+        Bitmap dst = usePerspective
+                ? placeOnCanvasPerspective(src, neuralHint.quadXY, rotDeg, wDim * scaleX, hDim * scaleY,
+                        devicePx, printablePx, rightMargin, rows)
+                : placeOnCanvas(src, crop, rotDeg + fineSkew, scaleX, scaleY, devicePx, printablePx,
+                        rightMargin, rows);
         try {
             if (twoColor) {
                 byte[][] layers = packTwoColor(dst, thresholdByte, halftoneMode, tuning);
@@ -1162,30 +1207,66 @@ public final class Rasterizer {
                 : new RectF(0, 0, w300, h300);
         int drawW = Math.max(1, Math.round(wDim * scaleX));
         int drawH = Math.max(1, Math.round(hDim * scaleY));
-        Matrix pdfM = new Matrix();
-        pdfM.setScale(RENDER_SCALE, RENDER_SCALE);
-        pdfM.postTranslate(-srcRect300.centerX(), -srcRect300.centerY());
-        float totalAngle = rotDeg + fineSkew;
-        if (Math.abs(totalAngle) >= 0.30f) pdfM.postRotate(totalAngle);
-        pdfM.postScale(scaleX, scaleY);
-        pdfM.postTranslate(drawW / 2f, drawH / 2f);
 
-        Bitmap labelBmp = Bitmap.createBitmap(drawW, drawH, Bitmap.Config.ARGB_8888);
-        labelBmp.eraseColor(Color.WHITE);
-        page.render(labelBmp, null, pdfM, PdfRenderer.Page.RENDER_MODE_FOR_PRINT);
+        float[] pdfQuad300 = null;
+        if (neuralHint != null && neuralHint.quadXY != null && neuralHint.quadXY.length >= 8 && crop300 != null) {
+            float[] q300 = new float[8];
+            for (int i = 0; i < 4; i++) {
+                q300[i * 2] = Math.max(0f, Math.min(w300 - 1f, neuralHint.quadXY[i * 2] * proxyDiv));
+                q300[i * 2 + 1] = Math.max(0f, Math.min(h300 - 1f, neuralHint.quadXY[i * 2 + 1] * proxyDiv));
+            }
+            if (BrotherRaster.isPerspectiveQuadNeeded(q300, crop300[0], crop300[1], crop300[2], crop300[3])) {
+                pdfQuad300 = q300;
+            }
+        }
 
-        int areaLeft = devicePx - rightMargin - printablePx;
-        Bitmap dst = Bitmap.createBitmap(devicePx, rows, Bitmap.Config.ARGB_8888);
-        dst.eraseColor(Color.WHITE);
-        try {
-            Canvas c = new Canvas(dst);
-            c.save();
-            c.clipRect(areaLeft, 0, areaLeft + printablePx, rows);
-            c.drawBitmap(labelBmp, areaLeft + (printablePx - drawW) / 2f,
-                    (rows - drawH) / 2f, null);
-            c.restore();
-        } finally {
-            labelBmp.recycle();
+        Bitmap dst;
+        if (pdfQuad300 != null) {
+            int rawW = Math.max(1, Math.round(srcRect300.width()));
+            int rawH = Math.max(1, Math.round(srcRect300.height()));
+            Matrix rawM = new Matrix();
+            rawM.setScale(RENDER_SCALE, RENDER_SCALE);
+            rawM.postTranslate(-srcRect300.left, -srcRect300.top);
+            Bitmap rawCropBmp = Bitmap.createBitmap(rawW, rawH, Bitmap.Config.ARGB_8888);
+            rawCropBmp.eraseColor(Color.WHITE);
+            try {
+                page.render(rawCropBmp, null, rawM, PdfRenderer.Page.RENDER_MODE_FOR_PRINT);
+                float[] localQuad = new float[8];
+                for (int i = 0; i < 4; i++) {
+                    localQuad[i * 2] = pdfQuad300[i * 2] - srcRect300.left;
+                    localQuad[i * 2 + 1] = pdfQuad300[i * 2 + 1] - srcRect300.top;
+                }
+                dst = placeOnCanvasPerspective(rawCropBmp, localQuad, rotDeg, wDim * scaleX, hDim * scaleY,
+                        devicePx, printablePx, rightMargin, rows);
+            } finally {
+                rawCropBmp.recycle();
+            }
+        } else {
+            Matrix pdfM = new Matrix();
+            pdfM.setScale(RENDER_SCALE, RENDER_SCALE);
+            pdfM.postTranslate(-srcRect300.centerX(), -srcRect300.centerY());
+            float totalAngle = rotDeg + fineSkew;
+            if (Math.abs(totalAngle) >= 0.30f) pdfM.postRotate(totalAngle);
+            pdfM.postScale(scaleX, scaleY);
+            pdfM.postTranslate(drawW / 2f, drawH / 2f);
+
+            Bitmap labelBmp = Bitmap.createBitmap(drawW, drawH, Bitmap.Config.ARGB_8888);
+            labelBmp.eraseColor(Color.WHITE);
+            page.render(labelBmp, null, pdfM, PdfRenderer.Page.RENDER_MODE_FOR_PRINT);
+
+            int areaLeft = devicePx - rightMargin - printablePx;
+            dst = Bitmap.createBitmap(devicePx, rows, Bitmap.Config.ARGB_8888);
+            dst.eraseColor(Color.WHITE);
+            try {
+                Canvas c = new Canvas(dst);
+                c.save();
+                c.clipRect(areaLeft, 0, areaLeft + printablePx, rows);
+                c.drawBitmap(labelBmp, areaLeft + (printablePx - drawW) / 2f,
+                        (rows - drawH) / 2f, null);
+                c.restore();
+            } finally {
+                labelBmp.recycle();
+            }
         }
         try {
             if (twoColor) {
@@ -1279,6 +1360,45 @@ public final class Rasterizer {
         c.clipRect(areaLeft, 0, areaLeft + printablePx, rows);
         c.clipRect(mapped);
         c.drawBitmap(src, tm, new Paint(Paint.FILTER_BITMAP_FLAG));
+        c.restore();
+        return dst;
+    }
+
+    /** Perspective-rectifies a 4-corner quad (TL, TR, BR, BL) onto the printable canvas via Matrix.setPolyToPoly. */
+    private static Bitmap placeOnCanvasPerspective(Bitmap src, float[] srcQuad8, int rotDeg,
+                                                   float drawW, float drawH,
+                                                   int devicePx, int printablePx, int rightMargin,
+                                                   int rows) {
+        int areaLeft = devicePx - rightMargin - printablePx;
+        float cx = areaLeft + printablePx / 2f;
+        float cy = rows / 2f;
+        float l = cx - drawW / 2f;
+        float t = cy - drawH / 2f;
+        float r = cx + drawW / 2f;
+        float b = cy + drawH / 2f;
+
+        float[] dstQuad;
+        int normRot = ((rotDeg % 360) + 360) % 360;
+        if (normRot == 90) {
+            dstQuad = new float[]{r, t, r, b, l, b, l, t};
+        } else if (normRot == 180) {
+            dstQuad = new float[]{r, b, l, b, l, t, r, t};
+        } else if (normRot == 270) {
+            dstQuad = new float[]{l, b, l, t, r, t, r, b};
+        } else {
+            dstQuad = new float[]{l, t, r, t, r, b, l, b};
+        }
+
+        Matrix pm = new Matrix();
+        pm.setPolyToPoly(srcQuad8, 0, dstQuad, 0, 4);
+
+        Bitmap dst = Bitmap.createBitmap(devicePx, rows, Bitmap.Config.ARGB_8888);
+        dst.eraseColor(Color.WHITE);
+        Canvas c = new Canvas(dst);
+        c.save();
+        c.clipRect(areaLeft, 0, areaLeft + printablePx, rows);
+        c.clipRect(l, t, r, b);
+        c.drawBitmap(src, pm, new Paint(Paint.FILTER_BITMAP_FLAG));
         c.restore();
         return dst;
     }

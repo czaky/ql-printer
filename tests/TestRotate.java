@@ -226,6 +226,62 @@ public class TestRotate {
         check("Plain text 'OOOO 0000' never triggers bullseye aspectFix (" + oFix + ")",
                 Math.abs(oFix - 1.0f) < 0.05f);
 
+        // 3D Perspective Homography rectification: synthetically trapezoid-warped 1D barcode -> flat barcode
+        int flatW = 360, flatH = 240;
+        int[] flatBc = new int[flatW * flatH];
+        java.util.Arrays.fill(flatBc, 255);
+        for (int x = 36; x < flatW - 36; x += 10) {
+            int bw = ((x / 10) % 3 == 0) ? 6 : 3;
+            for (int y = 40; y < flatH - 40; y++) {
+                for (int dx = 0; dx < bw && x + dx < flatW; dx++) {
+                    flatBc[y * flatW + x + dx] = 0;
+                }
+            }
+        }
+        check("Flat synthetic 1D barcode baseline hasBarcode1D == true",
+                BrotherRaster.hasBarcode1D(flatBc, flatW, flatH, 0, 0, flatW - 1, flatH - 1));
+
+        // Forward-warp flatBc into a severe 3D trapezoid inside a 480x360 canvas
+        int canW = 480, canH = 360;
+        float[] trapQuad = new float[]{105f, 45f, 375f, 65f, 435f, 315f, 45f, 295f};
+        check("isPerspectiveQuadNeeded true for 3D trapezoid quad",
+                BrotherRaster.isPerspectiveQuadNeeded(trapQuad, 45, 45, 435, 315));
+        float[] axisRect = new float[]{45f, 45f, 435f, 45f, 435f, 315f, 45f, 315f};
+        check("isPerspectiveQuadNeeded false for axis-aligned rectangle",
+                !BrotherRaster.isPerspectiveQuadNeeded(axisRect, 45, 45, 435, 315));
+
+        double[] HdstToSrc = BrotherRaster.solveHomography3x3(trapQuad, flatW, flatH);
+        check("solveHomography3x3 returns valid 9-element matrix", HdstToSrc != null && HdstToSrc.length == 9);
+
+        // Build trapezoid-warped canvas by splatting with inverse of trapQuad -> flatBc
+        int[] warped = new int[canW * canH];
+        java.util.Arrays.fill(warped, 220);
+        // Solve canvas -> flatBc by mapping trapQuad to [0..flatW-1, 0..flatH-1] via 3x3 matrix inverse
+        double a00 = HdstToSrc[0], a01 = HdstToSrc[1], a02 = HdstToSrc[2];
+        double a10 = HdstToSrc[3], a11 = HdstToSrc[4], a12 = HdstToSrc[5];
+        double a20 = HdstToSrc[6], a21 = HdstToSrc[7], a22 = HdstToSrc[8];
+        double det = a00 * (a11 * a22 - a12 * a21) - a01 * (a10 * a22 - a12 * a20) + a02 * (a10 * a21 - a11 * a20);
+        double[] invH = new double[]{
+                (a11 * a22 - a12 * a21) / det, (a02 * a21 - a01 * a22) / det, (a01 * a12 - a02 * a11) / det,
+                (a12 * a20 - a10 * a22) / det, (a00 * a22 - a02 * a20) / det, (a02 * a10 - a00 * a12) / det,
+                (a10 * a21 - a11 * a20) / det, (a01 * a20 - a00 * a21) / det, (a00 * a11 - a01 * a10) / det
+        };
+        for (int cy = 0; cy < canH; cy++) {
+            for (int cx = 0; cx < canW; cx++) {
+                double dn = invH[6] * cx + invH[7] * cy + invH[8];
+                double fx = (invH[0] * cx + invH[1] * cy + invH[2]) / dn;
+                double fy = (invH[3] * cx + invH[4] * cy + invH[5]) / dn;
+                int ix = (int) Math.round(fx);
+                int iy = (int) Math.round(fy);
+                if (ix >= 0 && ix < flatW && iy >= 0 && iy < flatH) {
+                    warped[cy * canW + cx] = flatBc[iy * flatW + ix];
+                }
+            }
+        }
+        int[] rectified = BrotherRaster.warpPerspectiveLuminance(warped, canW, canH, trapQuad, flatW, flatH);
+        check("warpPerspectiveLuminance rectifies 3D trapezoid barcode back to hasBarcode1D == true",
+                BrotherRaster.hasBarcode1D(rectified, flatW, flatH, 0, 0, flatW - 1, flatH - 1));
+
         System.out.println(fails == 0 ? "TestRotate: ALL PASSED" : fails + " FAILURES");
         if (fails > 0) System.exit(1);
     }

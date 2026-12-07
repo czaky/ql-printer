@@ -5209,4 +5209,158 @@ public final class BrotherRaster {
         }
         return o.toByteArray();
     }
+
+    // ---- Pure-Java 3D Perspective Homography (QLN6 4-Corner Quad Rectification) ----
+
+    /**
+     * Solves the 3x3 inverse homography matrix mapping destination rectangle corners
+     * {@code (0,0), (dstW-1,0), (dstW-1,dstH-1), (0,dstH-1)} to source quad corners
+     * {@code srcQuad8 = [x0,y0, x1,y1, x2,y2, x3,y3]} (page-TL, page-TR, page-BR, page-BL)
+     * via 8x8 Gaussian elimination with partial pivoting. Returns {@code double[9]} or null if singular.
+     */
+    public static double[] solveHomography3x3(float[] srcQuad8, float dstW, float dstH) {
+        if (srcQuad8 == null || srcQuad8.length < 8 || dstW < 2f || dstH < 2f) return null;
+        double dw = dstW - 1.0;
+        double dh = dstH - 1.0;
+        double[] ux = {0.0, dw, dw, 0.0};
+        double[] uy = {0.0, 0.0, dh, dh};
+        double[][] a = new double[8][9];
+        for (int i = 0; i < 4; i++) {
+            double u = ux[i];
+            double v = uy[i];
+            double sx = srcQuad8[i * 2];
+            double sy = srcQuad8[i * 2 + 1];
+            int r0 = i * 2;
+            int r1 = r0 + 1;
+            a[r0][0] = u;  a[r0][1] = v;  a[r0][2] = 1.0;
+            a[r0][3] = 0;  a[r0][4] = 0;  a[r0][5] = 0;
+            a[r0][6] = -sx * u; a[r0][7] = -sx * v; a[r0][8] = sx;
+
+            a[r1][0] = 0;  a[r1][1] = 0;  a[r1][2] = 0;
+            a[r1][3] = u;  a[r1][4] = v;  a[r1][5] = 1.0;
+            a[r1][6] = -sy * u; a[r1][7] = -sy * v; a[r1][8] = sy;
+        }
+        for (int col = 0; col < 8; col++) {
+            int piv = col;
+            double maxAbs = Math.abs(a[col][col]);
+            for (int r = col + 1; r < 8; r++) {
+                double v = Math.abs(a[r][col]);
+                if (v > maxAbs) {
+                    maxAbs = v;
+                    piv = r;
+                }
+            }
+            if (maxAbs < 1e-12) return null;
+            if (piv != col) {
+                double[] tmp = a[col];
+                a[col] = a[piv];
+                a[piv] = tmp;
+            }
+            double diag = a[col][col];
+            for (int c = col; c < 9; c++) a[col][c] /= diag;
+            for (int r = 0; r < 8; r++) {
+                if (r == col) continue;
+                double f = a[r][col];
+                if (f == 0.0) continue;
+                for (int c = col; c < 9; c++) a[r][c] -= f * a[col][c];
+            }
+        }
+        return new double[]{
+                a[0][8], a[1][8], a[2][8],
+                a[3][8], a[4][8], a[5][8],
+                a[6][8], a[7][8], 1.0
+        };
+    }
+
+    /**
+     * Returns true when {@code quad8} (TL, TR, BR, BL) is strictly convex and deviates from the
+     * axis-aligned rectangle {@code [x0, y0, x1, y1]} by at least 2.5% of the box span.
+     */
+    public static boolean isPerspectiveQuadNeeded(float[] quad8, int x0, int y0, int x1, int y1) {
+        if (quad8 == null || quad8.length < 8) return false;
+        int sign = 0;
+        for (int i = 0; i < 4; i++) {
+            int j = (i + 1) & 3;
+            int k = (i + 2) & 3;
+            double dx1 = quad8[j * 2] - quad8[i * 2];
+            double dy1 = quad8[j * 2 + 1] - quad8[i * 2 + 1];
+            double dx2 = quad8[k * 2] - quad8[j * 2];
+            double dy2 = quad8[k * 2 + 1] - quad8[j * 2 + 1];
+            double cross = dx1 * dy2 - dy1 * dx2;
+            if (Math.abs(cross) < 1e-2) return false;
+            int s = cross > 0 ? 1 : -1;
+            if (sign == 0) sign = s;
+            else if (sign != s) return false;
+        }
+        float qx0 = Math.min(Math.min(quad8[0], quad8[2]), Math.min(quad8[4], quad8[6]));
+        float qy0 = Math.min(Math.min(quad8[1], quad8[3]), Math.min(quad8[5], quad8[7]));
+        float qx1 = Math.max(Math.max(quad8[0], quad8[2]), Math.max(quad8[4], quad8[6]));
+        float qy1 = Math.max(Math.max(quad8[1], quad8[3]), Math.max(quad8[5], quad8[7]));
+        if (boxIou(Math.round(qx0), Math.round(qy0), Math.round(qx1), Math.round(qy1),
+                x0, y0, x1, y1) < 0.65f) {
+            return false;
+        }
+        double topLen = Math.hypot(quad8[2] - quad8[0], quad8[3] - quad8[1]);
+        double botLen = Math.hypot(quad8[4] - quad8[6], quad8[5] - quad8[7]);
+        double leftLen = Math.hypot(quad8[6] - quad8[0], quad8[7] - quad8[1]);
+        double rightLen = Math.hypot(quad8[4] - quad8[2], quad8[5] - quad8[3]);
+        double hDiff = Math.abs(topLen - botLen) / Math.max(1.0, Math.max(topLen, botLen));
+        double vDiff = Math.abs(leftLen - rightLen) / Math.max(1.0, Math.max(leftLen, rightLen));
+        return hDiff >= 0.055 || vDiff >= 0.055;
+    }
+
+    /**
+     * Bilinear inverse-homography rectification of a grayscale luminance image from {@code quad8}
+     * (TL, TR, BR, BL) into a flat {@code outW x outH} luminance array.
+     */
+    public static int[] warpPerspectiveLuminance(int[] lum, int w, int h,
+                                                 float[] quad8, int outW, int outH) {
+        int[] out = new int[Math.max(1, outW) * Math.max(1, outH)];
+        if (lum == null || w <= 0 || h <= 0 || outW <= 0 || outH <= 0) return out;
+        double[] H = solveHomography3x3(quad8, outW, outH);
+        if (H == null) {
+            for (int i = 0; i < out.length; i++) out[i] = 255;
+            return out;
+        }
+        final double h0 = H[0], h1 = H[1], h2 = H[2];
+        final double h3 = H[3], h4 = H[4], h5 = H[5];
+        final double h6 = H[6], h7 = H[7], h8 = H[8];
+        final int maxX = w - 1;
+        final int maxY = h - 1;
+        for (int dy = 0; dy < outH; dy++) {
+            int rowBase = dy * outW;
+            double nxBase = h1 * dy + h2;
+            double nyBase = h4 * dy + h5;
+            double dnBase = h7 * dy + h8;
+            for (int dx = 0; dx < outW; dx++) {
+                double dn = h6 * dx + dnBase;
+                if (Math.abs(dn) < 1e-9) {
+                    out[rowBase + dx] = 255;
+                    continue;
+                }
+                double invDn = 1.0 / dn;
+                double sx = (h0 * dx + nxBase) * invDn;
+                double sy = (h3 * dx + nyBase) * invDn;
+                if (sx < 0.0 || sy < 0.0 || sx > maxX || sy > maxY) {
+                    out[rowBase + dx] = 255;
+                    continue;
+                }
+                int x0 = (int) sx;
+                int y0 = (int) sy;
+                int x1 = Math.min(maxX, x0 + 1);
+                int y1 = Math.min(maxY, y0 + 1);
+                double fx = sx - x0;
+                double fy = sy - y0;
+                double v00 = lum[y0 * w + x0];
+                double v10 = lum[y0 * w + x1];
+                double v01 = lum[y1 * w + x0];
+                double v11 = lum[y1 * w + x1];
+                double v0 = v00 + (v10 - v00) * fx;
+                double v1 = v01 + (v11 - v01) * fx;
+                int v = (int) Math.round(v0 + (v1 - v0) * fy);
+                out[rowBase + dx] = v < 0 ? 0 : (v > 255 ? 255 : v);
+            }
+        }
+        return out;
+    }
 }

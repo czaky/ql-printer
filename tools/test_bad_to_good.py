@@ -89,6 +89,7 @@ public class BadToGoodRunner {
             float netAngle = 0f;
             float netRot90 = -1f, netRot180 = -1f, netAsp = 1.0f;
             float netIllum = 0f, netSharp = 0f;
+            float[] netQuad = null;
             if (!dets.isEmpty()) {
                 QlLabelNet.Detection d = dets.get(0);
                 conf = d.confidence;
@@ -98,6 +99,7 @@ public class BadToGoodRunner {
                 netAsp = d.aspectFix;
                 netIllum = d.illuminationNeed;
                 netSharp = d.sharpenNeed;
+                netQuad = d.quadXY;
                 box = BrotherRaster.refinePredictedLabelBox(lum, w, h, d.x0, d.y0, d.x1, d.y1);
             } else {
                 List<int[]> framed = BrotherRaster.detectFramedLabels(lum, w, h);
@@ -110,14 +112,29 @@ public class BadToGoodRunner {
 
             int cw = Math.max(1, box[2] - box[0] + 1);
             int ch = Math.max(1, box[3] - box[1] + 1);
-            BufferedImage cropped = src.getSubimage(box[0], box[1], cw, ch);
-            int[] cLum = toLum(cropped);
+            boolean usedPerspective = (netQuad != null && BrotherRaster.isPerspectiveQuadNeeded(
+                    netQuad, box[0], box[1], box[2], box[3]));
+            BufferedImage cropped;
+            int[] cLum;
+            if (usedPerspective) {
+                cLum = BrotherRaster.warpPerspectiveLuminance(lum, w, h, netQuad, cw, ch);
+                cropped = new BufferedImage(cw, ch, BufferedImage.TYPE_INT_RGB);
+                for (int yy = 0; yy < ch; yy++) {
+                    for (int xx = 0; xx < cw; xx++) {
+                        int v = cLum[yy * cw + xx];
+                        cropped.setRGB(xx, yy, (v << 16) | (v << 8) | v);
+                    }
+                }
+            } else {
+                cropped = src.getSubimage(box[0], box[1], cw, ch);
+                cLum = toLum(cropped);
+            }
 
             BrotherRaster.AutoLayoutTransform tf = BrotherRaster.detectDistortedLabelTransform(
                     cLum, cw, ch, 1200, 1800, true, netRot90, netRot180, netAsp);
             float fineSkew = tf.autoStretch ? 0f
                     : BrotherRaster.estimateFineSkewDeg(cLum, cw, ch, 0, 0, cw - 1, ch - 1);
-            if (!tf.autoStretch && fineSkew == 0f && Math.abs(netAngle) >= 2.5f) {
+            if (!tf.autoStretch && !usedPerspective && fineSkew == 0f && Math.abs(netAngle) >= 2.5f) {
                 fineSkew = netAngle;
             }
             float totalDeg = tf.rotDeg + fineSkew;
@@ -165,22 +182,25 @@ public class BadToGoodRunner {
 """
 
 
-def _load_bad_train_set():
-    """Exact set of relative paths used in training (idx % 10 != 0 in sorted teacher_annotations.json)."""
+def _load_bad_splits():
+    """Exact sets of Teacher-annotated barcode-bearing paths: (all_ann, train_rels, val_rels)."""
     ann_path = os.path.join(DIR_BAD, "teacher_annotations.json")
-    train_rels = set()
+    all_ann, train_rels, val_rels = set(), set(), set()
     if os.path.exists(ann_path):
         with open(ann_path, "r", encoding="utf-8") as f:
             ann = json.load(f)
         for idx, (rel, _) in enumerate(sorted(ann.items())):
+            all_ann.add(rel)
             if idx % 10 != 0:
                 train_rels.add(rel)
-    return train_rels
+            else:
+                val_rels.add(rel)
+    return all_ann, train_rels, val_rels
 
 
 def main():
     bc_model = YOLO(os.path.join(DIR_REF, "YOLOV8s_Barcode_Detection.pt"))
-    bad_train = _load_bad_train_set()
+    bad_ann, bad_train, bad_val = _load_bad_splits()
     work = tempfile.mkdtemp(prefix="ql_b2g_")
     try:
         cls_dir = os.path.join(work, "cls")
@@ -200,23 +220,25 @@ def main():
         os.makedirs(out_dir)
         os.makedirs(comp_dir)
 
-        # Suite 1: ALL 187 real skewed cardboard-box waybills (tagging unseen & legacy [:20])
+        # Suite 1: ALL barcode-bearing real skewed cardboard-box waybills (144 Teacher-verifiable; unseen = idx%10==0)
         w_dir = os.path.join(DIR_BAD, "skewed_waybills")
-        wb_files = sorted(fn for fn in os.listdir(w_dir) if fn.endswith(".jpg"))
+        wb_files = sorted(fn for fn in os.listdir(w_dir) if fn.endswith(".jpg") and ("skewed_waybills/" + fn) in bad_ann)
         for idx, fn in enumerate(wb_files):
+            rel = "skewed_waybills/" + fn
             tags = ["skewed_waybill_all"]
-            if ("skewed_waybills/" + fn) not in bad_train:
+            if rel in bad_val:
                 tags.append("skewed_waybill_unseen")
             if idx < 20:
                 tags.append("skewed_waybill_legacy20")
             cases.append(("skewed_waybill", "pos", tags, os.path.join(w_dir, fn), os.path.join(out_dir, f"wb_{idx:03d}.png")))
 
-        # Suite 2: ALL 300 real dark/glare/upside-down camera barcode photos
+        # Suite 2: ALL barcode-bearing real dark/glare/upside-down camera barcode photos (299 Teacher-verifiable)
         g_dir = os.path.join(DIR_BAD, "raw_camera_glare")
-        gl_files = sorted(fn for fn in os.listdir(g_dir) if fn.endswith(".jpg"))
+        gl_files = sorted(fn for fn in os.listdir(g_dir) if fn.endswith(".jpg") and ("raw_camera_glare/" + fn) in bad_ann)
         for idx, fn in enumerate(gl_files):
+            rel = "raw_camera_glare/" + fn
             tags = ["dark_glare_cam_all"]
-            if ("raw_camera_glare/" + fn) not in bad_train:
+            if rel in bad_val:
                 tags.append("dark_glare_cam_unseen")
             if idx < 20:
                 tags.append("dark_glare_cam_legacy20")
@@ -291,7 +313,43 @@ def main():
             cv2.imwrite(p_in, page)
             cases.append(("shadow_blur_skew", "pos", ["shadow_blur_skew_unseen"], p_in, os.path.join(out_dir, f"sb_{i:03d}.png")))
 
-        # Suite 6: 100 unseen hard-negative documents (invoices, tables, plain text -> expect 0 detections!)
+        # Suite 6: 100 unseen 3D keystone trapezoid cardboard box photos (perspective_3d_box)
+        for i in range(100):
+            lbl = cv2.imread(os.path.join(ROOT, "labels_shipping", ship_val[(i + 205) % len(ship_val)]))
+            if lbl is None:
+                continue
+            bg_v = rng.randint(55, 145)
+            page = np.full((640, 480, 3), bg_v, dtype=np.uint8)
+            grad = np.linspace(-18, 18, 480, dtype=np.int16)[None, :, None]
+            page = np.clip(page.astype(np.int16) + grad, 15, 210).astype(np.uint8)
+            dw, dh = 280, 390
+            card = np.full((dh + 16, dw + 16, 3), 245, dtype=np.uint8)
+            card[8:8 + dh, 8:8 + dw] = cv2.resize(lbl, (dw, dh), interpolation=cv2.INTER_AREA)
+            ch_c, cw_c = card.shape[:2]
+            src_pts = np.array([[0, 0], [cw_c - 1, 0], [cw_c - 1, ch_c - 1], [0, ch_c - 1]], dtype=np.float32)
+            top_sc = rng.uniform(0.84, 0.92) if (i % 2 == 0) else rng.uniform(1.08, 1.16)
+            bot_sc = 2.0 - top_sc
+            ang_rad = np.deg2rad(rng.uniform(-12.0, 12.0))
+            ca, sa = float(np.cos(ang_rad)), float(np.sin(ang_rad))
+            base = np.array([
+                [-cw_c * 0.5 * top_sc, -ch_c * 0.5],
+                [cw_c * 0.5 * top_sc, -ch_c * 0.5],
+                [cw_c * 0.5 * bot_sc, ch_c * 0.5],
+                [-cw_c * 0.5 * bot_sc, ch_c * 0.5],
+            ], dtype=np.float32)
+            rot_m = np.array([[ca, -sa], [sa, ca]], dtype=np.float32)
+            dst_pts = (base @ rot_m.T) + np.array([[240.0, 320.0]], dtype=np.float32)
+            dst_pts[:, 0] = np.clip(dst_pts[:, 0], 10.0, 470.0)
+            dst_pts[:, 1] = np.clip(dst_pts[:, 1], 10.0, 630.0)
+            H = cv2.getPerspectiveTransform(src_pts, dst_pts)
+            warped = cv2.warpPerspective(card, H, (480, 640), borderValue=(bg_v, bg_v, bg_v))
+            wmask = cv2.warpPerspective(np.full((ch_c, cw_c), 255, dtype=np.uint8), H, (480, 640), borderValue=0)
+            page[wmask > 128] = warped[wmask > 128]
+            p_in = os.path.join(comp_dir, f"persp_3d_{i:03d}.png")
+            cv2.imwrite(p_in, page)
+            cases.append(("perspective_3d_box", "pos", ["perspective_3d_box_unseen"], p_in, os.path.join(out_dir, f"p3d_{i:03d}.png")))
+
+        # Suite 7: 100 unseen hard-negative documents (invoices, tables, plain text -> expect 0 detections!)
         for i in range(100):
             doc = cv2.imread(os.path.join(ROOT, "extra_docs", doc_val[i % len(doc_val)]))
             if doc is None:
@@ -362,7 +420,7 @@ def main():
             "skewed_waybill_unseen", "skewed_waybill_all", "skewed_waybill_legacy20",
             "dark_glare_cam_unseen", "dark_glare_cam_all", "dark_glare_cam_legacy20",
             "chopped_vs_good_unseen", "squeezed_aspect_unseen", "shadow_blur_skew_unseen",
-            "hard_negatives_unseen", "live_amazon_phone",
+            "perspective_3d_box_unseen", "hard_negatives_unseen", "live_amazon_phone",
         ]
         for tg in order:
             if tg in stats:
