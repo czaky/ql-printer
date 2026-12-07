@@ -323,6 +323,92 @@ public class TestRotate {
         check("warpMeshArgb rectifies curved-cylinder 1D barcode back to hasBarcode1D == true",
                 BrotherRaster.hasBarcode1D(argbLum, flatW, flatH, 0, 0, flatW - 1, flatH - 1));
 
+        // v3.3.4: Upright portrait QR return card (horizontal text + dense dashed-border QR code)
+        // must stay at 0 deg even when neuralRot90Prob is falsely high (0.99f) and aspectFix ~ 1.0
+        BufferedImage qrReturnCard = new BufferedImage(800, 1150, BufferedImage.TYPE_INT_RGB);
+        Graphics2D grc = qrReturnCard.createGraphics();
+        grc.setColor(Color.WHITE);
+        grc.fillRect(0, 0, 800, 1150);
+        grc.setColor(new Color(200, 200, 200));
+        grc.drawRect(30, 30, 740, 560);
+        grc.setColor(Color.BLACK);
+        grc.setFont(new Font("SansSerif", Font.BOLD, 30));
+        grc.drawString("Item Descriptions", 50, 76);
+        grc.drawString("Quantity", 610, 76);
+        grc.setFont(new Font("SansSerif", Font.PLAIN, 28));
+        String[] descLines = {
+            "Silicone Protective Case Pro -",
+            "Durable Matte Black | Only",
+            "compatible with standard",
+            "accessories, 100% plastic-free",
+            "packaging and drop-off ready"
+        };
+        for (int i = 0; i < descLines.length; i++) {
+            grc.drawString(descLines[i], 150, 160 + i * 44);
+        }
+        grc.drawString("1", 630, 160);
+        grc.setFont(new Font("SansSerif", Font.BOLD, 34));
+        grc.drawString("QR Code Label", 40, 660);
+        grc.setFont(new Font("SansSerif", Font.PLAIN, 28));
+        grc.drawString("Scan the QR Code.", 40, 710);
+        // Dashed border around dense 2D QR code
+        java.awt.BasicStroke dashed = new java.awt.BasicStroke(
+                4f, java.awt.BasicStroke.CAP_BUTT, java.awt.BasicStroke.JOIN_MITER,
+                10f, new float[]{10f, 8f}, 0f);
+        grc.setStroke(dashed);
+        grc.setColor(new Color(90, 90, 90));
+        grc.drawRect(220, 750, 360, 360);
+        grc.setColor(Color.BLACK);
+        java.util.Random qrRnd = new java.util.Random(42L);
+        int qMod = 10;
+        for (int r = 0; r < 29; r++) {
+            for (int c = 0; c < 29; c++) {
+                boolean finder = (r < 7 && c < 7) || (r < 7 && c >= 22) || (r >= 22 && c < 7);
+                boolean sep = !finder && ((r < 8 && c < 8) || (r < 8 && c >= 21) || (r >= 21 && c < 8));
+                int lr = (r >= 22) ? (r - 22) : r;
+                int lc = (c >= 22) ? (c - 22) : c;
+                boolean dark = finder
+                        ? (lr == 0 || lc == 0 || lr == 6 || lc == 6
+                        || (lr >= 2 && lr <= 4 && lc >= 2 && lc <= 4))
+                        : (!sep && qrRnd.nextBoolean());
+                if (dark) grc.fillRect(255 + c * qMod, 785 + r * qMod, qMod, qMod);
+            }
+        }
+        grc.dispose();
+        BrotherRaster.AutoLayoutTransform rQrCard = BrotherRaster.detectDistortedLabelTransform(
+                toLum(qrReturnCard), 800, 1150, 1200, 1822, true, 0.99f, 0.0f, 1.004f);
+        check("v3.3.4 upright portrait QR return card stays 0 deg despite false neuralRot90Prob=0.99 ("
+                + "rot=" + rQrCard.rotDeg + ", stretch=" + rQrCard.autoStretch + ")",
+                rQrCard.rotDeg == 0 && !rQrCard.autoStretch && rQrCard.aspectFix == 1.0f);
+
+        // v3.3.4: Minimal-text portrait QR card (textWinCount < 3) stays 0 deg despite false neuralRot90Prob=0.98
+        BufferedImage minQrCard = new BufferedImage(640, 960, BufferedImage.TYPE_INT_RGB);
+        Graphics2D gmq = minQrCard.createGraphics();
+        gmq.setColor(Color.WHITE);
+        gmq.fillRect(0, 0, 640, 960);
+        gmq.setColor(Color.BLACK);
+        gmq.setFont(new Font("SansSerif", Font.BOLD, 34));
+        gmq.drawString("QR", 290, 140);
+        for (int r = 0; r < 29; r++) {
+            for (int c = 0; c < 29; c++) {
+                boolean finder = (r < 7 && c < 7) || (r < 7 && c >= 22) || (r >= 22 && c < 7);
+                boolean sep = !finder && ((r < 8 && c < 8) || (r < 8 && c >= 21) || (r >= 21 && c < 8));
+                int lr = (r >= 22) ? (r - 22) : r;
+                int lc = (c >= 22) ? (c - 22) : c;
+                boolean dark = finder
+                        ? (lr == 0 || lc == 0 || lr == 6 || lc == 6
+                        || (lr >= 2 && lr <= 4 && lc >= 2 && lc <= 4))
+                        : (!sep && qrRnd.nextBoolean());
+                if (dark) gmq.fillRect(145 + c * 12, 260 + r * 12, 12, 12);
+            }
+        }
+        gmq.dispose();
+        BrotherRaster.AutoLayoutTransform rMinQr = BrotherRaster.detectDistortedLabelTransform(
+                toLum(minQrCard), 640, 960, 1200, 1822, true, 0.98f, 0.0f, 1.0f);
+        check("v3.3.4 minimal-text portrait QR card stays 0 deg despite false neuralRot90Prob=0.98 ("
+                + "rot=" + rMinQr.rotDeg + ", stretch=" + rMinQr.autoStretch + ")",
+                rMinQr.rotDeg == 0 && !rMinQr.autoStretch);
+
         System.out.println(fails == 0 ? "TestRotate: ALL PASSED" : fails + " FAILURES");
         if (fails > 0) System.exit(1);
     }

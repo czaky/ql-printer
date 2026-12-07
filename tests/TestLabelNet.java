@@ -765,6 +765,48 @@ public class TestLabelNet {
                     t5Pass == t5Found);
         }
 
+        // 25. v3.3.4 Real pulled portrait QR return screenshot stays 0 deg upright on 4.1"x6.5" die-cut
+        File realQrSs = new File("/home/a/.gemini/antigravity-cli/brain/2007aba7-b04e-4056-a71f-ee7f4d01e622/scratch/Screenshot_20261207-165607.png");
+        if (realQrSs.exists()) {
+            BufferedImage ssImg = ImageIO.read(realQrSs);
+            int sw = ssImg.getWidth(), sh = ssImg.getHeight();
+            int ssStep = Math.max(1, Math.max(sw, sh) / 560);
+            int pw = sw / ssStep, ph = sh / ssStep;
+            int[] pLum = new int[pw * ph];
+            for (int y = 0; y < ph; y++) {
+                for (int x = 0; x < pw; x++) {
+                    int rgb = ssImg.getRGB(x * ssStep, y * ssStep);
+                    pLum[y * pw + x] = (((rgb >> 16) & 255) * 77 + ((rgb >> 8) & 255) * 150 + (rgb & 255) * 29) >> 8;
+                }
+            }
+            List<QlLabelNet.Detection> ssDets = net.predict(pLum, pw, ph, 0.36f);
+            boolean okSsRot = false;
+            if (!ssDets.isEmpty()) {
+                QlLabelNet.Detection sd = ssDets.get(0);
+                int[] sRef = BrotherRaster.refinePredictedLabelBox(pLum, pw, ph, sd.x0, sd.y0, sd.x1, sd.y1);
+                int cx0 = Math.max(0, sRef[0] * ssStep - 24);
+                int cy0 = Math.max(0, sRef[1] * ssStep - 24);
+                int cx1 = Math.min(sw - 1, (sRef[2] + 1) * ssStep + 24);
+                int cy1 = Math.min(sh - 1, (sRef[3] + 1) * ssStep + 24);
+                int ccw = cx1 - cx0 + 1, cch = cy1 - cy0 + 1;
+                int cStep = Math.max(1, (Math.max(ccw, cch) + 899) / 900);
+                int cw = ccw / cStep, ch = cch / cStep;
+                int[] cLum = new int[cw * ch];
+                for (int y = 0; y < ch; y++) {
+                    for (int x = 0; x < cw; x++) {
+                        int rgb = ssImg.getRGB(cx0 + x * cStep, cy0 + y * cStep);
+                        cLum[y * cw + x] = (((rgb >> 16) & 255) * 77 + ((rgb >> 8) & 255) * 150 + (rgb & 255) * 29) >> 8;
+                    }
+                }
+                BrotherRaster.AutoLayoutTransform ssTf = BrotherRaster.detectDistortedLabelTransform(
+                        cLum, cw, ch, 1200, 1822, true, sd.rot90Prob, sd.rot180Prob, sd.aspectFix);
+                okSsRot = (ssTf.rotDeg == 0 && !ssTf.autoStretch);
+                System.out.printf(Locale.US, "  Real QR screenshot: crop=%dx%d neuralRot90=%.2f -> tf rot=%d stretch=%b%n",
+                        ccw, cch, sd.rot90Prob, ssTf.rotDeg, ssTf.autoStretch);
+            }
+            check("v3.3.4 real portrait QR return screenshot stays 0 deg upright (no false 90 deg rotation)", okSsRot);
+        }
+
         System.out.println(fails == 0 ? "TestLabelNet: ALL PASSED" : fails + " FAILURES");
         if (fails > 0) System.exit(1);
     }

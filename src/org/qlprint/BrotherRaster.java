@@ -485,19 +485,23 @@ public final class BrotherRaster {
                         }
                     }
                 }
-                if (dark < 8 || dark > 420 || (gx + gy) < 600) {
+                if (dark < 8 || dark > 440 || (gx + gy) < 600) {
                     cellType[cy * cxCount + cx] = 0;
                 } else if (gx > 5L * gy || gy > 5L * gx) {
                     cellType[cy * cxCount + cx] = 1; // 1D barcode or straight divider rule
+                } else if (dark > 275) {
+                    cellType[cy * cxCount + cx] = 0; // dense 2D matrix/QR or solid graphic block (not text)
                 } else {
                     cellType[cy * cxCount + cx] = 2; // 2D text / glyph structure
                 }
             }
         }
 
-        // Step 1: 48x48 text-window projection variance (row vs column)
+        // Step 1: 48x48 text-window projection variance (row vs column) + normalized directional consensus
         double sumVarRows = 0.0;
         double sumVarCols = 0.0;
+        double normRows = 0.0;
+        double normCols = 0.0;
         int textWinCount = 0;
         int[] rowCnt = new int[cellSize * 2];
         int[] colCnt = new int[cellSize * 2];
@@ -529,7 +533,7 @@ public final class BrotherRaster {
                         }
                     }
                 }
-                if (totalDark < 30) continue;
+                if (totalDark < 30 || totalDark > 820) continue;
                 double mean = totalDark / (double) win;
                 double vr = 0.0;
                 double vc = 0.0;
@@ -539,39 +543,55 @@ public final class BrotherRaster {
                     vr += dr * dr;
                     vc += dc * dc;
                 }
-                sumVarRows += vr / win;
-                sumVarCols += vc / win;
+                double vrMean = vr / win;
+                double vcMean = vc / win;
+                sumVarRows += vrMean;
+                sumVarCols += vcMean;
+                double vSum = vrMean + vcMean;
+                if (vSum > 1.0) {
+                    normRows += vrMean / vSum;
+                    normCols += vcMean / vSum;
+                }
                 textWinCount++;
             }
         }
 
         final float rawGeomFix = estimateGeometricAspectFix(work, sw, sh);
         final boolean hasGeomDistort = Math.abs(rawGeomFix - 1.0f) >= 0.12f;
+        final boolean hasNeuralDistort = (neuralAspectFix >= 1.18f || neuralAspectFix <= 0.84f)
+                && neuralAspectFix >= 0.45f && neuralAspectFix <= 2.30f;
+        final float whRatio = w / (float) Math.max(1, h);
+        final boolean nearSquare = whRatio >= 0.85f && whRatio <= 1.18f;
+        final boolean leansHorizontal = textWinCount >= 1
+                && (sumVarRows > sumVarCols * 1.10 || normRows > normCols * 1.10);
+        final boolean allowNeuralRot90 = !leansHorizontal && (
+                (neuralRot90Prob >= 0.65f && (hasGeomDistort || hasNeuralDistort))
+                || (neuralRot90Prob >= 0.75f && nearSquare && targetRows > printablePx * 1.15f));
 
         if (textWinCount < 3) {
-            int rot = (neuralRot90Prob >= 0.65f) ? 90 : stdRot;
+            int rot = allowNeuralRot90 ? 90 : stdRot;
             if (neuralRot180Prob >= 0.68f) rot = (rot + 180) % 360;
             float geomFix = (rot == 90 || rot == 270) ? (1.0f / rawGeomFix) : rawGeomFix;
             if (hasGeomDistort && geomFix >= 0.42f && geomFix <= 2.35f) {
                 return new AutoLayoutTransform(rot, true, true, geomFix);
             }
-            if ((neuralAspectFix >= 1.18f || neuralAspectFix <= 0.84f)
-                    && neuralAspectFix >= 0.45f && neuralAspectFix <= 2.30f) {
+            if (hasNeuralDistort) {
                 return new AutoLayoutTransform(rot, true, true, neuralAspectFix);
             }
             return new AutoLayoutTransform(rot, false, false, 1.0f);
         }
-        boolean textVertical = sumVarCols >= sumVarRows * 1.45;
-        boolean textHorizontal = sumVarRows >= sumVarCols * 1.45;
+        boolean textVertical = (sumVarCols >= sumVarRows * 1.45)
+                || (normCols >= normRows * 1.45 && sumVarCols > sumVarRows * 1.12);
+        boolean textHorizontal = !textVertical && ((sumVarRows >= sumVarCols * 1.45)
+                || (normRows >= normCols * 1.45 && sumVarRows > sumVarCols * 1.12));
         if (!textVertical && !textHorizontal) {
-            int rot = (neuralRot90Prob >= 0.65f) ? 90 : stdRot;
+            int rot = allowNeuralRot90 ? 90 : stdRot;
             if (neuralRot180Prob >= 0.68f) rot = (rot + 180) % 360;
             float geomFix = (rot == 90 || rot == 270) ? (1.0f / rawGeomFix) : rawGeomFix;
             if (hasGeomDistort && geomFix >= 0.42f && geomFix <= 2.35f) {
                 return new AutoLayoutTransform(rot, true, true, geomFix);
             }
-            if ((neuralAspectFix >= 1.18f || neuralAspectFix <= 0.84f)
-                    && neuralAspectFix >= 0.45f && neuralAspectFix <= 2.30f) {
+            if (hasNeuralDistort) {
                 return new AutoLayoutTransform(rot, true, true, neuralAspectFix);
             }
             return new AutoLayoutTransform(rot, false, false, 1.0f);
@@ -708,13 +728,16 @@ public final class BrotherRaster {
         }
 
         // Near-square unstretched orientation disambiguation on portrait QL targets
-        if (p60 >= 1.05f && p60 <= 1.90f && textWinCount >= 4 && targetRows > printablePx * 1.15f) {
-            float whRatio = w / (float) Math.max(1, h);
-            if (whRatio >= 0.85f && whRatio <= 1.0f && sumVarCols >= sumVarRows * 2.0) {
+        if (p60 >= 1.05f && p60 <= 1.90f && textWinCount >= 3 && targetRows > printablePx * 1.15f) {
+            if (whRatio >= 0.85f && whRatio <= 1.0f
+                    && (sumVarCols >= sumVarRows * 1.85
+                    || (normCols >= normRows * 1.75 && sumVarCols >= sumVarRows * 1.35))) {
                 int r90 = (neuralRot180Prob >= 0.68f) ? 270 : 90;
                 return new AutoLayoutTransform(r90, false, false, 1.0f);
             }
-            if (whRatio > 1.0f && whRatio <= 1.18f && sumVarRows >= sumVarCols * 2.0) {
+            if (whRatio > 1.0f && whRatio <= 1.18f
+                    && (sumVarRows >= sumVarCols * 1.75
+                    || (normRows >= normCols * 1.65 && sumVarRows >= sumVarCols * 1.30))) {
                 int r0 = (neuralRot180Prob >= 0.68f) ? 180 : 0;
                 return new AutoLayoutTransform(r0, false, false, 1.0f);
             }

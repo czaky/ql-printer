@@ -1020,17 +1020,34 @@ public final class Rasterizer {
             else if (rotationMode == ROTATE_270) rectRot = 270;
             else {
                 float areaH = dieCut ? fixedRows : (autoLength ? MAX_ROWS : targetRows);
-                rectRot = (neuralHint.orientQuadrant & 3) * 90;
-                if (rectRot == 0 && BrotherRaster.shouldRotateToFill(qW, qH, printablePx, areaH)) {
-                    rectRot = 90;
+                boolean needSwap = BrotherRaster.shouldRotateToFill(qW, qH, printablePx, areaH);
+                boolean nearSqQuad = (qW >= qH * 0.85f && qW <= qH * 1.18f);
+                int oq = neuralHint.orientQuadrant & 3;
+                if (nearSqQuad) {
+                    rectRot = oq * 90;
+                } else if (needSwap) {
+                    rectRot = (oq == 3 || (oq != 1 && neuralHint.rot180Prob >= 0.68f)) ? 270 : 90;
+                } else {
+                    rectRot = (oq == 2 || neuralHint.rot180Prob >= 0.68f) ? 180 : 0;
                 }
             }
             Bitmap rectified = rectifyCameraStickerBitmap(src, sLum, sDims[0], sDims[1],
                     neuralHint, useMesh, rectRot, 1600);
             if (rectified != null) {
                 try {
-                    float rcw = rectified.getWidth();
-                    float rch = rectified.getHeight();
+                    float rawW = rectified.getWidth();
+                    float rawH = rectified.getHeight();
+                    float postRot = 0f;
+                    if (rotationMode == ROTATE_AUTO) {
+                        float areaH2 = dieCut ? fixedRows : (autoLength ? MAX_ROWS : targetRows);
+                        boolean postNearSq = (rawW >= rawH * 0.85f && rawW <= rawH * 1.18f);
+                        if (!postNearSq && BrotherRaster.shouldRotateToFill(rawW, rawH, printablePx, areaH2)) {
+                            postRot = 90f;
+                        }
+                    }
+                    float rcw = (postRot == 90f) ? rawH : rawW;
+                    float rch = (postRot == 90f) ? rawW : rawH;
+                    int finalRectRot = (rectRot + (int) postRot) % 360;
                     float rScaleX, rScaleY;
                     int rRows;
                     if (dieCut) {
@@ -1047,18 +1064,18 @@ public final class Rasterizer {
                     }
                     int rShrink = BrotherRaster.computeShrinkPercent(rcw, rch, Math.min(rScaleX, rScaleY), rollMm, dieCut);
                     String rWarn = BrotherRaster.checkShrinkWarning(rcw, rch, Math.min(rScaleX, rScaleY), rollMm, dieCut);
-                    Bitmap dst = placeOnCanvas(rectified, null, 0f, rScaleX, rScaleY,
+                    Bitmap dst = placeOnCanvas(rectified, null, postRot, rScaleX, rScaleY,
                             devicePx, printablePx, rightMargin, rRows);
                     try {
                         if (twoColor) {
                             byte[][] layers = packTwoColor(dst, thresholdByte, halftoneMode, tuning);
                             return new PageRaster(layers[0], layers[1], rRows,
-                                    describe(crop, rectRot, halftoneMode, true, false),
+                                    describe(crop, finalRectRot, halftoneMode, true, false),
                                     rWarn, rShrink, false);
                         }
                         byte[] data = packHalftone(dst, thresholdByte, halftoneMode, tuning, neuralHint);
                         return new PageRaster(data, null, rRows,
-                                describe(crop, rectRot, halftoneMode, false, false),
+                                describe(crop, finalRectRot, halftoneMode, false, false),
                                 rWarn, rShrink, false);
                     } finally {
                         dst.recycle();
