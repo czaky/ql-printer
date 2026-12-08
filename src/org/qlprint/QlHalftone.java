@@ -18,7 +18,7 @@ import java.util.regex.Pattern;
 import static org.qlprint.BrotherRaster.*;
 
 /** Pure-Java illumination normalization, Sauvola shadow recovery, adaptive tile halftoning, Atkinson dithering, and 2-color packing. */
-final class QlHalftone {
+public final class QlHalftone {
     private QlHalftone() {}
 
     private static final byte TILE_BG = 0;

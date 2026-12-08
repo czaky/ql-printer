@@ -18,7 +18,7 @@ import java.util.regex.Pattern;
 import static org.qlprint.BrotherRaster.*;
 
 /** Pure-Java Brother QL telemetry decoders (32-byte status packet, SNMP/ASN.1, IPP, HTTP EWS, and LED/issue mapping). */
-final class QlTelemetry {
+public final class QlTelemetry {
     private QlTelemetry() {}
 
     /**

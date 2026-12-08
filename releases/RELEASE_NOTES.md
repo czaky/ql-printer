@@ -5,6 +5,15 @@ Archived APKs are stored under `releases/QL-Printer_v<Version>_code<Build>.apk`.
 
 ---
 
+## v3.7.6 (Build 63) — 2026-12-07
+- **Adaptive "Halfway" Crop Zoom, Outward L-Brackets & Whole-Box Pan (`QlLayout` / `LabelPreviewView`):**
+  - Added `QlLayout.computeAdaptiveCropZoom` (geometric-mean context zoom `1.0×–3.4×`) and finger-anchored framing in `LabelPreviewView` so dragging a handle on a small QR code inside a large page keeps the QR ~40–50% of the preview card with 2.5×–3.4× finer drag precision, and smoothly auto-zooms out / edge-pans as you expand outward toward the full page
+  - Offset corner L-brackets `2 dp` outward from the cut line, added full-card dashed alignment hairlines along active dragged edges (zero finger occlusion), and added interior whole-box panning (`CROP_HANDLE_MOVE`)
+- **Pixel 10 / Android Gesture-Nav Edge Protection (`LabelPreviewView`):**
+  - Added API 29+ `setSystemGestureExclusionRects` (`188 dp` vertical band strictly under Android's `200 dp` WindowManager quota) on both `LabelPreviewView` and the window root view (covering the outer card margin to the physical screen edge) plus `26 dp` inner drag margins so dragging left/right crop handles never triggers Android System Back / app switching
+- **Core Module Public Visibility (`QlLayout` / `QlHalftone` / `QlProtocol` / `QlTelemetry` / `QlSymbology`):**
+  - Promoted the 5 pure-Java domain modules to `public final class` (matching `QlLabelNet` and `QlBarcodeGen`) so new APIs are called directly on their module rather than adding forwarding wrappers to `BrotherRaster.java`
+
 ## v3.7.5 (Build 62) — 2026-12-07
 - **Dead-Zone-Calibrated Thermal Preview & Photo Print Curve (`QlHalftone` / `BrotherRaster`):**
   - Updated `QlHalftone.thermalPreviewTone` with the empirically measured `f0 = 0.27` 300-dpi pinhole-fusion dead-zone (`fw <= 0.27 -> 0`, `p = 1.70, k = 0.60`, `1.5%` RMSE across all 3 physical QL-1110NWB prints) so extreme dark settings like `0.55` gamma accurately crush to solid black in the preview instead of showing false OLED gray detail

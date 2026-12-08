@@ -7,10 +7,15 @@ import android.graphics.Color;
 import android.graphics.DashPathEffect;
 import android.graphics.Matrix;
 import android.graphics.Paint;
+import android.graphics.Rect;
 import android.graphics.RectF;
 import android.graphics.Typeface;
+import android.os.Build;
 import android.view.MotionEvent;
 import android.view.View;
+
+import java.util.Arrays;
+import java.util.Collections;
 
 /**
  * Realistic physical thermal label preview canvas with default-visible interactive crop handles:
@@ -65,7 +70,11 @@ public class LabelPreviewView extends View {
     private int activeHandle = BrotherRaster.CROP_HANDLE_NONE;
     private float downX = 0f;
     private float downY = 0f;
-    private float[] dragStartNorm = new float[]{0f, 0f, 1f, 1f};
+    private float lastTouchX = 0f;
+    private float lastTouchY = 0f;
+    private float activeDragZoom = 1.0f;
+    private final int[] tmpWinLoc = new int[2];
+    private final int[] tmpRootLoc = new int[2];
 
     private final Paint backdropPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint shadowPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -77,6 +86,7 @@ public class LabelPreviewView extends View {
     private final Paint bmpPaint = new Paint(Paint.FILTER_BITMAP_FLAG);
 
     private final Paint cropFramePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint activeGuidePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint handleHaloPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint handleAccentPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint handleFillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -139,6 +149,13 @@ public class LabelPreviewView extends View {
         cropFramePaint.setAlpha(175);
         cropFramePaint.setStyle(Paint.Style.STROKE);
         cropFramePaint.setStrokeWidth(Math.max(1.2f, UiHelper.dp(context, 1)));
+
+        activeGuidePaint.setColor(accentColor);
+        activeGuidePaint.setAlpha(140);
+        activeGuidePaint.setStyle(Paint.Style.STROKE);
+        activeGuidePaint.setStrokeWidth(Math.max(1f, UiHelper.dp(context, 1)));
+        activeGuidePaint.setPathEffect(new DashPathEffect(
+                new float[]{UiHelper.dp(context, 4), UiHelper.dp(context, 3)}, 0f));
 
         handleHaloPaint.setColor(Color.WHITE);
         handleHaloPaint.setStyle(Paint.Style.STROKE);
@@ -241,8 +258,72 @@ public class LabelPreviewView extends View {
 
     @Override
     protected void onDetachedFromWindow() {
+        clearRootGestureExclusions();
         super.onDetachedFromWindow();
         clearDisplayCache();
+    }
+
+    @Override
+    protected void onLayout(boolean changed, int left, int top, int right, int bottom) {
+        super.onLayout(changed, left, top, right, bottom);
+        updateSystemGestureExclusions();
+    }
+
+    private void clearRootGestureExclusions() {
+        if (Build.VERSION.SDK_INT < 29) return;
+        try {
+            setSystemGestureExclusionRects(Collections.<Rect>emptyList());
+            View root = getRootView();
+            if (root != null && root != this) {
+                root.setSystemGestureExclusionRects(Collections.<Rect>emptyList());
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /**
+     * Registers a <= 188 dp vertical exclusion band (strictly under Android's 200 dp per-edge
+     * WindowManager quota) on both this view and the window root view so left/right crop handle
+     * drags on gesture-nav devices (e.g. Pixel 10 Pro) never trigger System Back / app switching.
+     */
+    private void updateSystemGestureExclusions() {
+        if (Build.VERSION.SDK_INT < 29) return;
+        int w = getWidth();
+        int h = getHeight();
+        if (!isAttachedToWindow() || !cropHandlesEnabled || (showCheckHandle && !itemChecked)
+                || w <= 0 || h <= 0) {
+            clearRootGestureExclusions();
+            return;
+        }
+        try {
+            int halfBand = UiHelper.dp(getContext(), 94);
+            RectF active = isDraggingCrop ? liveCropViewRect : handleRect;
+            int cy = isDraggingCrop
+                    ? Math.round(lastTouchY)
+                    : Math.round(active.isEmpty() ? h / 2f : active.centerY());
+            int vy0 = Math.max(0, Math.min(Math.max(0, h - halfBand * 2), cy - halfBand));
+            int vy1 = Math.min(h, vy0 + halfBand * 2);
+            int viewEdgeW = Math.min(w, UiHelper.dp(getContext(), 72));
+            setSystemGestureExclusionRects(Arrays.asList(
+                    new Rect(0, vy0, viewEdgeW, vy1),
+                    new Rect(Math.max(0, w - viewEdgeW), vy0, w, vy1)));
+
+            View root = getRootView();
+            if (root != null && root != this && root.getWidth() > 0 && root.getHeight() > 0) {
+                getLocationInWindow(tmpWinLoc);
+                root.getLocationInWindow(tmpRootLoc);
+                int rootH = root.getHeight();
+                int rootW = root.getWidth();
+                int ry0 = Math.max(0, Math.min(Math.max(0, rootH - halfBand * 2),
+                        (tmpWinLoc[1] - tmpRootLoc[1]) + vy0));
+                int ry1 = Math.min(rootH, ry0 + halfBand * 2);
+                int rootEdgeW = Math.min(rootW, UiHelper.dp(getContext(), 68));
+                root.setSystemGestureExclusionRects(Arrays.asList(
+                        new Rect(0, ry0, rootEdgeW, ry1),
+                        new Rect(Math.max(0, rootW - rootEdgeW), ry0, rootW, ry1)));
+            }
+        } catch (Throwable ignored) {
+        }
     }
 
     /** Updates the rendered label bitmap, physical paper dimensions, and ruler axis labels. */
@@ -285,23 +366,166 @@ public class LabelPreviewView extends View {
         setMeasuredDimension(availW, resolveSize(desiredH, heightMeasureSpec));
     }
 
-    private void computeSourceDrawRect(int w, int h) {
-        float margin = UiHelper.dp(getContext(), 12);
-        float availW = Math.max(UiHelper.dp(getContext(), 48), w - margin * 2f);
-        float availH = Math.max(UiHelper.dp(getContext(), 48), h - margin * 2f);
+    private void computeBaseSourceSize(int w, int h, float[] outBaseWH) {
+        float marginX = UiHelper.dp(getContext(), 26);
+        float marginY = UiHelper.dp(getContext(), 14);
+        float availW = Math.max(UiHelper.dp(getContext(), 48), w - marginX * 2f);
+        float availH = Math.max(UiHelper.dp(getContext(), 48), h - marginY * 2f);
         if (sourceGuideBmp == null || sourceGuideBmp.isRecycled()) {
-            srcDrawRect.set(margin, margin, margin + availW, margin + availH);
+            outBaseWH[0] = availW;
+            outBaseWH[1] = availH;
             return;
         }
         boolean swap = (cropRotDeg == 90 || cropRotDeg == 270);
         float rsw = swap ? sourceGuideBmp.getHeight() : sourceGuideBmp.getWidth();
         float rsh = swap ? sourceGuideBmp.getWidth() : sourceGuideBmp.getHeight();
         float sc = Math.min(availW / Math.max(1f, rsw), availH / Math.max(1f, rsh));
-        float dw = rsw * sc;
-        float dh = rsh * sc;
-        float dl = (w - dw) / 2f;
-        float dt = (h - dh) / 2f;
-        srcDrawRect.set(dl, dt, dl + dw, dt + dh);
+        outBaseWH[0] = rsw * sc;
+        outBaseWH[1] = rsh * sc;
+    }
+
+    private void clampPageRectToView(float left, float top, float zw, float zh,
+                                     int w, int h, float marginX, float marginY) {
+        float availW = Math.max(UiHelper.dp(getContext(), 48), w - marginX * 2f);
+        float availH = Math.max(UiHelper.dp(getContext(), 48), h - marginY * 2f);
+        if (zw <= availW) {
+            left = (w - zw) / 2f;
+        } else {
+            left = Math.min(marginX, Math.max(w - marginX - zw, left));
+        }
+        if (zh <= availH) {
+            top = (h - zh) / 2f;
+        } else {
+            top = Math.min(marginY, Math.max(h - marginY - zh, top));
+        }
+        srcDrawRect.set(left, top, left + zw, top + zh);
+    }
+
+    private void initAdaptiveDragViewport(int w, int h, float touchX, float touchY, int handle) {
+        float marginX = UiHelper.dp(getContext(), 26);
+        float marginY = UiHelper.dp(getContext(), 14);
+        float availW = Math.max(UiHelper.dp(getContext(), 48), w - marginX * 2f);
+        float availH = Math.max(UiHelper.dp(getContext(), 48), h - marginY * 2f);
+        float[] baseWH = new float[2];
+        computeBaseSourceSize(w, h, baseWH);
+
+        float[] rotStart = QlLayout.rotateNormalizedCrop(normCrop, cropRotDeg);
+        activeDragZoom = QlLayout.computeAdaptiveCropZoom(rotStart);
+        float zw = baseWH[0] * activeDragZoom;
+        float zh = baseWH[1] * activeDragZoom;
+
+        float anchorU;
+        float anchorV;
+        if (handle == BrotherRaster.CROP_HANDLE_MOVE && handleRect.width() > 4f && handleRect.height() > 4f) {
+            float fu = Math.max(0f, Math.min(1f, (touchX - handleRect.left) / handleRect.width()));
+            float fv = Math.max(0f, Math.min(1f, (touchY - handleRect.top) / handleRect.height()));
+            anchorU = rotStart[0] + fu * (rotStart[2] - rotStart[0]);
+            anchorV = rotStart[1] + fv * (rotStart[3] - rotStart[1]);
+        } else {
+            anchorU = ((handle & BrotherRaster.CROP_HANDLE_LEFT) != 0) ? rotStart[0]
+                    : (((handle & BrotherRaster.CROP_HANDLE_RIGHT) != 0) ? rotStart[2]
+                    : 0.5f * (rotStart[0] + rotStart[2]));
+            anchorV = ((handle & BrotherRaster.CROP_HANDLE_TOP) != 0) ? rotStart[1]
+                    : (((handle & BrotherRaster.CROP_HANDLE_BOTTOM) != 0) ? rotStart[3]
+                    : 0.5f * (rotStart[1] + rotStart[3]));
+        }
+
+        float padX = UiHelper.dp(getContext(), 28);
+        float padY = UiHelper.dp(getContext(), 24);
+        float tgtX = Math.max(marginX + padX, Math.min(w - marginX - padX, touchX));
+        float tgtY = Math.max(marginY + padY, Math.min(h - marginY - padY, touchY));
+        float left = tgtX - anchorU * zw;
+        float top = tgtY - anchorV * zh;
+
+        // Ensure the entire starting crop box is visible inside the card whenever it fits
+        float inset = UiHelper.dp(getContext(), 8);
+        float cropWpx = (rotStart[2] - rotStart[0]) * zw;
+        float cropHpx = (rotStart[3] - rotStart[1]) * zh;
+        if (cropWpx <= availW - inset * 2f) {
+            float minLeft = (marginX + inset) - rotStart[0] * zw;
+            float maxLeft = (w - marginX - inset) - rotStart[2] * zw;
+            if (minLeft <= maxLeft) {
+                left = Math.max(minLeft, Math.min(maxLeft, left));
+            }
+        }
+        if (cropHpx <= availH - inset * 2f) {
+            float minTop = (marginY + inset) - rotStart[1] * zh;
+            float maxTop = (h - marginY - inset) - rotStart[3] * zh;
+            if (minTop <= maxTop) {
+                top = Math.max(minTop, Math.min(maxTop, top));
+            }
+        }
+        clampPageRectToView(left, top, zw, zh, w, h, marginX, marginY);
+    }
+
+    private void updateAdaptiveDragViewport(int w, int h, float[] rotNow, int handle) {
+        float marginX = UiHelper.dp(getContext(), 26);
+        float marginY = UiHelper.dp(getContext(), 14);
+        float[] baseWH = new float[2];
+        computeBaseSourceSize(w, h, baseWH);
+
+        float curW = Math.max(1f, srcDrawRect.width());
+        float curH = Math.max(1f, srcDrawRect.height());
+        float edgePad = UiHelper.dp(getContext(), 14);
+
+        // Edge auto-pan when dragging a handle or panning near the visible card boundary
+        if (activeDragZoom > 1.01f) {
+            float left = srcDrawRect.left;
+            float top = srcDrawRect.top;
+            float cl = left + rotNow[0] * curW;
+            float cr = left + rotNow[2] * curW;
+            float ct = top + rotNow[1] * curH;
+            float cb = top + rotNow[3] * curH;
+            if (cl < marginX + edgePad && left < marginX) {
+                left += (marginX + edgePad) - cl;
+            } else if (cr > w - marginX - edgePad && left + curW > w - marginX) {
+                left -= cr - (w - marginX - edgePad);
+            }
+            if (ct < marginY + edgePad && top < marginY) {
+                top += (marginY + edgePad) - ct;
+            } else if (cb > h - marginY - edgePad && top + curH > h - marginY) {
+                top -= cb - (h - marginY - edgePad);
+            }
+            clampPageRectToView(left, top, curW, curH, w, h, marginX, marginY);
+        }
+
+        // Smooth outward auto-zoom-out when expanding a small crop toward the full page
+        float targetZoom = QlLayout.computeAdaptiveCropZoom(rotNow);
+        if (activeDragZoom > 1.01f && handle != BrotherRaster.CROP_HANDLE_MOVE) {
+            float pushPad = UiHelper.dp(getContext(), 10);
+            boolean hitL = (handle & BrotherRaster.CROP_HANDLE_LEFT) != 0
+                    && (srcDrawRect.left + rotNow[0] * curW) <= marginX + pushPad
+                    && rotNow[0] > 0.01f;
+            boolean hitR = (handle & BrotherRaster.CROP_HANDLE_RIGHT) != 0
+                    && (srcDrawRect.left + rotNow[2] * curW) >= w - marginX - pushPad
+                    && rotNow[2] < 0.99f;
+            boolean hitT = (handle & BrotherRaster.CROP_HANDLE_TOP) != 0
+                    && (srcDrawRect.top + rotNow[1] * curH) <= marginY + pushPad
+                    && rotNow[1] > 0.01f;
+            boolean hitB = (handle & BrotherRaster.CROP_HANDLE_BOTTOM) != 0
+                    && (srcDrawRect.top + rotNow[3] * curH) >= h - marginY - pushPad
+                    && rotNow[3] < 0.99f;
+            if (hitL || hitR || hitT || hitB) {
+                targetZoom = Math.min(targetZoom, Math.max(1.0f, activeDragZoom * 0.94f));
+            }
+        }
+        if (targetZoom < activeDragZoom) {
+            float anchorU = ((handle & BrotherRaster.CROP_HANDLE_LEFT) != 0) ? rotNow[0]
+                    : (((handle & BrotherRaster.CROP_HANDLE_RIGHT) != 0) ? rotNow[2]
+                    : 0.5f * (rotNow[0] + rotNow[2]));
+            float anchorV = ((handle & BrotherRaster.CROP_HANDLE_TOP) != 0) ? rotNow[1]
+                    : (((handle & BrotherRaster.CROP_HANDLE_BOTTOM) != 0) ? rotNow[3]
+                    : 0.5f * (rotNow[1] + rotNow[3]));
+            float anchorScreenX = srcDrawRect.left + anchorU * srcDrawRect.width();
+            float anchorScreenY = srcDrawRect.top + anchorV * srcDrawRect.height();
+            float newZoom = activeDragZoom + (targetZoom - activeDragZoom) * 0.28f;
+            if (newZoom - targetZoom < 0.015f) newZoom = targetZoom;
+            activeDragZoom = Math.max(1.0f, newZoom);
+            float zw = baseWH[0] * activeDragZoom;
+            float zh = baseWH[1] * activeDragZoom;
+            clampPageRectToView(anchorScreenX - anchorU * zw, anchorScreenY - anchorV * zh,
+                    zw, zh, w, h, marginX, marginY);
+        }
     }
 
     @Override
@@ -315,9 +539,11 @@ public class LabelPreviewView extends View {
         backdropRect.set(0, 0, w, h);
         canvas.drawRoundRect(backdropRect, corner, corner, backdropPaint);
 
-        // Live 60-fps rotated source-context view while user drags a corner/edge crop handle
+        // Live 60-fps adaptive-zoomed rotated source-context view while user drags a crop handle
         if (isDraggingCrop && sourceGuideBmp != null && !sourceGuideBmp.isRecycled()) {
-            computeSourceDrawRect(w, h);
+            if (srcDrawRect.isEmpty()) {
+                initAdaptiveDragViewport(w, h, lastTouchX, lastTouchY, activeHandle);
+            }
             boolean swap = (cropRotDeg == 90 || cropRotDeg == 270);
             float rsw = swap ? sourceGuideBmp.getHeight() : sourceGuideBmp.getWidth();
             float rsh = swap ? sourceGuideBmp.getWidth() : sourceGuideBmp.getHeight();
@@ -327,20 +553,38 @@ public class LabelPreviewView extends View {
             srcMatrix.postScale(srcDrawRect.width() / Math.max(1f, rsw),
                     srcDrawRect.height() / Math.max(1f, rsh));
             srcMatrix.postTranslate(srcDrawRect.centerX(), srcDrawRect.centerY());
+
+            canvas.save();
+            canvas.clipRect(backdropRect);
             canvas.drawBitmap(sourceGuideBmp, srcMatrix, bmpPaint);
 
-            float[] rotNorm = BrotherRaster.rotateNormalizedCrop(normCrop, cropRotDeg);
+            float[] rotNorm = QlLayout.rotateNormalizedCrop(normCrop, cropRotDeg);
             float cl = srcDrawRect.left + rotNorm[0] * srcDrawRect.width();
             float ct = srcDrawRect.top + rotNorm[1] * srcDrawRect.height();
             float cr = srcDrawRect.left + rotNorm[2] * srcDrawRect.width();
             float cb = srcDrawRect.top + rotNorm[3] * srcDrawRect.height();
             liveCropViewRect.set(cl, ct, cr, cb);
 
-            // Dim outside the live crop rectangle so surrounding source text/QR context stays legible
-            canvas.drawRect(srcDrawRect.left, srcDrawRect.top, srcDrawRect.right, ct, scrimPaint);
-            canvas.drawRect(srcDrawRect.left, cb, srcDrawRect.right, srcDrawRect.bottom, scrimPaint);
-            canvas.drawRect(srcDrawRect.left, ct, cl, cb, scrimPaint);
-            canvas.drawRect(cr, ct, srcDrawRect.right, cb, scrimPaint);
+            // Dim outside the live crop rectangle across the clipped card
+            canvas.drawRect(0f, 0f, w, ct, scrimPaint);
+            canvas.drawRect(0f, cb, w, h, scrimPaint);
+            canvas.drawRect(0f, ct, cl, cb, scrimPaint);
+            canvas.drawRect(cr, ct, w, cb, scrimPaint);
+
+            // Full-card extended alignment hairlines along active dragged edge(s) (zero finger occlusion)
+            boolean moveAll = (activeHandle & BrotherRaster.CROP_HANDLE_MOVE) != 0;
+            if (moveAll || (activeHandle & BrotherRaster.CROP_HANDLE_LEFT) != 0) {
+                canvas.drawLine(cl, 0f, cl, h, activeGuidePaint);
+            }
+            if (moveAll || (activeHandle & BrotherRaster.CROP_HANDLE_RIGHT) != 0) {
+                canvas.drawLine(cr, 0f, cr, h, activeGuidePaint);
+            }
+            if (moveAll || (activeHandle & BrotherRaster.CROP_HANDLE_TOP) != 0) {
+                canvas.drawLine(0f, ct, w, ct, activeGuidePaint);
+            }
+            if (moveAll || (activeHandle & BrotherRaster.CROP_HANDLE_BOTTOM) != 0) {
+                canvas.drawLine(0f, cb, w, cb, activeGuidePaint);
+            }
 
             // Rule-of-thirds guides inside active crop
             float cw3 = liveCropViewRect.width() / 3f;
@@ -351,6 +595,8 @@ public class LabelPreviewView extends View {
             canvas.drawLine(cl, ct + ch3 * 2f, cr, ct + ch3 * 2f, gridPaint);
 
             drawCropHandles(canvas, liveCropViewRect);
+            canvas.restore();
+            updateSystemGestureExclusions();
             return;
         }
 
@@ -519,6 +765,7 @@ public class LabelPreviewView extends View {
                         axisX, startY + i * lineStep, axisTextPaint);
             }
         }
+        updateSystemGestureExclusions();
     }
 
     private void drawCropHandles(Canvas canvas, RectF r) {
@@ -527,17 +774,18 @@ public class LabelPreviewView extends View {
         float arm = Math.min(UiHelper.dp(getContext(), 14),
                 Math.min(r.width(), r.height()) * 0.28f);
         arm = Math.max(UiHelper.dp(getContext(), 6), arm);
+        float out = UiHelper.dp(getContext(), 2);
 
-        // 4 Corner L-brackets (white halo underneath + accent stroke on top)
-        drawCornerBracket(canvas, r.left, r.top, 1f, 1f, arm, handleHaloPaint);
-        drawCornerBracket(canvas, r.right, r.top, -1f, 1f, arm, handleHaloPaint);
-        drawCornerBracket(canvas, r.right, r.bottom, -1f, -1f, arm, handleHaloPaint);
-        drawCornerBracket(canvas, r.left, r.bottom, 1f, -1f, arm, handleHaloPaint);
+        // 4 Outward-hugging Corner L-brackets (keeps interior QR finder squares 100% uncovered)
+        drawCornerBracket(canvas, r.left - out, r.top - out, 1f, 1f, arm, handleHaloPaint);
+        drawCornerBracket(canvas, r.right + out, r.top - out, -1f, 1f, arm, handleHaloPaint);
+        drawCornerBracket(canvas, r.right + out, r.bottom + out, -1f, -1f, arm, handleHaloPaint);
+        drawCornerBracket(canvas, r.left - out, r.bottom + out, 1f, -1f, arm, handleHaloPaint);
 
-        drawCornerBracket(canvas, r.left, r.top, 1f, 1f, arm, handleAccentPaint);
-        drawCornerBracket(canvas, r.right, r.top, -1f, 1f, arm, handleAccentPaint);
-        drawCornerBracket(canvas, r.right, r.bottom, -1f, -1f, arm, handleAccentPaint);
-        drawCornerBracket(canvas, r.left, r.bottom, 1f, -1f, arm, handleAccentPaint);
+        drawCornerBracket(canvas, r.left - out, r.top - out, 1f, 1f, arm, handleAccentPaint);
+        drawCornerBracket(canvas, r.right + out, r.top - out, -1f, 1f, arm, handleAccentPaint);
+        drawCornerBracket(canvas, r.right + out, r.bottom + out, -1f, -1f, arm, handleAccentPaint);
+        drawCornerBracket(canvas, r.left - out, r.bottom + out, 1f, -1f, arm, handleAccentPaint);
 
         // 4 Mid-edge pill handles
         float pillLong = Math.min(UiHelper.dp(getContext(), 16), Math.min(r.width(), r.height()) * 0.26f);
@@ -582,7 +830,7 @@ public class LabelPreviewView extends View {
         if (distSq(x, y, r.left, r.bottom) <= cRadSq) {
             return BrotherRaster.CROP_HANDLE_LEFT | BrotherRaster.CROP_HANDLE_BOTTOM;
         }
-        float eRad = UiHelper.dp(getContext(), 22);
+        float eRad = UiHelper.dp(getContext(), 20);
         if (Math.abs(y - r.top) <= eRad && x >= r.left - eRad && x <= r.right + eRad) {
             return BrotherRaster.CROP_HANDLE_TOP;
         }
@@ -594,6 +842,9 @@ public class LabelPreviewView extends View {
         }
         if (Math.abs(x - r.right) <= eRad && y >= r.top - eRad && y <= r.bottom + eRad) {
             return BrotherRaster.CROP_HANDLE_RIGHT;
+        }
+        if (r.contains(x, y)) {
+            return BrotherRaster.CROP_HANDLE_MOVE;
         }
         return BrotherRaster.CROP_HANDLE_NONE;
     }
@@ -648,30 +899,41 @@ public class LabelPreviewView extends View {
             isDraggingCrop = true;
             downX = event.getX();
             downY = event.getY();
-            dragStartNorm = normCrop.clone();
-            computeSourceDrawRect(getWidth(), getHeight());
+            lastTouchX = downX;
+            lastTouchY = downY;
+            initAdaptiveDragViewport(getWidth(), getHeight(), downX, downY, activeHandle);
             if (getParent() != null) {
                 getParent().requestDisallowInterceptTouchEvent(true);
             }
+            updateSystemGestureExclusions();
             invalidate();
             return true;
         }
         if (action == MotionEvent.ACTION_MOVE && isDraggingCrop) {
+            float curX = event.getX();
+            float curY = event.getY();
             float sdW = Math.max(1f, srcDrawRect.width());
             float sdH = Math.max(1f, srcDrawRect.height());
-            float du = (event.getX() - downX) / sdW;
-            float dv = (event.getY() - downY) / sdH;
-            normCrop = BrotherRaster.applyCropHandleDelta(
-                    dragStartNorm, cropRotDeg, activeHandle, du, dv, 0.05f);
+            float stepDu = (curX - lastTouchX) / sdW;
+            float stepDv = (curY - lastTouchY) / sdH;
+            lastTouchX = curX;
+            lastTouchY = curY;
+            normCrop = QlLayout.applyCropHandleDelta(
+                    normCrop, cropRotDeg, activeHandle, stepDu, stepDv, 0.04f);
+            float[] rotNow = QlLayout.rotateNormalizedCrop(normCrop, cropRotDeg);
+            updateAdaptiveDragViewport(getWidth(), getHeight(), rotNow, activeHandle);
+            updateSystemGestureExclusions();
             invalidate();
             return true;
         }
         if ((action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) && isDraggingCrop) {
             isDraggingCrop = false;
             activeHandle = BrotherRaster.CROP_HANDLE_NONE;
+            activeDragZoom = 1.0f;
             if (getParent() != null) {
                 getParent().requestDisallowInterceptTouchEvent(false);
             }
+            updateSystemGestureExclusions();
             invalidate();
             if (action == MotionEvent.ACTION_UP && cropChangeListener != null) {
                 cropChangeListener.onCropChanged(normCrop.clone());

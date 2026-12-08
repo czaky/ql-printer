@@ -1,4 +1,5 @@
 import org.qlprint.BrotherRaster;
+import org.qlprint.QlLayout;
 
 import java.awt.Color;
 import java.awt.Font;
@@ -432,6 +433,27 @@ public class TestRotate {
         check("v3.3.6 applyCropHandleDelta enforces minSpan and clamps inside [0,1]",
                 shrunk[0] <= shrunk[2] - 0.079f && shrunk[1] <= shrunk[3] - 0.079f
                 && shrunk[0] >= 0f && shrunk[1] >= 0f && shrunk[2] <= 1f && shrunk[3] <= 1f);
+
+        // v3.7.6: Adaptive halfway crop zoom & whole-box pan (CROP_HANDLE_MOVE)
+        float zQr = QlLayout.computeAdaptiveCropZoom(new float[]{0.40f, 0.40f, 0.52f, 0.52f});
+        float zHalf = QlLayout.computeAdaptiveCropZoom(new float[]{0.25f, 0.25f, 0.73f, 0.73f});
+        float zFull = QlLayout.computeAdaptiveCropZoom(new float[]{0.05f, 0.05f, 0.90f, 0.90f});
+        check("v3.7.6 computeAdaptiveCropZoom meets small QR halfway (" + String.format("%.2f", zQr)
+                        + "x > " + String.format("%.2f", zHalf) + "x > " + String.format("%.2f", zFull) + "x)",
+                zQr >= 2.2f && zQr <= 3.4f && zHalf > 1.05f && zHalf < 1.8f && Math.abs(zFull - 1.0f) < 1e-4f);
+
+        boolean moveOk = true;
+        float[] box0 = new float[]{0.20f, 0.30f, 0.40f, 0.60f};
+        for (int deg : rots) {
+            float[] moved = QlLayout.applyCropHandleDelta(box0, deg, BrotherRaster.CROP_HANDLE_MOVE, 0.12f, -0.08f, 0.04f);
+            float w0 = box0[2] - box0[0], h0 = box0[3] - box0[1];
+            float w1 = moved[2] - moved[0], h1 = moved[3] - moved[1];
+            if (Math.abs(w1 - w0) > 1e-4f || Math.abs(h1 - h0) > 1e-4f
+                    || moved[0] < -1e-4f || moved[1] < -1e-4f || moved[2] > 1.0001f || moved[3] > 1.0001f) {
+                moveOk = false;
+            }
+        }
+        check("v3.7.6 CROP_HANDLE_MOVE translates whole box preserving exact size across all 4 rotations", moveOk);
 
         // v3.5.1 regression 1: Dark-mode phone lockscreen screenshot (1080x2424 -> 401x900)
         // with tall white clock digits + album cover on 103x164 mm die-cut must NEVER auto-stretch

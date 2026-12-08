@@ -18,7 +18,7 @@ import java.util.regex.Pattern;
 import static org.qlprint.BrotherRaster.*;
 
 /** Pure-Java document layout, orientation, multi-label splitting, smart scope, crop-handle math, and perspective/mesh rectification. */
-final class QlLayout {
+public final class QlLayout {
     private QlLayout() {}
 
     /**
@@ -1344,17 +1344,26 @@ final class QlLayout {
         float minS = Math.max(0.03f, Math.min(0.45f, minSpan));
         float[] rc = rotateNormalizedCrop(startNorm, rotDeg);
         float u0 = rc[0], v0 = rc[1], u1 = rc[2], v1 = rc[3];
-        if ((handleMask & CROP_HANDLE_LEFT) != 0) {
-            u0 = Math.max(0f, Math.min(u1 - minS, u0 + duRot));
-        }
-        if ((handleMask & CROP_HANDLE_RIGHT) != 0) {
-            u1 = Math.min(1f, Math.max(u0 + minS, u1 + duRot));
-        }
-        if ((handleMask & CROP_HANDLE_TOP) != 0) {
-            v0 = Math.max(0f, Math.min(v1 - minS, v0 + dvRot));
-        }
-        if ((handleMask & CROP_HANDLE_BOTTOM) != 0) {
-            v1 = Math.min(1f, Math.max(v0 + minS, v1 + dvRot));
+        if ((handleMask & CROP_HANDLE_MOVE) != 0) {
+            float shiftU = Math.max(-u0, Math.min(1f - u1, duRot));
+            float shiftV = Math.max(-v0, Math.min(1f - v1, dvRot));
+            u0 += shiftU;
+            u1 += shiftU;
+            v0 += shiftV;
+            v1 += shiftV;
+        } else {
+            if ((handleMask & CROP_HANDLE_LEFT) != 0) {
+                u0 = Math.max(0f, Math.min(u1 - minS, u0 + duRot));
+            }
+            if ((handleMask & CROP_HANDLE_RIGHT) != 0) {
+                u1 = Math.min(1f, Math.max(u0 + minS, u1 + duRot));
+            }
+            if ((handleMask & CROP_HANDLE_TOP) != 0) {
+                v0 = Math.max(0f, Math.min(v1 - minS, v0 + dvRot));
+            }
+            if ((handleMask & CROP_HANDLE_BOTTOM) != 0) {
+                v1 = Math.min(1f, Math.max(v0 + minS, v1 + dvRot));
+            }
         }
         float[] unrot = unrotateNormalizedCrop(new float[]{u0, v0, u1, v1}, rotDeg);
         unrot[0] = Math.max(0f, Math.min(1f - minS, unrot[0]));
@@ -1362,6 +1371,21 @@ final class QlLayout {
         unrot[2] = Math.max(unrot[0] + minS, Math.min(1f, unrot[2]));
         unrot[3] = Math.max(unrot[1] + minS, Math.min(1f, unrot[3]));
         return unrot;
+    }
+
+    /**
+     * Computes an adaptive "halfway" (geometric-mean) context zoom factor [1.0 .. 3.4] for a
+     * rotated normalized crop [u0, v0, u1, v1] so small QR/barcode crops on large pages stay
+     * ~38-50% of the preview canvas with surrounding page context rather than shrinking tiny.
+     */
+    public static float computeAdaptiveCropZoom(float[] rotNorm) {
+        if (rotNorm == null || rotNorm.length < 4) return 1.0f;
+        float cw = Math.max(0.03f, Math.min(1.0f, rotNorm[2] - rotNorm[0]));
+        float ch = Math.max(0.03f, Math.min(1.0f, rotNorm[3] - rotNorm[1]));
+        float maxSpan = Math.max(cw, ch);
+        float winSpan = Math.min(1.0f, Math.max((float) Math.sqrt(maxSpan), maxSpan * 1.65f));
+        float zoom = 1.0f / Math.max(0.28f, winSpan);
+        return Math.max(1.0f, Math.min(3.4f, zoom));
     }
 
     /**

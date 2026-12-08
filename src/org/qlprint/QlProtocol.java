@@ -18,7 +18,7 @@ import java.util.regex.Pattern;
 import static org.qlprint.BrotherRaster.*;
 
 /** Pure-Java Brother QL hardware specs, media geometry, measurement formatting, and ESC/P raster framing. */
-final class QlProtocol {
+public final class QlProtocol {
     private QlProtocol() {}
 
     /**

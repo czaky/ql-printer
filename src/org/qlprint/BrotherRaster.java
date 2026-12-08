@@ -194,6 +194,8 @@ public final class BrotherRaster {
 
     public static final int CROP_HANDLE_BOTTOM = 8;
 
+    public static final int CROP_HANDLE_MOVE = 16;
+
     public static float[] cropToNormalized(int[] crop, int srcW, int srcH) {
         return QlLayout.cropToNormalized(crop, srcW, srcH);
     }

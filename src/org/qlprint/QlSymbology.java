@@ -18,7 +18,7 @@ import java.util.regex.Pattern;
 import static org.qlprint.BrotherRaster.*;
 
 /** Pure-Java 1D barcode and 2D QR/PDF417/MaxiCode symbology detection, quiet-zone healing, and aspect-ratio estimation. */
-final class QlSymbology {
+public final class QlSymbology {
     private QlSymbology() {}
 
     private static boolean matchFinder11311(int r0, int r1, int r2, int r3, int r4) {
