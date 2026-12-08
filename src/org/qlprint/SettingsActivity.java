@@ -182,7 +182,7 @@ public class SettingsActivity extends Activity {
             runMdnsAndRefreshStatus(false);
         }
         pollHandler.removeCallbacksAndMessages(null);
-        pollHandler.postDelayed(pollRunnable, PrinterStore.readPollIntervalMs(prefs));
+        pollHandler.post(pollRunnable);
     }
 
     @Override

@@ -763,9 +763,18 @@ public final class BrotherRaster {
             this.autoContrast = autoContrast;
             this.gammaLut = new int[256];
             double inv = 1.0 / this.gamma;
-            for (int i = 0; i < 256; i++) {
-                this.gammaLut[i] = Math.min(255, Math.max(0,
-                        (int) Math.round(255.0 * Math.pow(i / 255.0, inv))));
+            double relExp = Math.pow(DEFAULT_GAMMA / this.gamma, 1.18) * 0.64;
+            this.gammaLut[0] = 0;
+            this.gammaLut[255] = 255;
+            for (int i = 1; i < 255; i++) {
+                double x = i / 255.0;
+                double yTgt = Math.pow(x, relExp);
+                double sy = Math.sqrt(yTgt);
+                double s1 = Math.sqrt(Math.max(0.0, 1.0 - yTgt));
+                double fwInv = (1.10 * sy) / (1.10 * sy + s1);
+                double fwPow = Math.pow(x, inv);
+                double fw = 0.62 * fwInv + 0.38 * fwPow;
+                this.gammaLut[i] = Math.min(254, Math.max(1, (int) Math.round(255.0 * fw)));
             }
         }
     }
@@ -834,6 +843,10 @@ public final class BrotherRaster {
     public static int[] downsamplePreviewArgb(int[] srcArgb, int srcW, int srcH,
                                               int dstW, int dstH) {
         return QlHalftone.downsamplePreviewArgb(srcArgb, srcW, srcH, dstW, dstH);
+    }
+
+    public static int thermalPreviewTone(int v) {
+        return QlHalftone.thermalPreviewTone(v);
     }
 
     public static int computeShrinkPercent(float contentW, float contentH, float scale,

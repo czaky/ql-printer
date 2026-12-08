@@ -465,6 +465,38 @@ public class TestAdaptiveAndRed {
                         + bcContrast + ") & preserves red (" + redDelta + ")",
                 stdDev < 6.0 && mean > 100.0 && mean < 210.0 && bcContrast > 140 && redDelta > 100);
 
+        // 11. v3.7.4 Calibrated direct-thermal forward S-curve preview LUT & inverse + causal-neighbor photo dithering
+        boolean lutMono = BrotherRaster.thermalPreviewTone(0) == 0
+                && BrotherRaster.thermalPreviewTone(255) == 255
+                && BrotherRaster.thermalPreviewTone(64) <= 28
+                && BrotherRaster.thermalPreviewTone(211) >= 236;
+        for (int i = 1; i < 256; i++) {
+            if (BrotherRaster.thermalPreviewTone(i) < BrotherRaster.thermalPreviewTone(i - 1)) {
+                lutMono = false;
+                break;
+            }
+        }
+        check("v3.7.4 thermalPreviewTone S-curve is monotonic with realistic dot-gain shadow & highlight response ("
+                        + BrotherRaster.thermalPreviewTone(64) + ", " + BrotherRaster.thermalPreviewTone(211) + ")",
+                lutMono);
+
+        int tw = 128, th = 64;
+        int[] darkPatch = new int[tw * th];
+        int[] hiPatch = new int[tw * th];
+        Arrays.fill(darkPatch, 36);
+        Arrays.fill(hiPatch, 205);
+        byte[] darkDith = BrotherRaster.packPhotoDither(darkPatch, tw, th, 76, BrotherRaster.HalftoneTuning.DEFAULT);
+        byte[] hiDith = BrotherRaster.packPhotoDither(hiPatch, tw, th, 76, BrotherRaster.HalftoneTuning.DEFAULT);
+        int darkBlk = 0, hiBlk = 0;
+        for (byte b : darkDith) darkBlk += Integer.bitCount(b & 0xff);
+        for (byte b : hiDith) hiBlk += Integer.bitCount(b & 0xff);
+        double darkWhitePct = 100.0 * (tw * th - darkBlk) / (tw * th);
+        double hiBlkPct = 100.0 * hiBlk / (tw * th);
+        check("v3.7.4 inverse S-curve + causal-neighbor dither keeps breathable shadow pores ("
+                        + String.format("%.1f", darkWhitePct) + "% white) & facial highlight dots ("
+                        + String.format("%.1f", hiBlkPct) + "% black)",
+                darkWhitePct >= 18.0 && hiBlkPct >= 8.0 && hiBlkPct <= 35.0);
+
         System.out.println(fails == 0 ? "TestAdaptiveAndRed: ALL PASSED" : fails + " FAILURES");
         if (fails > 0) System.exit(1);
     }

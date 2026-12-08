@@ -392,25 +392,21 @@ public class LabelPreviewView extends View {
 
             int srcW = printableBmp.getWidth();
             int srcH = printableBmp.getHeight();
-            if (targetW < srcW || targetH < srcH) {
-                if (displayCacheBmp == null || displayCacheBmp.isRecycled()
-                        || displayCacheSrc != printableBmp
-                        || displayCacheW != targetW || displayCacheH != targetH) {
-                    clearDisplayCache();
-                    int[] srcPx = new int[srcW * srcH];
-                    printableBmp.getPixels(srcPx, 0, srcW, 0, 0, srcW, srcH);
-                    int[] dstPx = BrotherRaster.downsamplePreviewArgb(
-                            srcPx, srcW, srcH, targetW, targetH);
-                    displayCacheBmp = Bitmap.createBitmap(
-                            dstPx, targetW, targetH, Bitmap.Config.ARGB_8888);
-                    displayCacheSrc = printableBmp;
-                    displayCacheW = targetW;
-                    displayCacheH = targetH;
-                }
-                canvas.drawBitmap(displayCacheBmp, targetL, targetT, null);
-            } else {
-                canvas.drawBitmap(printableBmp, null, contentRect, bmpPaint);
+            if (displayCacheBmp == null || displayCacheBmp.isRecycled()
+                    || displayCacheSrc != printableBmp
+                    || displayCacheW != targetW || displayCacheH != targetH) {
+                clearDisplayCache();
+                int[] srcPx = new int[srcW * srcH];
+                printableBmp.getPixels(srcPx, 0, srcW, 0, 0, srcW, srcH);
+                int[] dstPx = BrotherRaster.downsamplePreviewArgb(
+                        srcPx, srcW, srcH, targetW, targetH);
+                displayCacheBmp = Bitmap.createBitmap(
+                        dstPx, targetW, targetH, Bitmap.Config.ARGB_8888);
+                displayCacheSrc = printableBmp;
+                displayCacheW = targetW;
+                displayCacheH = targetH;
             }
+            canvas.drawBitmap(displayCacheBmp, targetL, targetT, null);
         }
 
         // Paper border (and subtle dashed cut-edge indicators for continuous roll)

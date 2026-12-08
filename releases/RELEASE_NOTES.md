@@ -5,6 +5,16 @@ Archived APKs are stored under `releases/QL-Printer_v<Version>_code<Build>.apk`.
 
 ---
 
+## v3.7.4 (Build 61) — 2026-12-07
+- **Empirically Calibrated Thermal Photo Engine & WYSIWYG Preview (`BrotherRaster` / `QlHalftone` / `LabelPreviewView`):**
+  - Calibrated the forward physical direct-thermal S-curve `T(fw) = fw^2 / (fw^2 + (1.10 * (1 - fw))^2)` from real QL-1110NWB DK-paper prints at `0.55` and `2.60` gamma (`2.8%` RMSE across all 14 measured tone percentiles) and applied it in `QlHalftone.downsamplePreviewArgb` across all label sizes (preserving exact `0xFFD32F2F` on 2-color DK-22251 red regions) so the preview matches real printed paper tone
+  - Replaced the single power-law photo curve in `HalftoneTuning` with the closed-form inverse thermal S-curve blended with the `Photo gamma` slider (`0.55–2.60`), lifting deep shadows above the dot-fusion cliff while keeping facial highlights out of the isolated-dot under-heating dead zone
+  - Added Pappas–Neuhoff causal-neighbor dot-gain & cold-dot compensation in `QlHalftone.ditherPhotoSerpentine` so dark shadows form breathable `2×1`/`2×2` white micro-pores instead of clogging solid black while subtle highlights retain smooth dot gradation
+- **Post-Send `"Printing…"` Verification & Immediate Status Refresh (`QlTransport` / `QlBluetooth` / `SettingsActivity` / `SharePrintActivity`):**
+  - After sending a job over Wi-Fi, `QlTransport` now passively polls SNMP (`:161`) / IPP (`:631`) / HTTP (`:80`) (never touching `:9100`) to confirm the printer entered `Printing` and runs cleanly for `~2.4 s` (or finishes cleanly with a post-cut jam check) before closing the dialog, surfacing `Feed error`, `Cutter jam`, `End of media`, or `Cover open` directly inside `SharePrintActivity` without closing or failing over to Bluetooth on a physical paper fault
+  - Added unsolicited 32-byte RFCOMM status monitoring in `QlBluetooth.send` with the same acceptance/fault guarantees
+  - Triggered immediate `0 ms` live printer status refresh in `SettingsActivity.onResume` and `SharePrintActivity.onResume` so opening the app never displays stale cached `"READY"` for 5 seconds
+
 ## v3.7.3 (Build 60) — 2026-12-07
 - **Moiré-Free Dithered Preview Downsampling (`QlHalftone` / `BrotherRaster` / `LabelPreviewView`):**
   - Added pure-Java `QlHalftone.downsamplePreviewArgb` (separable `[1, 2, 1] / 4` binomial pre-filter with exact Nyquist checkerboard null `H(π) = 0` followed by continuous box-area resampling) to eliminate GPU fractional-scale Moiré crosshatching on 1-bit Floyd-Steinberg dithered previews while keeping 1D barcodes and 2-color Red+Black previews crisp

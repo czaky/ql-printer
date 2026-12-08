@@ -329,6 +329,16 @@ public final class QlBluetooth {
 
     /** Sends an encoded ESC/P raster stream over RFCOMM SPP. Returns null on success or error string. */
     public static String send(Context ctx, String btAddress, byte[] data) {
+        return send(ctx, null, btAddress, data);
+    }
+
+    /**
+     * Sends an encoded ESC/P raster stream over RFCOMM SPP and monitors unsolicited 32-byte
+     * Brother status frames on the open socket until the printer is cleanly printing (~2.4 s),
+     * finishes, or reports a hardware/media fault.
+     */
+    public static String send(Context ctx, PrinterStore.PrinterEntry entry,
+                              String btAddress, byte[] data) {
         if (btAddress == null || btAddress.trim().isEmpty()) return "Bluetooth address missing";
         if (!hasConnectPermission(ctx)) return "Bluetooth permission not granted";
         BluetoothAdapter adapter = getAdapter(ctx);
@@ -339,6 +349,7 @@ public final class QlBluetooth {
             sock = dev.createRfcommSocketToServiceRecord(SPP_UUID);
             sock.connect();
             OutputStream os = sock.getOutputStream();
+            InputStream is = sock.getInputStream();
             int off = 0;
             while (off < data.length) {
                 int len = Math.min(4096, data.length - off);
@@ -346,6 +357,89 @@ public final class QlBluetooth {
                 off += len;
             }
             os.flush();
+
+            long startMs = System.currentTimeMillis();
+            long printingSeenAtMs = -1L;
+            boolean anyByteSeen = false;
+            byte[] st = new byte[32];
+            int got = 0;
+            while (true) {
+                long now = System.currentTimeMillis();
+                if (now - startMs >= 4200L) break;
+                if (printingSeenAtMs > 0L && (now - printingSeenAtMs) >= 2400L) break;
+                if (!anyByteSeen && (now - startMs) >= 1200L) break;
+
+                int avail = 0;
+                try {
+                    avail = is.available();
+                } catch (Throwable ignored) {
+                }
+                if (avail > 0) {
+                    int n = is.read(st, got, 32 - got);
+                    if (n < 0) break;
+                    if (n > 0) {
+                        anyByteSeen = true;
+                        got += n;
+                        if (got > 0 && st[0] != (byte) 0x80) {
+                            int sync = -1;
+                            for (int i = 1; i < got; i++) {
+                                if (st[i] == (byte) 0x80) {
+                                    sync = i;
+                                    break;
+                                }
+                            }
+                            if (sync < 0) {
+                                got = 0;
+                            } else {
+                                System.arraycopy(st, sync, st, 0, got - sync);
+                                got -= sync;
+                            }
+                        }
+                        if (got == 32) {
+                            if (BrotherRaster.isValidStatus(st)) {
+                                BrotherRaster.DetectedMedia det =
+                                        BrotherRaster.parseStatus(st, "Bluetooth");
+                                int code = BrotherRaster.statusIssueCode(st);
+                                if (BrotherRaster.issueForCode(code).isErrorOrWarning()
+                                        || (det != null && det.error != null)) {
+                                    if (ctx != null && entry != null && det != null) {
+                                        PrinterStore.updateSensor(ctx, entry.id, det, true,
+                                                BrotherRaster.TRANSPORT_BT);
+                                    }
+                                    String err = BrotherRaster.statusErrors(st);
+                                    return "Printer reports: " + (err != null ? err : "Printer error");
+                                }
+                                int statusType = st[18] & 0xff;
+                                if (statusType == 0x01) {
+                                    if (ctx != null && entry != null && det != null) {
+                                        PrinterStore.updateSensor(ctx, entry.id, det, true,
+                                                BrotherRaster.TRANSPORT_BT);
+                                    }
+                                    return null;
+                                }
+                                if (code == BrotherRaster.ISSUE_PRINTING
+                                        || (det != null && det.printerState == 4)) {
+                                    if (printingSeenAtMs < 0L) {
+                                        printingSeenAtMs = now;
+                                        if (ctx != null && entry != null && det != null) {
+                                            PrinterStore.updateSensor(ctx, entry.id, det, true,
+                                                    BrotherRaster.TRANSPORT_BT);
+                                        }
+                                    }
+                                }
+                            }
+                            got = 0;
+                        }
+                    }
+                } else {
+                    try {
+                        Thread.sleep(30);
+                    } catch (InterruptedException ie) {
+                        Thread.currentThread().interrupt();
+                        break;
+                    }
+                }
+            }
             return null;
         } catch (Throwable t) {
             return "Bluetooth error: " + (t.getMessage() != null ? t.getMessage() : t.getClass().getSimpleName());

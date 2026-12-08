@@ -298,6 +298,9 @@ public class SharePrintActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        if (!printJobInFlight && selectedPrinter != null && !sensorPollInFlight) {
+            refreshSensorAsync();
+        }
         scheduleNextSensorPoll();
     }
 

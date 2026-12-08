@@ -786,13 +786,31 @@ final class QlHalftone {
                 int oldVal = work[rowOff + x];
                 if (oldVal < 0) oldVal = 0;
                 else if (oldVal > 255) oldVal = 255;
+                int blkNeighbors = 0;
+                int prevX = x - dx;
+                if (prevX >= 0 && prevX < w
+                        && (tileClass == null || tileClass[tyRow + (prevX >> 4)] == TILE_PHOTO)) {
+                    int pfx = w - 1 - prevX;
+                    if ((out[base + (pfx >> 3)] & (0x80 >> (pfx & 7))) != 0) blkNeighbors++;
+                }
+                if (y > 0) {
+                    int prevBase = (y - 1) * bpr;
+                    int tyPrev = ((y - 1) >> 4) * tw;
+                    for (int nx = Math.max(0, x - 1); nx <= Math.min(w - 1, x + 1); nx++) {
+                        if (tileClass == null || tileClass[tyPrev + (nx >> 4)] == TILE_PHOTO) {
+                            int nfx = w - 1 - nx;
+                            if ((out[prevBase + (nfx >> 3)] & (0x80 >> (nfx & 7))) != 0) blkNeighbors++;
+                        }
+                    }
+                }
                 int newVal;
                 if (oldVal < 128) {
-                    newVal = 0;
                     int fx = w - 1 - x;
                     out[base + (fx >> 3)] |= (byte) (0x80 >> (fx & 7));
+                    newVal = (blkNeighbors == 0 && oldVal > 32) ? 22 : 0;
                 } else {
-                    newVal = 255;
+                    newVal = (blkNeighbors >= 3 && oldVal < 245)
+                            ? (255 - (blkNeighbors - 2) * 22) : 255;
                 }
                 int err = oldVal - newVal;
                 if (err == 0) continue;
@@ -1105,6 +1123,28 @@ final class QlHalftone {
         return argb;
     }
 
+    private static final int[] THERMAL_PREVIEW_LUT = buildThermalPreviewLut();
+
+    private static int[] buildThermalPreviewLut() {
+        int[] lut = new int[256];
+        lut[0] = 0;
+        lut[255] = 255;
+        for (int i = 1; i < 255; i++) {
+            double fw = i / 255.0;
+            double a = fw * fw;
+            double om = (1.0 - fw) * 1.10;
+            double b = om * om;
+            int v = (int) Math.round(255.0 * (a / (a + b)));
+            lut[i] = v < 0 ? 0 : (v > 255 ? 255 : v);
+        }
+        return lut;
+    }
+
+    /** Forward physical direct-thermal tone transfer curve T(fw) calibrated on QL-1110NWB DK media. */
+    public static int thermalPreviewTone(int v) {
+        return THERMAL_PREVIEW_LUT[v < 0 ? 0 : (v > 255 ? 255 : v)];
+    }
+
     /**
      * Anti-aliased preview downsampler for 1-bit dithered / 2-color thermal bitmaps.
      *
@@ -1113,8 +1153,8 @@ final class QlHalftone {
      * fractional ratios (e.g. 696 px -> 575 px, scale ~0.83x) aliases that checkerboard into a
      * strong Moiré beat pattern. Applying a separable [1, 2, 1] / 4 binomial pre-filter
      * (whose frequency response H(w) = cos^2(w/2) has an exact zero at Nyquist H(pi) = 0 while
-     * preserving 100% of DC tone H(0) = 1) followed by continuous box-area resampling eliminates
-     * Moiré completely while keeping text and barcodes crisp.
+     * preserving 100% of DC tone H(0) = 1) followed by continuous box-area resampling and the
+     * calibrated direct-thermal S-curve eliminates Moiré while matching physical paper tone.
      */
     public static int[] downsamplePreviewArgb(int[] srcArgb, int srcW, int srcH,
                                               int dstW, int dstH) {
@@ -1123,11 +1163,6 @@ final class QlHalftone {
             throw new IllegalArgumentException("Invalid preview downsample dimensions");
         }
         int srcLen = srcW * srcH;
-        if (dstW == srcW && dstH == srcH) {
-            int[] copy = new int[srcLen];
-            System.arraycopy(srcArgb, 0, copy, 0, srcLen);
-            return copy;
-        }
 
         boolean hasColor = false;
         for (int i = 0; i < srcLen; i++) {
@@ -1142,20 +1177,19 @@ final class QlHalftone {
         }
 
         float maxRatio = Math.max((float) srcW / (float) dstW, (float) srcH / (float) dstH);
-        int binomialPasses = (maxRatio <= 1.0f) ? 0 : (maxRatio <= 1.8f ? 2 : 1);
+        int binomialPasses = (maxRatio <= 1.0f) ? 1 : (maxRatio <= 1.8f ? 4 : 2);
 
         if (!hasColor) {
             int[] gray = new int[srcLen];
             for (int i = 0; i < srcLen; i++) {
                 gray[i] = srcArgb[i] & 0xff;
             }
-            if (binomialPasses > 0) {
-                applyBinomialFilter(gray, srcW, srcH, binomialPasses);
-            }
-            int[] resampled = boxAreaResamplePlane(gray, srcW, srcH, dstW, dstH);
+            applyBinomialFilter(gray, srcW, srcH, binomialPasses);
+            int[] resampled = (dstW == srcW && dstH == srcH)
+                    ? gray : boxAreaResamplePlane(gray, srcW, srcH, dstW, dstH);
             int[] out = new int[dstW * dstH];
             for (int i = 0; i < out.length; i++) {
-                int v = resampled[i];
+                int v = thermalPreviewTone(resampled[i]);
                 out[i] = 0xFF000000 | (v << 16) | (v << 8) | v;
             }
             return out;
@@ -1170,17 +1204,34 @@ final class QlHalftone {
             gPlane[i] = (p >> 8) & 0xff;
             bPlane[i] = p & 0xff;
         }
-        if (binomialPasses > 0) {
-            applyBinomialFilter(rPlane, srcW, srcH, binomialPasses);
-            applyBinomialFilter(gPlane, srcW, srcH, binomialPasses);
-            applyBinomialFilter(bPlane, srcW, srcH, binomialPasses);
-        }
-        int[] rOut = boxAreaResamplePlane(rPlane, srcW, srcH, dstW, dstH);
-        int[] gOut = boxAreaResamplePlane(gPlane, srcW, srcH, dstW, dstH);
-        int[] bOut = boxAreaResamplePlane(bPlane, srcW, srcH, dstW, dstH);
+        applyBinomialFilter(rPlane, srcW, srcH, binomialPasses);
+        applyBinomialFilter(gPlane, srcW, srcH, binomialPasses);
+        applyBinomialFilter(bPlane, srcW, srcH, binomialPasses);
+        int[] rOut = (dstW == srcW && dstH == srcH)
+                ? rPlane : boxAreaResamplePlane(rPlane, srcW, srcH, dstW, dstH);
+        int[] gOut = (dstW == srcW && dstH == srcH)
+                ? gPlane : boxAreaResamplePlane(gPlane, srcW, srcH, dstW, dstH);
+        int[] bOut = (dstW == srcW && dstH == srcH)
+                ? bPlane : boxAreaResamplePlane(bPlane, srcW, srcH, dstW, dstH);
         int[] out = new int[dstW * dstH];
         for (int i = 0; i < out.length; i++) {
-            out[i] = 0xFF000000 | (rOut[i] << 16) | (gOut[i] << 8) | bOut[i];
+            int r = rOut[i];
+            int g = gOut[i];
+            int b = bOut[i];
+            int gb = (g + b) >> 1;
+            double fRed = Math.max(0.0, Math.min(1.0, (r - gb) / 164.0));
+            if (fRed >= 0.995) {
+                out[i] = 0xFFD32F2F;
+            } else {
+                double rem = 1.0 - fRed;
+                int whiteIdx = (int) Math.round(Math.max(0.0, Math.min(255.0, (gb - 47.0 * fRed) / rem)));
+                double fWhite = thermalPreviewTone(whiteIdx) / 255.0;
+                double w = rem * fWhite;
+                int ro = Math.max(0, Math.min(255, (int) Math.round(255.0 * w + 211.0 * fRed)));
+                int go = Math.max(0, Math.min(255, (int) Math.round(255.0 * w + 47.0 * fRed)));
+                int bo = Math.max(0, Math.min(255, (int) Math.round(255.0 * w + 47.0 * fRed)));
+                out[i] = 0xFF000000 | (ro << 16) | (go << 8) | bo;
+            }
         }
         return out;
     }

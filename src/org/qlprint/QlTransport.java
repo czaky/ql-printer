@@ -60,9 +60,118 @@ public final class QlTransport {
         return new ProbeResult(BrotherRaster.TRANSPORT_NONE, null, false);
     }
 
+    private static String describeDetectedFault(BrotherRaster.DetectedMedia det) {
+        if (det == null) return "Printer error";
+        if (det.error != null && !det.error.trim().isEmpty()) return det.error.trim();
+        switch (det.issueCode) {
+            case BrotherRaster.ISSUE_FEED_ERROR:
+                return "Media cannot be fed";
+            case BrotherRaster.ISSUE_NO_MEDIA:
+                return "No media loaded";
+            case BrotherRaster.ISSUE_END_OF_MEDIA:
+                return "End of media";
+            case BrotherRaster.ISSUE_CUTTER_JAM:
+                return "Tape cutter jam";
+            case BrotherRaster.ISSUE_COVER_OPEN:
+                return "Cover open";
+            case BrotherRaster.ISSUE_COOLING:
+                return "Cooling down";
+            case BrotherRaster.ISSUE_SIZE_MISMATCH:
+                return "Wrong media loaded (replace media)";
+            default:
+                if (det.mediaType == 0x00) return "No media loaded";
+                return "Printer error";
+        }
+    }
+
+    private static boolean hasDetectedFault(BrotherRaster.DetectedMedia det) {
+        if (det == null) return false;
+        return det.error != null
+                || det.printerState == 5
+                || det.mediaType == 0x00
+                || BrotherRaster.issueForCode(det.issueCode).isErrorOrWarning();
+    }
+
+    /**
+     * Passively polls SNMP (:161) / IPP (:631) / HTTP (:80) after a Wi-Fi raw TCP :9100 send
+     * (never writing to :9100) to confirm the printer accepted the job and is cleanly printing
+     * (~2.4 s into active feed) or finished cleanly, surfacing Feed/Media/Cutter faults immediately.
+     */
+    private static String verifyWifiPrintProgress(Context ctx, PrinterStore.PrinterEntry entry) {
+        if (entry == null || !entry.hasWifi()) return null;
+        final long startMs = System.currentTimeMillis();
+        long printingSeenAtMs = -1L;
+        int nullPolls = 0;
+        int idlePolls = 0;
+
+        try {
+            Thread.sleep(280);
+        } catch (InterruptedException ie) {
+            Thread.currentThread().interrupt();
+            return null;
+        }
+
+        while (System.currentTimeMillis() - startMs < 5000L) {
+            BrotherRaster.DetectedMedia det = QlNet.detectMediaPassive(entry.ip, 650, 650);
+            long now = System.currentTimeMillis();
+            if (det == null) {
+                nullPolls++;
+                if (nullPolls >= 2) return null;
+            } else {
+                nullPolls = 0;
+                if (hasDetectedFault(det)) {
+                    PrinterStore.updateSensor(ctx, entry.id, det, true, BrotherRaster.TRANSPORT_WIFI);
+                    return "Printer reports: " + describeDetectedFault(det);
+                }
+                boolean isPrinting = det.issueCode == BrotherRaster.ISSUE_PRINTING
+                        || det.printerState == 4
+                        || det.queuedJobs > 0;
+                if (isPrinting) {
+                    idlePolls = 0;
+                    if (printingSeenAtMs < 0L) {
+                        printingSeenAtMs = now;
+                        PrinterStore.updateSensor(ctx, entry.id, det, true, BrotherRaster.TRANSPORT_WIFI);
+                    } else if (now - printingSeenAtMs >= 2400L) {
+                        PrinterStore.updateSensor(ctx, entry.id, det, true, BrotherRaster.TRANSPORT_WIFI);
+                        return null;
+                    }
+                } else if (printingSeenAtMs >= 0L) {
+                    // Transitioned PRINTING -> IDLE: brief post-cut confirmation poll to catch cutter jam
+                    try {
+                        Thread.sleep(280);
+                    } catch (InterruptedException ie) {
+                        Thread.currentThread().interrupt();
+                        PrinterStore.updateSensor(ctx, entry.id, det, true, BrotherRaster.TRANSPORT_WIFI);
+                        return null;
+                    }
+                    BrotherRaster.DetectedMedia finalDet = QlNet.detectMediaPassive(entry.ip, 650, 650);
+                    BrotherRaster.DetectedMedia reportDet = finalDet != null ? finalDet : det;
+                    PrinterStore.updateSensor(ctx, entry.id, reportDet, true, BrotherRaster.TRANSPORT_WIFI);
+                    if (hasDetectedFault(reportDet)) {
+                        return "Printer reports: " + describeDetectedFault(reportDet);
+                    }
+                    return null;
+                } else {
+                    idlePolls++;
+                    if (idlePolls >= 5) {
+                        PrinterStore.updateSensor(ctx, entry.id, det, true, BrotherRaster.TRANSPORT_WIFI);
+                        return null;
+                    }
+                }
+            }
+            try {
+                Thread.sleep(320);
+            } catch (InterruptedException ie) {
+                Thread.currentThread().interrupt();
+                return null;
+            }
+        }
+        return null;
+    }
+
     /**
      * Sends an encoded raster job over the best live verified transport (Wi-Fi > Bluetooth)
-     * with automatic failover to Bluetooth if Wi-Fi fails.
+     * with automatic failover to Bluetooth if Wi-Fi fails, and verifies print acceptance/progress.
      */
     public static String sendWithFailover(Context ctx, PrinterStore.PrinterEntry entry,
                                           byte[] stream, int timeoutMs) {
@@ -76,7 +185,10 @@ public final class QlTransport {
                 if (err == null) {
                     entry.activeTransport = BrotherRaster.TRANSPORT_WIFI;
                     PrinterStore.upsert(ctx, entry);
-                    return null;
+                    return verifyWifiPrintProgress(ctx, entry);
+                }
+                if (err.startsWith("Printer reports:")) {
+                    return err;
                 }
                 lastErr = err;
             } catch (java.io.IOException ioe) {
@@ -85,7 +197,7 @@ public final class QlTransport {
         }
 
         if (entry.hasBluetooth()) {
-            String err = QlBluetooth.send(ctx, entry.btAddress, stream);
+            String err = QlBluetooth.send(ctx, entry, entry.btAddress, stream);
             if (err == null) {
                 entry.activeTransport = BrotherRaster.TRANSPORT_BT;
                 PrinterStore.upsert(ctx, entry);
