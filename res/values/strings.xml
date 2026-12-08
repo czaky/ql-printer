@@ -301,9 +301,9 @@
     </string-array>
 
     <string-array name="fit_modes">
-        <item>Contain</item>
-        <item>Fill width</item>
-        <item>Fill height</item>
+        <item>Fit both</item>
+        <item>Fit width</item>
+        <item>Fit height</item>
         <item>Stretch</item>
     </string-array>
 
@@ -365,4 +365,8 @@
     <string name="guide_card2_toggle">Allow display over other apps</string>
     <string name="guide_overlay_caption">Allow this app to display on top of other apps</string>
     <string name="lbl_needs_overlay_perm">Needs overlay permission</string>
+    <string name="badge_skipped">SKIPPED</string>
+    <string name="btn_print_selected_fmt">Print (%1$d/%2$d)</string>
+    <string name="chip_select_all">All</string>
+    <string name="chip_select_none">None</string>
 </resources>

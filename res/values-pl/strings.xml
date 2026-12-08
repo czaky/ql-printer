@@ -301,9 +301,9 @@
     </string-array>
 
     <string-array name="fit_modes">
-        <item>Dopasuj</item>
-        <item>Wypełnij szer.</item>
-        <item>Wypełnij wys.</item>
+        <item>Dopasuj oba</item>
+        <item>Dopasuj szer.</item>
+        <item>Dopasuj wys.</item>
         <item>Rozciągnij</item>
     </string-array>
 
@@ -365,4 +365,8 @@
     <string name="guide_card2_toggle">Zezwól na wyświetlanie nad aplik.</string>
     <string name="guide_overlay_caption">Zezwól tej aplikacji na wyświetlanie nad innymi</string>
     <string name="lbl_needs_overlay_perm">Wymaga uprawnienia nakładki</string>
+    <string name="badge_skipped">POMINIĘTO</string>
+    <string name="btn_print_selected_fmt">Drukuj (%1$d/%2$d)</string>
+    <string name="chip_select_all">Wszystkie</string>
+    <string name="chip_select_none">Żadne</string>
 </resources>

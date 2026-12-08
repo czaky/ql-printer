@@ -38,6 +38,7 @@ import android.widget.AdapterView;
 import android.widget.CompoundButton;
 import android.widget.EditText;
 import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.Spinner;
@@ -49,6 +50,8 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -116,7 +119,10 @@ public class SharePrintActivity extends Activity {
     private String psJobToken = null;
     private boolean psJobCompleted = false;
     private volatile int previewLabelIndex = 0;
+    private volatile int lastTotalItems = 1;
     private final float[][] scopeCustomCrop = new float[4][];
+    private final HashMap<String, float[]> itemCustomCrops = new HashMap<>();
+    private final HashSet<Integer> uncheckedItems = new HashSet<>();
     private final AtomicInteger previewSeq = new AtomicInteger(0);
     private final AtomicInteger textRenderSeq = new AtomicInteger(0);
     private volatile boolean sensorPollInFlight = false;
@@ -129,6 +135,10 @@ public class SharePrintActivity extends Activity {
     private TextView warningPill;
     private LabelPreviewView previewView;
     private LinearLayout scopeChipRow;
+    private LinearLayout itemTabBar;
+    private HorizontalScrollView itemTabScroll;
+    private LinearLayout itemTabStrip;
+    private TextView itemAllNoneChip;
     private TextView previewMeta;
     private TextView pageCycleChip;
     private TextView resetCropChip;
@@ -202,6 +212,10 @@ public class SharePrintActivity extends Activity {
                     scopeCustomCrop[s] = savedCrop;
                 }
             }
+            int[] savedUnchecked = savedInstanceState.getIntArray("unchecked_items");
+            if (savedUnchecked != null) {
+                for (int idx : savedUnchecked) uncheckedItems.add(idx);
+            }
         }
         if (inputMode == MODE_TEXT && optHalftone == BrotherRaster.HALFTONE_AUTO) {
             optHalftone = BrotherRaster.HALFTONE_SHARP;
@@ -240,6 +254,12 @@ public class SharePrintActivity extends Activity {
             if (scopeCustomCrop[s] != null) {
                 out.putFloatArray("custom_crop_" + s, scopeCustomCrop[s]);
             }
+        }
+        if (!uncheckedItems.isEmpty()) {
+            int[] arr = new int[uncheckedItems.size()];
+            int k = 0;
+            for (Integer idx : uncheckedItems) arr[k++] = idx;
+            out.putIntArray("unchecked_items", arr);
         }
     }
 
@@ -607,6 +627,7 @@ public class SharePrintActivity extends Activity {
                     @Override
                     public void onClick(View v) {
                         int slot = effectiveScopeSlot();
+                        itemCustomCrops.remove(cropKey(slot, previewLabelIndex));
                         scopeCustomCrop[slot] = null;
                         updateResetCropChipVisibility();
                         rebuildPreviewAsync();
@@ -660,17 +681,112 @@ public class SharePrintActivity extends Activity {
         scLp.bottomMargin = UiHelper.dp(this, 6);
         prevCard.addView(scopeChipRow, scLp);
 
+        // Multi-item horizontal tabulation bar (◀ [✔ #1] [✔ #2] ... [All/None] ▶)
+        itemTabBar = new LinearLayout(this);
+        itemTabBar.setOrientation(LinearLayout.HORIZONTAL);
+        itemTabBar.setGravity(Gravity.CENTER_VERTICAL);
+        itemTabBar.setVisibility(View.GONE);
+        LinearLayout.LayoutParams tbLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        tbLp.bottomMargin = UiHelper.dp(this, 6);
+
+        TextView prevTabBtn = UiHelper.chipButton(this, "\u25C2", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                if (lastTotalItems > 1) {
+                    previewLabelIndex = (previewLabelIndex - 1 + lastTotalItems) % lastTotalItems;
+                    rebuildPreviewAsync();
+                }
+            }
+        });
+        prevTabBtn.setTextSize(13);
+        prevTabBtn.setMinWidth(UiHelper.dp(this, 36));
+        prevTabBtn.setMinHeight(UiHelper.dp(this, 34));
+        prevTabBtn.setPadding(UiHelper.dp(this, 8), UiHelper.dp(this, 4),
+                UiHelper.dp(this, 8), UiHelper.dp(this, 4));
+        LinearLayout.LayoutParams navLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        navLp.rightMargin = UiHelper.dp(this, 4);
+        itemTabBar.addView(prevTabBtn, navLp);
+
+        itemTabScroll = new HorizontalScrollView(this);
+        itemTabScroll.setHorizontalScrollBarEnabled(false);
+        itemTabStrip = new LinearLayout(this);
+        itemTabStrip.setOrientation(LinearLayout.HORIZONTAL);
+        itemTabStrip.setGravity(Gravity.CENTER_VERTICAL);
+        itemTabScroll.addView(itemTabStrip);
+        itemTabBar.addView(itemTabScroll, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        itemAllNoneChip = UiHelper.chipButton(this, getString(R.string.chip_select_none),
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        if (lastTotalItems <= 1) return;
+                        boolean anyChecked = countCheckedItems(lastTotalItems) > 0;
+                        uncheckedItems.clear();
+                        if (anyChecked) {
+                            for (int i = 0; i < lastTotalItems; i++) uncheckedItems.add(i);
+                        }
+                        refreshItemTabBar(lastTotalItems, previewLabelIndex);
+                        previewView.setItemCheckState(true, !uncheckedItems.contains(previewLabelIndex),
+                                getString(R.string.badge_skipped));
+                        refreshPrintButtonLabel();
+                    }
+                });
+        itemAllNoneChip.setTextSize(11);
+        itemAllNoneChip.setMinHeight(UiHelper.dp(this, 34));
+        itemAllNoneChip.setPadding(UiHelper.dp(this, 8), UiHelper.dp(this, 4),
+                UiHelper.dp(this, 8), UiHelper.dp(this, 4));
+        LinearLayout.LayoutParams anLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        anLp.leftMargin = UiHelper.dp(this, 4);
+        anLp.rightMargin = UiHelper.dp(this, 4);
+        itemTabBar.addView(itemAllNoneChip, anLp);
+
+        TextView nextTabBtn = UiHelper.chipButton(this, "\u25B8", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                if (lastTotalItems > 1) {
+                    previewLabelIndex = (previewLabelIndex + 1) % lastTotalItems;
+                    rebuildPreviewAsync();
+                }
+            }
+        });
+        nextTabBtn.setTextSize(13);
+        nextTabBtn.setMinWidth(UiHelper.dp(this, 36));
+        nextTabBtn.setMinHeight(UiHelper.dp(this, 34));
+        nextTabBtn.setPadding(UiHelper.dp(this, 8), UiHelper.dp(this, 4),
+                UiHelper.dp(this, 8), UiHelper.dp(this, 4));
+        itemTabBar.addView(nextTabBtn, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        prevCard.addView(itemTabBar, tbLp);
+
         previewView = new LabelPreviewView(this);
         previewView.setOnCropChangeListener(new LabelPreviewView.OnCropChangeListener() {
             @Override
             public void onCropChanged(float[] newNormCrop) {
                 if (newNormCrop == null || newNormCrop.length < 4) return;
                 int slot = effectiveScopeSlot();
-                scopeCustomCrop[slot] = new float[]{
+                float[] copy = new float[]{
                         newNormCrop[0], newNormCrop[1], newNormCrop[2], newNormCrop[3]
                 };
+                if (lastTotalItems > 1) {
+                    itemCustomCrops.put(cropKey(slot, previewLabelIndex), copy);
+                } else {
+                    scopeCustomCrop[slot] = copy;
+                }
                 updateResetCropChipVisibility();
                 rebuildPreviewAsync();
+            }
+        });
+        previewView.setOnItemCheckToggleListener(new LabelPreviewView.OnItemCheckToggleListener() {
+            @Override
+            public void onItemCheckToggled(boolean checked) {
+                if (checked) uncheckedItems.remove(previewLabelIndex);
+                else uncheckedItems.add(previewLabelIndex);
+                refreshItemTabBar(lastTotalItems, previewLabelIndex);
+                refreshPrintButtonLabel();
             }
         });
         prevCard.addView(previewView, new LinearLayout.LayoutParams(
@@ -1659,9 +1775,100 @@ public class SharePrintActivity extends Activity {
         return s;
     }
 
+    private static String cropKey(int scopeSlot, int itemIdx) {
+        return scopeSlot + ":" + itemIdx;
+    }
+
+    private float[] getCustomCropFor(int scopeSlot, int itemIdx) {
+        if (inputMode == MODE_TEXT) return null;
+        float[] perItem = itemCustomCrops.get(cropKey(scopeSlot, itemIdx));
+        if (perItem != null) return perItem.clone();
+        return (lastTotalItems <= 1 && scopeCustomCrop[scopeSlot] != null)
+                ? scopeCustomCrop[scopeSlot].clone() : null;
+    }
+
+    private int countCheckedItems(int total) {
+        int c = 0;
+        for (int i = 0; i < total; i++) {
+            if (!uncheckedItems.contains(i)) c++;
+        }
+        return c;
+    }
+
+    private void refreshPrintButtonLabel() {
+        if (printBtn == null || printJobInFlight) return;
+        if (lastTotalItems > 1) {
+            int sel = countCheckedItems(lastTotalItems);
+            printBtn.setText(getString(R.string.btn_print_selected_fmt, sel, lastTotalItems));
+            setPrintButtonEnabled(!mediaTransitionHold && sel > 0);
+        } else {
+            printBtn.setText(getString(R.string.btn_print_label));
+            setPrintButtonEnabled(!mediaTransitionHold);
+        }
+    }
+
+    private void refreshItemTabBar(final int total, final int activeIdx) {
+        if (itemTabBar == null || itemTabStrip == null) return;
+        if (total <= 1) {
+            itemTabBar.setVisibility(View.GONE);
+            return;
+        }
+        itemTabBar.setVisibility(View.VISIBLE);
+        itemTabStrip.removeAllViews();
+        int checkedCount = countCheckedItems(total);
+        if (itemAllNoneChip != null) {
+            itemAllNoneChip.setText(getString(checkedCount > 0
+                    ? R.string.chip_select_none : R.string.chip_select_all));
+        }
+        for (int i = 0; i < total; i++) {
+            final int idx = i;
+            final boolean isChecked = !uncheckedItems.contains(idx);
+            final boolean isActive = (idx == activeIdx);
+            String label = (isChecked ? "\u2714 " : "\u2610 ") + "#" + (idx + 1);
+            TextView tab = UiHelper.chipButton(this, label, new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    if (previewLabelIndex == idx) {
+                        if (uncheckedItems.contains(idx)) uncheckedItems.remove(idx);
+                        else uncheckedItems.add(idx);
+                        boolean nowChecked = !uncheckedItems.contains(idx);
+                        previewView.setItemCheckState(true, nowChecked, getString(R.string.badge_skipped));
+                        refreshItemTabBar(lastTotalItems, previewLabelIndex);
+                        refreshPrintButtonLabel();
+                    } else {
+                        previewLabelIndex = idx;
+                        rebuildPreviewAsync();
+                    }
+                }
+            });
+            tab.setTextSize(11.5f);
+            tab.setMinHeight(UiHelper.dp(this, 34));
+            tab.setPadding(UiHelper.dp(this, 10), UiHelper.dp(this, 4),
+                    UiHelper.dp(this, 10), UiHelper.dp(this, 4));
+            if (isActive) {
+                tab.setBackgroundResource(isChecked ? R.drawable.bg_pill_ok : R.drawable.bg_pill_warn);
+                tab.setTextColor(UiHelper.color(this,
+                        isChecked ? R.color.status_ok_fg : R.color.status_warn_fg));
+                tab.setTypeface(null, Typeface.BOLD);
+            } else {
+                tab.setBackgroundResource(R.drawable.bg_chip);
+                tab.setTextColor(UiHelper.color(this,
+                        isChecked ? R.color.text_primary : R.color.text_secondary));
+                tab.setAlpha(isChecked ? 1.0f : 0.65f);
+            }
+            LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            if (i > 0) tlp.leftMargin = UiHelper.dp(this, 4);
+            itemTabStrip.addView(tab, tlp);
+        }
+    }
+
     private void updateResetCropChipVisibility() {
         if (resetCropChip == null) return;
-        boolean hasCustom = inputMode != MODE_TEXT && scopeCustomCrop[effectiveScopeSlot()] != null;
+        int slot = effectiveScopeSlot();
+        boolean hasCustom = inputMode != MODE_TEXT
+                && (itemCustomCrops.containsKey(cropKey(slot, previewLabelIndex))
+                || (lastTotalItems <= 1 && scopeCustomCrop[slot] != null));
         resetCropChip.setVisibility(hasCustom ? View.VISIBLE : View.GONE);
     }
 
@@ -1732,8 +1939,9 @@ public class SharePrintActivity extends Activity {
         final boolean doSplit = (inputMode != MODE_TEXT) && optSplitMulti;
         final int halftone = optHalftone;
         final int effScopeSlot = effectiveScopeSlot();
-        final float[] activeCustomCrop = (inputMode != MODE_TEXT && scopeCustomCrop[effScopeSlot] != null)
+        final float[] singleCustomCrop = (inputMode != MODE_TEXT && scopeCustomCrop[effScopeSlot] != null)
                 ? scopeCustomCrop[effScopeSlot].clone() : null;
+        final HashMap<String, float[]> itemCropsSnapshot = new HashMap<>(itemCustomCrops);
 
         new Thread(new Runnable() {
             @Override
@@ -1745,6 +1953,7 @@ public class SharePrintActivity extends Activity {
                             ? optTargetRows : QlPrintService.milsToDots(QlPrintService.mmToMils(100));
 
                     final List<Rasterizer.PageRaster> list;
+                    Bitmap activeGuideSrc = src;
                     if (inputMode == MODE_PDF && tempPdf != null && tempPdf.exists()) {
                         list = new ArrayList<>();
                         ParcelFileDescriptor pfd = ParcelFileDescriptor.open(
@@ -1752,13 +1961,15 @@ public class SharePrintActivity extends Activity {
                         PdfRenderer renderer = null;
                         try {
                             renderer = new PdfRenderer(pfd);
-                            int maxPrevPages = Math.min(renderer.getPageCount(), 8);
+                            int maxPrevPages = Math.min(renderer.getPageCount(), 24);
                             for (int pi = 0; pi < maxPrevPages; pi++) {
                                 PdfRenderer.Page pg = renderer.openPage(pi);
                                 try {
-                                    if (activeCustomCrop != null) {
+                                    float[] pCrop = itemCropsSnapshot.get(cropKey(effScopeSlot, list.size()));
+                                    if (pCrop == null && maxPrevPages == 1) pCrop = singleCustomCrop;
+                                    if (pCrop != null) {
                                         list.add(Rasterizer.renderPageCustomCrop(
-                                                pg, activeCustomCrop, geom.devicePx, geom.printablePx,
+                                                pg, pCrop, geom.devicePx, geom.printablePx,
                                                 geom.rightMargin, effTargetRows, geom.fixedRows, dieCut,
                                                 th, optAutoLength, halftone, optRotation, rollMm, twoColor,
                                                 dieCut ? optFitMode : BrotherRaster.FIT_BOTH,
@@ -1779,10 +1990,50 @@ public class SharePrintActivity extends Activity {
                             if (renderer != null) renderer.close();
                             else pfd.close();
                         }
-                    } else if (activeCustomCrop != null) {
+                    } else if (inputMode == MODE_IMAGE && cachedImages.size() > 1) {
+                        list = new ArrayList<>();
+                        List<File> files;
+                        synchronized (cachedImages) {
+                            files = new ArrayList<>(cachedImages);
+                        }
+                        int targetIdx = Math.max(0, previewLabelIndex);
+                        for (int fi = 0; fi < files.size(); fi++) {
+                            Bitmap ib = decodeBitmapExifAware(files.get(fi).getAbsolutePath());
+                            if (ib == null) continue;
+                            boolean keepAsGuide = false;
+                            try {
+                                float[] iCrop = itemCropsSnapshot.get(cropKey(effScopeSlot, list.size()));
+                                int beforeSz = list.size();
+                                if (iCrop != null) {
+                                    list.add(Rasterizer.renderBitmapCustomCrop(
+                                            ib, iCrop, geom.devicePx, geom.printablePx, geom.rightMargin,
+                                            effTargetRows, geom.fixedRows, dieCut, th, optAutoLength,
+                                            halftone, optRotation, rollMm, twoColor,
+                                            dieCut ? optFitMode : BrotherRaster.FIT_BOTH,
+                                            tuning, effScopeSlot));
+                                } else {
+                                    list.addAll(Rasterizer.renderBitmapMulti(
+                                            ib, geom.devicePx, geom.printablePx, geom.rightMargin,
+                                            effTargetRows, geom.fixedRows, dieCut, th, optAutoLength,
+                                            doCrop, doSplit, halftone, optRotation, rollMm, twoColor,
+                                            dieCut ? optFitMode : BrotherRaster.FIT_BOTH,
+                                            cropMarginPx, tuning, optCropMode, optPrintScope));
+                                }
+                                if (targetIdx >= beforeSz && targetIdx < list.size()) {
+                                    activeGuideSrc = ib;
+                                    keepAsGuide = true;
+                                }
+                            } finally {
+                                if (!keepAsGuide) ib.recycle();
+                            }
+                        }
+                    } else if (singleCustomCrop != null
+                            || itemCropsSnapshot.containsKey(cropKey(effScopeSlot, previewLabelIndex))) {
+                        float[] cCrop = itemCropsSnapshot.get(cropKey(effScopeSlot, previewLabelIndex));
+                        if (cCrop == null) cCrop = singleCustomCrop;
                         list = new ArrayList<>(1);
                         list.add(Rasterizer.renderBitmapCustomCrop(
-                                src, activeCustomCrop, geom.devicePx, geom.printablePx, geom.rightMargin,
+                                src, cCrop, geom.devicePx, geom.printablePx, geom.rightMargin,
                                 effTargetRows, geom.fixedRows, dieCut, th, optAutoLength,
                                 halftone, optRotation, rollMm, twoColor,
                                 dieCut ? optFitMode : BrotherRaster.FIT_BOTH,
@@ -1795,6 +2046,7 @@ public class SharePrintActivity extends Activity {
                                 dieCut ? optFitMode : BrotherRaster.FIT_BOTH,
                                 cropMarginPx, tuning, optCropMode, optPrintScope);
                     }
+                    final Bitmap fGuideSrc = activeGuideSrc;
                     if (list.isEmpty() || seq != previewSeq.get()) return;
                     final int splitCount = list.size();
                     final int showIdx = ((previewLabelIndex % splitCount) + splitCount) % splitCount;
@@ -1837,11 +2089,17 @@ public class SharePrintActivity extends Activity {
                                 currentPreviewBmp.recycle();
                             }
                             currentPreviewBmp = bmp;
+                            lastTotalItems = splitCount;
                             previewView.setLabel(bmp, paperWMm, paperLMm, printWMm, printHMm,
                                     dieCut, roundDc, hAxis, vAxis);
-                            boolean handlesOn = (inputMode != MODE_TEXT && src != null && !src.isRecycled());
-                            previewView.setCropHandleState(handlesOn, handlesOn ? src : null,
+                            boolean handlesOn = (inputMode != MODE_TEXT && fGuideSrc != null && !fGuideSrc.isRecycled());
+                            previewView.setCropHandleState(handlesOn, handlesOn ? fGuideSrc : null,
                                     pr.normCrop, pr.rotDeg, pr.drawnFracW, pr.drawnFracH);
+                            boolean showCheck = splitCount > 1;
+                            previewView.setItemCheckState(showCheck, !uncheckedItems.contains(showIdx),
+                                    getString(R.string.badge_skipped));
+                            refreshItemTabBar(splitCount, showIdx);
+                            refreshPrintButtonLabel();
                             updateResetCropChipVisibility();
                             if (mediaTransitionHold) {
                                 mediaHoldReleaseAtMs = Math.max(mediaHoldReleaseAtMs,
@@ -1851,13 +2109,7 @@ public class SharePrintActivity extends Activity {
                                         Math.max(50L, mediaHoldReleaseAtMs - SystemClock.uptimeMillis()));
                             }
                             if (pageCycleChip != null) {
-                                if (splitCount > 1) {
-                                    pageCycleChip.setText(String.format(Locale.US, "%d/%d \u25B8",
-                                            showIdx + 1, splitCount));
-                                    pageCycleChip.setVisibility(View.VISIBLE);
-                                } else {
-                                    pageCycleChip.setVisibility(View.GONE);
-                                }
+                                pageCycleChip.setVisibility(View.GONE);
                             }
                             String multi = "";
                             if (splitCount > 1) {
@@ -1982,6 +2234,8 @@ public class SharePrintActivity extends Activity {
                             ? effPrintScope : effectiveScopeSlot();
                     float[] printCustomCrop = (inputMode != MODE_TEXT && scopeCustomCrop[printSlot] != null)
                             ? scopeCustomCrop[printSlot].clone() : null;
+                    final HashMap<String, float[]> printItemCrops = new HashMap<>(itemCustomCrops);
+                    final HashSet<Integer> printUnchecked = new HashSet<>(uncheckedItems);
 
                     if (inputMode == MODE_PDF && tempPdf != null) {
                         ParcelFileDescriptor pfd = ParcelFileDescriptor.open(
@@ -1992,9 +2246,11 @@ public class SharePrintActivity extends Activity {
                             for (int i = 0; i < renderer.getPageCount(); i++) {
                                 PdfRenderer.Page pg = renderer.openPage(i);
                                 try {
-                                    if (printCustomCrop != null) {
+                                    float[] pCrop = printItemCrops.get(cropKey(printSlot, rendered.size()));
+                                    if (pCrop == null && renderer.getPageCount() == 1) pCrop = printCustomCrop;
+                                    if (pCrop != null) {
                                         rendered.add(Rasterizer.renderPageCustomCrop(
-                                                pg, printCustomCrop, geom.devicePx, geom.printablePx,
+                                                pg, pCrop, geom.devicePx, geom.printablePx,
                                                 geom.rightMargin, targetRows, geom.fixedRows, dieCut,
                                                 th, optAutoLength, halftone, optRotation, rollMm, twoColor,
                                                 fitMode, tuning, printSlot));
@@ -2024,9 +2280,11 @@ public class SharePrintActivity extends Activity {
                             Bitmap bmp = decodeBitmapExifAware(f.getAbsolutePath());
                             if (bmp == null) continue;
                             try {
-                                if (printCustomCrop != null) {
+                                float[] iCrop = printItemCrops.get(cropKey(printSlot, rendered.size()));
+                                if (iCrop == null && files.size() == 1) iCrop = printCustomCrop;
+                                if (iCrop != null) {
                                     rendered.add(Rasterizer.renderBitmapCustomCrop(
-                                            bmp, printCustomCrop, geom.devicePx, geom.printablePx,
+                                            bmp, iCrop, geom.devicePx, geom.printablePx,
                                             geom.rightMargin, targetRows, geom.fixedRows, dieCut,
                                             th, optAutoLength, halftone, optRotation, rollMm, twoColor,
                                             fitMode, tuning, printSlot));
@@ -2053,6 +2311,15 @@ public class SharePrintActivity extends Activity {
                                 geom.fixedRows, dieCut, th, optAutoLength, doCrop, doSplit,
                                 halftone, optRotation, rollMm, twoColor, fitMode,
                                 cropMarginPx, tuning, optCropMode, effPrintScope));
+                    }
+
+                    if (!printUnchecked.isEmpty() && rendered.size() > 1) {
+                        List<Rasterizer.PageRaster> selected = new ArrayList<>(rendered.size());
+                        for (int ri = 0; ri < rendered.size(); ri++) {
+                            if (!printUnchecked.contains(ri)) selected.add(rendered.get(ri));
+                        }
+                        if (selected.isEmpty()) throw new IOException("No labels selected");
+                        rendered = selected;
                     }
 
                     byte[] stream = Rasterizer.encodePages(rendered, copies, model, dieCut, geom.spec,

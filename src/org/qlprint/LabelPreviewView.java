@@ -27,6 +27,10 @@ public class LabelPreviewView extends View {
         void onCropChanged(float[] newNormCrop);
     }
 
+    public interface OnItemCheckToggleListener {
+        void onItemCheckToggled(boolean checked);
+    }
+
     private Bitmap printableBmp;
     private float paperWidthMm = 62f;
     private float paperLengthMm = 100f;
@@ -45,6 +49,13 @@ public class LabelPreviewView extends View {
     private float drawnFracW = 1f;
     private float drawnFracH = 1f;
     private OnCropChangeListener cropChangeListener;
+
+    // Interactive per-label / per-page corner check badge
+    private boolean showCheckHandle = false;
+    private boolean itemChecked = true;
+    private String skippedLabel = "SKIPPED";
+    private OnItemCheckToggleListener checkToggleListener;
+    private boolean pressingCheckBadge = false;
 
     private boolean isDraggingCrop = false;
     private int activeHandle = BrotherRaster.CROP_HANDLE_NONE;
@@ -68,6 +79,13 @@ public class LabelPreviewView extends View {
     private final Paint handlePillHaloPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint scrimPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint gridPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint checkFillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint checkUncheckedPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint checkStrokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint checkMarkPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint skippedScrimPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint skippedPillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint skippedTextPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
 
     private final RectF backdropRect = new RectF();
     private final RectF paperRect = new RectF();
@@ -77,6 +95,8 @@ public class LabelPreviewView extends View {
     private final RectF srcDrawRect = new RectF();
     private final RectF liveCropViewRect = new RectF();
     private final RectF pillRect = new RectF();
+    private final RectF checkBadgeRect = new RectF();
+    private final RectF skippedPillRect = new RectF();
     private final Matrix srcMatrix = new Matrix();
 
     public LabelPreviewView(Context context) {
@@ -141,10 +161,50 @@ public class LabelPreviewView extends View {
         gridPaint.setColor(0x66FFFFFF);
         gridPaint.setStyle(Paint.Style.STROKE);
         gridPaint.setStrokeWidth(Math.max(1f, UiHelper.dp(context, 1)));
+
+        checkFillPaint.setColor(accentColor);
+        checkFillPaint.setStyle(Paint.Style.FILL);
+
+        checkUncheckedPaint.setColor(UiHelper.color(context, R.color.bg_card));
+        checkUncheckedPaint.setStyle(Paint.Style.FILL);
+
+        checkStrokePaint.setColor(UiHelper.color(context, R.color.stroke_card));
+        checkStrokePaint.setStyle(Paint.Style.STROKE);
+        checkStrokePaint.setStrokeWidth(Math.max(1.5f, UiHelper.dp(context, 2)));
+
+        checkMarkPaint.setColor(UiHelper.color(context, R.color.accent_text));
+        checkMarkPaint.setStyle(Paint.Style.STROKE);
+        checkMarkPaint.setStrokeCap(Paint.Cap.ROUND);
+        checkMarkPaint.setStrokeJoin(Paint.Join.ROUND);
+        checkMarkPaint.setStrokeWidth(Math.max(2f, UiHelper.dp(context, 2) * 1.15f));
+
+        skippedScrimPaint.setColor(0x99111827);
+        skippedScrimPaint.setStyle(Paint.Style.FILL);
+
+        skippedPillPaint.setColor(0xDD111827);
+        skippedPillPaint.setStyle(Paint.Style.FILL);
+
+        skippedTextPaint.setColor(Color.WHITE);
+        skippedTextPaint.setTypeface(Typeface.DEFAULT_BOLD);
+        skippedTextPaint.setTextAlign(Paint.Align.CENTER);
+        skippedTextPaint.setTextSize(UiHelper.dp(context, 12));
     }
 
     public void setOnCropChangeListener(OnCropChangeListener listener) {
         this.cropChangeListener = listener;
+    }
+
+    public void setOnItemCheckToggleListener(OnItemCheckToggleListener listener) {
+        this.checkToggleListener = listener;
+    }
+
+    public void setItemCheckState(boolean showHandle, boolean checked, String skippedText) {
+        this.showCheckHandle = showHandle;
+        this.itemChecked = checked;
+        if (skippedText != null && !skippedText.isEmpty()) {
+            this.skippedLabel = skippedText;
+        }
+        invalidate();
     }
 
     /** Updates interactive crop handles state (source context bitmap, normalized crop, rotation, drawn fraction). */
@@ -313,13 +373,50 @@ public class LabelPreviewView extends View {
         }
 
         // Default-visible corner & edge crop handles framing the active printed content region
-        if (cropHandlesEnabled && printableBmp != null && !printableBmp.isRecycled()) {
+        if (cropHandlesEnabled && (!showCheckHandle || itemChecked)
+                && printableBmp != null && !printableBmp.isRecycled()) {
             float hw = contentRect.width() * drawnFracW;
             float hh = contentRect.height() * drawnFracH;
             float hl = contentRect.centerX() - hw / 2f;
             float ht = contentRect.centerY() - hh / 2f;
             handleRect.set(hl, ht, hl + hw, ht + hh);
             drawCropHandles(canvas, handleRect);
+        }
+
+        // Dimmed skipped overlay when unchecked
+        if (showCheckHandle && !itemChecked) {
+            canvas.drawRoundRect(paperRect, paperRadius, paperRadius, skippedScrimPaint);
+            float tw = skippedTextPaint.measureText(skippedLabel);
+            float pw = tw + UiHelper.dp(getContext(), 18);
+            float ph = UiHelper.dp(getContext(), 26);
+            float pcx = paperRect.centerX();
+            float pcy = paperRect.centerY();
+            skippedPillRect.set(pcx - pw / 2f, pcy - ph / 2f, pcx + pw / 2f, pcy + ph / 2f);
+            canvas.drawRoundRect(skippedPillRect, ph / 2f, ph / 2f, skippedPillPaint);
+            Paint.FontMetrics fmSkip = skippedTextPaint.getFontMetrics();
+            canvas.drawText(skippedLabel, pcx, pcy - (fmSkip.ascent + fmSkip.descent) / 2f, skippedTextPaint);
+        }
+
+        // Interactive top-right corner check badge (per-label / per-page selection)
+        if (showCheckHandle) {
+            float badgeSz = UiHelper.dp(getContext(), 28);
+            float bMargin = UiHelper.dp(getContext(), 8);
+            float bl = w - bMargin - badgeSz;
+            float bt = bMargin;
+            checkBadgeRect.set(bl, bt, bl + badgeSz, bt + badgeSz);
+            float br = UiHelper.dp(getContext(), 8);
+            if (itemChecked) {
+                canvas.drawRoundRect(checkBadgeRect, br, br, checkFillPaint);
+                canvas.drawRoundRect(checkBadgeRect, br, br, handlePillHaloPaint);
+                float cx = checkBadgeRect.centerX();
+                float cy = checkBadgeRect.centerY();
+                float ck = badgeSz * 0.24f;
+                canvas.drawLine(cx - ck, cy, cx - ck * 0.2f, cy + ck * 0.78f, checkMarkPaint);
+                canvas.drawLine(cx - ck * 0.2f, cy + ck * 0.78f, cx + ck, cy - ck * 0.72f, checkMarkPaint);
+            } else {
+                canvas.drawRoundRect(checkBadgeRect, br, br, checkUncheckedPaint);
+                canvas.drawRoundRect(checkBadgeRect, br, br, checkStrokePaint);
+            }
         }
 
         // Horizontal width axis guide (above paper)
@@ -463,12 +560,41 @@ public class LabelPreviewView extends View {
         return dx * dx + dy * dy;
     }
 
+    private boolean hitTestCheckBadge(float x, float y) {
+        if (!showCheckHandle || checkBadgeRect.isEmpty()) return false;
+        float pad = UiHelper.dp(getContext(), 12);
+        return x >= checkBadgeRect.left - pad && x <= checkBadgeRect.right + pad
+                && y >= checkBadgeRect.top - pad && y <= checkBadgeRect.bottom + pad;
+    }
+
     @Override
     public boolean onTouchEvent(MotionEvent event) {
-        if (!cropHandlesEnabled || printableBmp == null || printableBmp.isRecycled()) {
+        int action = event.getActionMasked();
+        if (showCheckHandle) {
+            if (action == MotionEvent.ACTION_DOWN && hitTestCheckBadge(event.getX(), event.getY())) {
+                pressingCheckBadge = true;
+                if (getParent() != null) getParent().requestDisallowInterceptTouchEvent(true);
+                return true;
+            }
+            if (pressingCheckBadge) {
+                if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                    pressingCheckBadge = false;
+                    if (getParent() != null) getParent().requestDisallowInterceptTouchEvent(false);
+                    if (action == MotionEvent.ACTION_UP && hitTestCheckBadge(event.getX(), event.getY())) {
+                        itemChecked = !itemChecked;
+                        invalidate();
+                        if (checkToggleListener != null) {
+                            checkToggleListener.onItemCheckToggled(itemChecked);
+                        }
+                    }
+                }
+                return true;
+            }
+        }
+        if (!cropHandlesEnabled || (showCheckHandle && !itemChecked)
+                || printableBmp == null || printableBmp.isRecycled()) {
             return super.onTouchEvent(event);
         }
-        int action = event.getActionMasked();
         if (action == MotionEvent.ACTION_DOWN) {
             int hit = hitTestHandles(handleRect, event.getX(), event.getY());
             if (hit == BrotherRaster.CROP_HANDLE_NONE) {

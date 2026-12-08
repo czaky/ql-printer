@@ -301,9 +301,9 @@
     </string-array>
 
     <string-array name="fit_modes">
-        <item>Einpassen</item>
-        <item>Breite füllen</item>
-        <item>Höhe füllen</item>
+        <item>Beide einpassen</item>
+        <item>Breite anpassen</item>
+        <item>Höhe anpassen</item>
         <item>Strecken</item>
     </string-array>
 
@@ -365,4 +365,8 @@
     <string name="guide_card2_toggle">Über anderen Apps zulassen</string>
     <string name="guide_overlay_caption">Anzeige dieser App über anderen Apps zulassen</string>
     <string name="lbl_needs_overlay_perm">Overlay-Berechtigung erforderlich</string>
+    <string name="badge_skipped">ÜBERSPR.</string>
+    <string name="btn_print_selected_fmt">Drucken (%1$d/%2$d)</string>
+    <string name="chip_select_all">Alle</string>
+    <string name="chip_select_none">Keine</string>
 </resources>

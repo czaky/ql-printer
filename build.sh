@@ -8,8 +8,8 @@ BT="${BT:?Set environment variable BT to Android build-tools directory (aapt2, d
 AJ="${AJ:?Set environment variable AJ to android.jar}"
 
 # Version (override via environment variables if needed):
-VERSION_CODE="${VERSION_CODE:-52}"
-VERSION_NAME="${VERSION_NAME:-3.3.8}"
+VERSION_CODE="${VERSION_CODE:-53}"
+VERSION_NAME="${VERSION_NAME:-3.4.0}"
 ARCHIVE_DIR="releases"
 
 cd "$(dirname "$0")"

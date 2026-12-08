@@ -301,7 +301,7 @@
     </string-array>
 
     <string-array name="fit_modes">
-        <item>Вместить</item>
+        <item>Вписать оба</item>
         <item>По ширине</item>
         <item>По высоте</item>
         <item>Растянуть</item>
@@ -365,4 +365,8 @@
     <string name="guide_card2_toggle">Разрешить поверх других прилож.</string>
     <string name="guide_overlay_caption">Разрешить показ поверх других приложений</string>
     <string name="lbl_needs_overlay_perm">Требуется разрешение поверх окон</string>
+    <string name="badge_skipped">ПРОПУЩЕНО</string>
+    <string name="btn_print_selected_fmt">Печать (%1$d/%2$d)</string>
+    <string name="chip_select_all">Все</string>
+    <string name="chip_select_none">Ничего</string>
 </resources>

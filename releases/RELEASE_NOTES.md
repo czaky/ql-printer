@@ -5,6 +5,12 @@ Archived APKs are stored under `releases/QL-Printer_v<Version>_code<Build>.apk`.
 
 ---
 
+## v3.4.0 (Build 53) — 2026-12-07
+- **Interactive Per-Label / Per-Page Check Handle & Multi-Item Tabulation Bar (`LabelPreviewView` / `SharePrintActivity`):**
+  - Added an interactive top-right `✔` corner check handle (`48dp` touch target) directly on the label preview with a dimmed `SKIPPED` state when unchecked
+  - Added a horizontal scrollable tabulation bar (`◀`, `[✔ #1] [✔ #2] …`, `All / None`, `▶`) supporting split multi-labels, multi-page PDFs, and multi-image `ACTION_SEND_MULTIPLE` shares, with per-item custom crop memory, live `Print (K/N)` count, and filtered batch printing
+- **Consistent Scaling Labels:** Updated `Scaling` options to `Fit both` / `Fit width` / `Fit height` / `Stretch` across all 5 locales
+
 ## v3.3.8 (Build 52) — 2026-12-07
 - **Modularized Pure-Java Core (`BrotherRaster` Split into 5 Focused Modules):**
   - Extracted `QlProtocol.java` (hardware specs, media geometry, formatting, `ESC/P` raster framing), `QlTelemetry.java` (32-byte status, SNMP/ASN.1, IPP, HTTP EWS, LED/issue classification), `QlSymbology.java` (1D/2D barcode/QR/PDF417/MaxiCode detection & aspect estimation), `QlHalftone.java` (Sauvola shadow recovery, adaptive tile halftoning, Atkinson dithering, 2-color packing), and `QlLayout.java` (orientation, multi-label splitting, smart scope, crop-handle math, perspective/mesh rectification) behind `BrotherRaster.java` as a 100% backward-compatible pure-Java facade (`0` `android.*` / `0` `java.awt.*` imports)

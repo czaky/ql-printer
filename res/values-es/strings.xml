@@ -301,9 +301,9 @@
     </string-array>
 
     <string-array name="fit_modes">
-        <item>Contener</item>
-        <item>Llenar ancho</item>
-        <item>Llenar alto</item>
+        <item>Ajustar ambos</item>
+        <item>Ajustar ancho</item>
+        <item>Ajustar alto</item>
         <item>Estirar</item>
     </string-array>
 
@@ -365,4 +365,8 @@
     <string name="guide_card2_toggle">Permitir mostrar sobre otras apps</string>
     <string name="guide_overlay_caption">Permitir que esta app se muestre sobre otras apps</string>
     <string name="lbl_needs_overlay_perm">Requiere permiso de superposición</string>
+    <string name="badge_skipped">OMITIDA</string>
+    <string name="btn_print_selected_fmt">Imprimir (%1$d/%2$d)</string>
+    <string name="chip_select_all">Todo</string>
+    <string name="chip_select_none">Ninguna</string>
 </resources>
