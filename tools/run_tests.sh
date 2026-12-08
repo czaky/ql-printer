@@ -63,6 +63,7 @@ CORE_JAVA=(
     src/org/qlprint/QlLayout.java
     src/org/qlprint/QlMdns.java
     src/org/qlprint/QlLabelNet.java
+    src/org/qlprint/QlBarcodeGen.java
 )
 
 javac -encoding UTF-8 -source 8 -target 8 -Xlint:all,-options -Werror \
@@ -73,7 +74,7 @@ javac -encoding UTF-8 -source 8 -target 8 -cp build/test -d build/test \
     tests/TestRotate.java tests/TestEncode.java tests/TestBlocks.java \
     tests/TestStatus.java tests/TestMdns.java tests/TestDitherAndCut.java \
     tests/TestAdaptiveAndRed.java tests/TestTranslationsAndFit.java \
-    tests/TestLabelNet.java
+    tests/TestLabelNet.java tests/TestBarcodeGen.java
 
 echo "Running JVM test suites ..."
 java -cp build/test TestRotate
@@ -89,6 +90,7 @@ java -cp build/test TestDitherAndCut
 java -cp build/test TestAdaptiveAndRed
 java -cp build/test TestTranslationsAndFit
 java -cp build/test TestLabelNet
+java -cp build/test TestBarcodeGen
 
 echo
 if [ "$JVM_ONLY" -eq 0 ]; then

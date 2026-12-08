@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="clipboard_qr"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_clip_qr"
+        android:shortcutLongLabel="@string/shortcut_clip_qr">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="org.qlprint"
+            android:targetClass="org.qlprint.SharePrintActivity">
+            <extra android:name="clipboard_qr_mode" android:value="true" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:shortcutId="quick_text"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_quick_text"
+        android:shortcutLongLabel="@string/shortcut_quick_text">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="org.qlprint"
+            android:targetClass="org.qlprint.SharePrintActivity">
+            <extra android:name="quick_text_mode" android:value="true" />
+        </intent>
+    </shortcut>
+</shortcuts>

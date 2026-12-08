@@ -369,4 +369,11 @@
     <string name="btn_print_selected_fmt">Печать (%1$d/%2$d)</string>
     <string name="chip_select_all">Все</string>
     <string name="chip_select_none">Ничего</string>
+    <string name="chip_gen_text">Текст</string>
+    <string name="chip_gen_qr">QR</string>
+    <string name="chip_gen_qr_text">QR+Текст</string>
+    <string name="chip_gen_barcode">Штрихкод</string>
+    <string name="btn_clipboard_qr">Буфер → QR</string>
+    <string name="shortcut_clip_qr">Буфер → QR</string>
+    <string name="shortcut_quick_text">Быстрый текст</string>
 </resources>

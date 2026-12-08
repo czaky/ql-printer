@@ -2246,6 +2246,170 @@ public final class Rasterizer {
         return bmp;
     }
 
+    public static final int GEN_TEXT_ONLY = 0;
+    public static final int GEN_QR_ONLY = 1;
+    public static final int GEN_QR_AND_TEXT = 2;
+    public static final int GEN_CODE128 = 3;
+
+    /**
+     * Renders a crisp generated label bitmap from plain text in one of 4 modes:
+     *   - {@link #GEN_TEXT_ONLY}: auto-sized text label
+     *   - {@link #GEN_QR_ONLY}: centered ISO QR Code (ECC M) with 4-module quiet zone
+     *   - {@link #GEN_QR_AND_TEXT}: ISO QR Code paired with readable text caption
+     *   - {@link #GEN_CODE128}: Code-128B 1D barcode with human-readable caption below
+     */
+    public static Bitmap renderGeneratedLabelBitmap(String text, int genMode,
+                                                    int printablePx, int fixedRows,
+                                                    boolean boldFirstLine) {
+        if (genMode == GEN_TEXT_ONLY) {
+            return renderTextBitmap(text, printablePx, fixedRows, boldFirstLine);
+        }
+        String clean = (text == null || text.trim().isEmpty()) ? "QL-Printer" : text.trim();
+        int width = Math.max(200, printablePx);
+        int pad = Math.max(18, width / 24);
+        Paint p = new Paint();
+        p.setColor(Color.BLACK);
+        p.setStyle(Paint.Style.FILL);
+        p.setAntiAlias(false);
+
+        if (genMode == GEN_CODE128) {
+            boolean[] bars = QlBarcodeGen.encodeCode128B(clean);
+            int totalMods = bars.length + 20; // 10-module quiet zones on each side
+            int modPx = Math.max(1, (width - 2 * pad) / Math.max(1, totalMods));
+            int bcW = bars.length * modPx;
+            int barH = fixedRows > 0
+                    ? Math.max(80, Math.min(fixedRows - 2 * pad - 60, Math.round(fixedRows * 0.56f)))
+                    : Math.max(140, Math.min(340, width / 3));
+            TextPaint tp = new TextPaint(Paint.ANTI_ALIAS_FLAG);
+            tp.setColor(Color.BLACK);
+            tp.setTypeface(Typeface.MONOSPACE);
+            tp.setTextSize(Math.max(24, Math.min(44, width / 18f)));
+            StaticLayout capLayout = buildStaticLayout(clean.replace('\n', ' '), tp,
+                    Math.max(80, width - 2 * pad), Layout.Alignment.ALIGN_CENTER);
+            int contentH = barH + Math.max(12, pad / 2) + capLayout.getHeight();
+            int height = fixedRows > 0 ? fixedRows
+                    : Math.max(MIN_ROWS, Math.min(MAX_ROWS, contentH + 2 * pad));
+            Bitmap bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
+            bmp.eraseColor(Color.WHITE);
+            Canvas c = new Canvas(bmp);
+            int startY = Math.max(pad, (height - contentH) / 2);
+            int startX = (width - bcW) / 2;
+            for (int i = 0; i < bars.length; i++) {
+                if (bars[i]) {
+                    c.drawRect(startX + i * modPx, startY,
+                            startX + (i + 1) * modPx, startY + barH, p);
+                }
+            }
+            c.save();
+            c.translate(pad, startY + barH + Math.max(12, pad / 2));
+            capLayout.draw(c);
+            c.restore();
+            return bmp;
+        }
+
+        // QR Code (GEN_QR_ONLY or GEN_QR_AND_TEXT)
+        QlBarcodeGen.Matrix2D qr = QlBarcodeGen.encodeQr(clean);
+        int quiet = 4;
+        int totalMods = qr.size + quiet * 2;
+        if (genMode == GEN_QR_ONLY) {
+            int maxQrBox = fixedRows > 0
+                    ? Math.min(width - 2 * pad, fixedRows - 2 * pad)
+                    : (width - 2 * pad);
+            int modPx = Math.max(2, maxQrBox / Math.max(1, totalMods));
+            int drawW = qr.size * modPx;
+            int quietPx = quiet * modPx;
+            int boxSize = drawW + 2 * quietPx;
+            int height = fixedRows > 0 ? fixedRows
+                    : Math.max(MIN_ROWS, Math.min(MAX_ROWS, boxSize + 2 * pad));
+            Bitmap bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
+            bmp.eraseColor(Color.WHITE);
+            Canvas c = new Canvas(bmp);
+            int ox = (width - drawW) / 2;
+            int oy = Math.max(quietPx, (height - drawW) / 2);
+            drawQrMatrix(c, qr, ox, oy, modPx, p);
+            return bmp;
+        }
+
+        // GEN_QR_AND_TEXT: side-by-side on wide short die-cut, stacked vertically on continuous / tall labels
+        boolean sideBySide = (fixedRows > 0 && width > fixedRows * 1.35f);
+        TextPaint tp = new TextPaint(Paint.ANTI_ALIAS_FLAG);
+        tp.setColor(Color.BLACK);
+        if (sideBySide) {
+            int maxQr = Math.min(fixedRows - 2 * pad, Math.round((width - 3 * pad) * 0.45f));
+            int modPx = Math.max(2, maxQr / Math.max(1, totalMods));
+            int drawW = qr.size * modPx;
+            int qrBlockW = drawW + 2 * Math.min(pad, quiet * modPx);
+            int textW = Math.max(80, width - qrBlockW - 3 * pad);
+            StaticLayout tl = fitTextLayout(clean, boldFirstLine, tp, textW, fixedRows - 2 * pad);
+            Bitmap bmp = Bitmap.createBitmap(width, fixedRows, Bitmap.Config.ARGB_8888);
+            bmp.eraseColor(Color.WHITE);
+            Canvas c = new Canvas(bmp);
+            int qx = pad + (qrBlockW - drawW) / 2;
+            int qy = (fixedRows - drawW) / 2;
+            drawQrMatrix(c, qr, qx, qy, modPx, p);
+            c.save();
+            c.translate(pad + qrBlockW + pad, Math.max(pad, (fixedRows - tl.getHeight()) / 2f));
+            tl.draw(c);
+            c.restore();
+            return bmp;
+        } else {
+            int maxQr = fixedRows > 0
+                    ? Math.min(width - 2 * pad, Math.round((fixedRows - 3 * pad) * 0.60f))
+                    : Math.round((width - 2 * pad) * 0.78f);
+            int modPx = Math.max(2, maxQr / Math.max(1, totalMods));
+            int drawW = qr.size * modPx;
+            int innerW = Math.max(80, width - 2 * pad);
+            int maxTextH = fixedRows > 0 ? Math.max(48, fixedRows - drawW - 3 * pad) : Math.max(120, width);
+            StaticLayout tl = fitTextLayout(clean, boldFirstLine, tp, innerW, maxTextH);
+            int contentH = drawW + pad + tl.getHeight();
+            int height = fixedRows > 0 ? fixedRows
+                    : Math.max(MIN_ROWS, Math.min(MAX_ROWS, contentH + 2 * pad));
+            Bitmap bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
+            bmp.eraseColor(Color.WHITE);
+            Canvas c = new Canvas(bmp);
+            int topY = Math.max(pad, (height - contentH) / 2);
+            int qx = (width - drawW) / 2;
+            drawQrMatrix(c, qr, qx, topY, modPx, p);
+            c.save();
+            c.translate(pad, topY + drawW + pad);
+            tl.draw(c);
+            c.restore();
+            return bmp;
+        }
+    }
+
+    private static void drawQrMatrix(Canvas c, QlBarcodeGen.Matrix2D qr, int ox, int oy, int modPx, Paint p) {
+        for (int my = 0; my < qr.size; my++) {
+            int py = oy + my * modPx;
+            for (int mx = 0; mx < qr.size; mx++) {
+                if (qr.get(mx, my)) {
+                    c.drawRect(ox + mx * modPx, py, ox + (mx + 1) * modPx, py + modPx, p);
+                }
+            }
+        }
+    }
+
+    private static StaticLayout fitTextLayout(String text, boolean boldFirst, TextPaint tp,
+                                              int width, int maxH) {
+        String norm = text.replace("\r\n", "\n").replace("\r", "\n");
+        SpannableStringBuilder ssb = new SpannableStringBuilder(norm);
+        if (boldFirst) {
+            int nl = norm.indexOf('\n');
+            int end = nl >= 0 ? nl : norm.length();
+            if (end > 0) {
+                ssb.setSpan(new StyleSpan(Typeface.BOLD), 0, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            }
+        }
+        int startSz = Math.min(64, Math.max(24, width / 10));
+        for (int sz = startSz; sz >= 20; sz -= 4) {
+            tp.setTextSize(sz);
+            StaticLayout sl = buildStaticLayout(ssb, tp, width, Layout.Alignment.ALIGN_CENTER);
+            if (sl.getHeight() <= maxH || sz <= 22) return sl;
+        }
+        tp.setTextSize(20);
+        return buildStaticLayout(ssb, tp, width, Layout.Alignment.ALIGN_CENTER);
+    }
+
     @SuppressWarnings("deprecation")
     private static StaticLayout buildStaticLayout(CharSequence text, TextPaint paint,
                                                   int width, Layout.Alignment align) {

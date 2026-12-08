@@ -369,4 +369,11 @@
     <string name="btn_print_selected_fmt">Print (%1$d/%2$d)</string>
     <string name="chip_select_all">All</string>
     <string name="chip_select_none">None</string>
+    <string name="chip_gen_text">Text</string>
+    <string name="chip_gen_qr">QR</string>
+    <string name="chip_gen_qr_text">QR+Text</string>
+    <string name="chip_gen_barcode">Barcode</string>
+    <string name="btn_clipboard_qr">Clipboard → QR</string>
+    <string name="shortcut_clip_qr">Clipboard → QR</string>
+    <string name="shortcut_quick_text">Quick Text</string>
 </resources>

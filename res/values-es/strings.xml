@@ -369,4 +369,11 @@
     <string name="btn_print_selected_fmt">Imprimir (%1$d/%2$d)</string>
     <string name="chip_select_all">Todo</string>
     <string name="chip_select_none">Ninguna</string>
+    <string name="chip_gen_text">Texto</string>
+    <string name="chip_gen_qr">QR</string>
+    <string name="chip_gen_qr_text">QR+Texto</string>
+    <string name="chip_gen_barcode">Barras</string>
+    <string name="btn_clipboard_qr">Portapap. → QR</string>
+    <string name="shortcut_clip_qr">Portapap. → QR</string>
+    <string name="shortcut_quick_text">Texto rápido</string>
 </resources>

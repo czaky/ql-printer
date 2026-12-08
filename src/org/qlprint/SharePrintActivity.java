@@ -91,6 +91,8 @@ public class SharePrintActivity extends Activity {
     private String sharedUrl = null;
     private String initialText = "";
     private boolean boldFirstLine = true;
+    private int textGenMode = Rasterizer.GEN_TEXT_ONLY;
+    private boolean pendingClipboardAutoPaste = false;
     private WebView webView;
     private final Handler uiHandler = new Handler(Looper.getMainLooper());
 
@@ -153,6 +155,7 @@ public class SharePrintActivity extends Activity {
     private TextView darknessValText;
     private LinearLayout fitBox;
     private LinearLayout textCard;
+    private LinearLayout textGenChipRow;
     private EditText textEdit;
     private LinearLayout webModeRow;
     private TextView webChip, textChip;
@@ -205,6 +208,7 @@ public class SharePrintActivity extends Activity {
             optAutoLength = savedInstanceState.getBoolean("opt_auto_length", optAutoLength);
             optSplitMulti = savedInstanceState.getBoolean("opt_split_multi", optSplitMulti);
             boldFirstLine = savedInstanceState.getBoolean("bold_first_line", boldFirstLine);
+            textGenMode = Math.max(0, Math.min(3, savedInstanceState.getInt("text_gen_mode", textGenMode)));
             previewLabelIndex = Math.max(0, savedInstanceState.getInt("preview_label_idx", previewLabelIndex));
             for (int s = 1; s <= 3; s++) {
                 float[] savedCrop = savedInstanceState.getFloatArray("custom_crop_" + s);
@@ -249,6 +253,7 @@ public class SharePrintActivity extends Activity {
         out.putBoolean("opt_auto_length", optAutoLength);
         out.putBoolean("opt_split_multi", optSplitMulti);
         out.putBoolean("bold_first_line", boldFirstLine);
+        out.putInt("text_gen_mode", textGenMode);
         out.putInt("preview_label_idx", previewLabelIndex);
         for (int s = 1; s <= 3; s++) {
             if (scopeCustomCrop[s] != null) {
@@ -267,6 +272,15 @@ public class SharePrintActivity extends Activity {
     protected void onResume() {
         super.onResume();
         scheduleNextSensorPoll();
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus && pendingClipboardAutoPaste) {
+            pendingClipboardAutoPaste = false;
+            pasteClipboard();
+        }
     }
 
     @Override
@@ -379,9 +393,14 @@ public class SharePrintActivity extends Activity {
     private void classifyIntent() {
         if (psJobToken != null) return;
         Intent i = getIntent();
-        if (i == null || i.getBooleanExtra("quick_text_mode", false)) {
+        if (i == null || i.getBooleanExtra("quick_text_mode", false)
+                || i.getBooleanExtra("clipboard_qr_mode", false)) {
             inputMode = MODE_TEXT;
             initialText = "";
+            if (i != null && i.getBooleanExtra("clipboard_qr_mode", false)) {
+                textGenMode = Rasterizer.GEN_QR_ONLY;
+                pendingClipboardAutoPaste = true;
+            }
             return;
         }
         String action = i.getAction();
@@ -391,6 +410,9 @@ public class SharePrintActivity extends Activity {
             CharSequence cs = i.getCharSequenceExtra("android.intent.extra.PROCESS_TEXT");
             initialText = cs != null ? cs.toString().trim() : "";
             inputMode = MODE_TEXT;
+            if (QlBarcodeGen.looksLikeQrPayload(initialText)) {
+                textGenMode = Rasterizer.GEN_QR_ONLY;
+            }
             return;
         }
 
@@ -559,6 +581,42 @@ public class SharePrintActivity extends Activity {
             }
         });
         textCard.addView(UiHelper.headerWithAction(this, tTitle, pasteBtn));
+
+        textGenChipRow = new LinearLayout(this);
+        textGenChipRow.setOrientation(LinearLayout.HORIZONTAL);
+        textGenChipRow.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams tgcLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        tgcLp.topMargin = UiHelper.dp(this, 6);
+        int[] genLabels = {
+                R.string.chip_gen_text, R.string.chip_gen_qr,
+                R.string.chip_gen_qr_text, R.string.chip_gen_barcode
+        };
+        for (int gm = 0; gm < genLabels.length; gm++) {
+            final int modeVal = gm;
+            TextView gChip = UiHelper.chipButton(this, getString(genLabels[gm]),
+                    new View.OnClickListener() {
+                        @Override
+                        public void onClick(View v) {
+                            if (textGenMode != modeVal) {
+                                textGenMode = modeVal;
+                                refreshTextGenChips();
+                                renderTextAndPreview();
+                            }
+                        }
+                    });
+            gChip.setTag(modeVal);
+            gChip.setTextSize(11.5f);
+            gChip.setMinHeight(UiHelper.dp(this, 34));
+            gChip.setPadding(UiHelper.dp(this, 6), UiHelper.dp(this, 4),
+                    UiHelper.dp(this, 6), UiHelper.dp(this, 4));
+            LinearLayout.LayoutParams glp = new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            if (gm > 0) glp.leftMargin = UiHelper.dp(this, 4);
+            textGenChipRow.addView(gChip, glp);
+        }
+        textCard.addView(textGenChipRow, tgcLp);
+        refreshTextGenChips();
 
         textEdit = UiHelper.styledInput(this, getString(R.string.hint_label_text),
                 InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
@@ -1569,6 +1627,20 @@ public class SharePrintActivity extends Activity {
         webView.loadUrl(sharedUrl);
     }
 
+    private void refreshTextGenChips() {
+        if (textGenChipRow == null) return;
+        for (int i = 0; i < textGenChipRow.getChildCount(); i++) {
+            View child = textGenChipRow.getChildAt(i);
+            if (child instanceof TextView && child.getTag() instanceof Integer) {
+                boolean active = ((Integer) child.getTag()).intValue() == textGenMode;
+                TextView tv = (TextView) child;
+                tv.setBackgroundResource(active ? R.drawable.bg_pill_ok : R.drawable.bg_chip);
+                tv.setTextColor(UiHelper.color(this, active ? R.color.status_ok_fg : R.color.text_primary));
+                tv.setTypeface(null, active ? Typeface.BOLD : Typeface.NORMAL);
+            }
+        }
+    }
+
     private void renderTextAndPreview() {
         final PrinterStore.PrinterEntry cur = selectedPrinter;
         final String model = cur != null ? cur.model : "QL-1110NWB";
@@ -1577,13 +1649,15 @@ public class SharePrintActivity extends Activity {
         final BrotherRaster.DieCutSpec spec = dieCut ? BrotherRaster.lookupDieCut(cur.effectiveDieCutId()) : null;
         final String txt = textEdit != null ? textEdit.getText().toString() : initialText;
         final boolean bold = boldFirstLine;
+        final int genMode = textGenMode;
         final int seq = textRenderSeq.incrementAndGet();
 
         new Thread(new Runnable() {
             @Override
             public void run() {
                 BrotherRaster.TargetGeometry geom = BrotherRaster.resolveGeometry(model, dieCut, spec, rollMm);
-                Bitmap bmp = Rasterizer.renderTextBitmap(txt, geom.printablePx, geom.fixedRows, bold);
+                Bitmap bmp = Rasterizer.renderGeneratedLabelBitmap(
+                        txt, genMode, geom.printablePx, geom.fixedRows, bold);
                 if (seq != textRenderSeq.get() || !UiHelper.isActivityAlive(SharePrintActivity.this)) {
                     bmp.recycle();
                     return;

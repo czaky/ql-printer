@@ -19,7 +19,7 @@ jobs:
 
       - name: Gate 1 — Pure-Java core boundary (zero android.* or java.awt.* imports)
         run: |
-          PURE_CORE="src/org/qlprint/BrotherRaster.java src/org/qlprint/QlProtocol.java src/org/qlprint/QlTelemetry.java src/org/qlprint/QlSymbology.java src/org/qlprint/QlHalftone.java src/org/qlprint/QlLayout.java src/org/qlprint/QlMdns.java src/org/qlprint/QlLabelNet.java"
+          PURE_CORE="src/org/qlprint/BrotherRaster.java src/org/qlprint/QlProtocol.java src/org/qlprint/QlTelemetry.java src/org/qlprint/QlSymbology.java src/org/qlprint/QlHalftone.java src/org/qlprint/QlLayout.java src/org/qlprint/QlMdns.java src/org/qlprint/QlLabelNet.java src/org/qlprint/QlBarcodeGen.java"
           if grep -nE '^\s*import\s+(android\.|java\.awt\.)' $PURE_CORE; then
             echo "ERROR: Pure-Java core files must not import android.* or java.awt.*"
             exit 1

@@ -5,6 +5,11 @@ Archived APKs are stored under `releases/QL-Printer_v<Version>_code<Build>.apk`.
 
 ---
 
+## v3.5.0 (Build 54) — 2026-12-07
+- **Pure-Java ISO QR & Code-128 Generator from Clipboard / Text (`QlBarcodeGen` / `Rasterizer` / `SharePrintActivity` / `SettingsActivity`):**
+  - Implemented zero-dependency pure-Java `QlBarcodeGen.java` supporting ISO/IEC 18004 QR Codes (Versions `1..16`, ECC Level `M`, UTF-8 Byte mode, optimal 8-mask penalty selection) and Code-128 Subset B 1D barcodes, verified by `TestBarcodeGen`
+  - Added `[Text] [QR] [QR+Text] [Barcode]` generator chips in Quick Text / shared text mode, 1-tap `Clipboard → QR` quick action on the main screen (with Android 10+ focus-aware clipboard auto-paste), and Android home-screen launcher shortcuts (`res/xml/shortcuts.xml`)
+
 ## v3.4.0 (Build 53) — 2026-12-07
 - **Interactive Per-Label / Per-Page Check Handle & Multi-Item Tabulation Bar (`LabelPreviewView` / `SharePrintActivity`):**
   - Added an interactive top-right `✔` corner check handle (`48dp` touch target) directly on the label preview with a dimmed `SKIPPED` state when unchecked

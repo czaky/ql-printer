@@ -345,17 +345,29 @@ public class SettingsActivity extends Activity {
         stActions.setPadding(0, UiHelper.dp(this, 10), 0, 0);
         statusCard.addView(stActions);
 
+        TextView btnQuickText = UiHelper.primaryButton(this, getString(R.string.btn_quick_text),
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        Intent i = new Intent(SettingsActivity.this, SharePrintActivity.class);
+                        i.putExtra("quick_text_mode", true);
+                        startActivity(i);
+                    }
+                });
+        TextView btnClipQr = UiHelper.chipButton(this, getString(R.string.btn_clipboard_qr),
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        Intent i = new Intent(SettingsActivity.this, SharePrintActivity.class);
+                        i.putExtra("clipboard_qr_mode", true);
+                        startActivity(i);
+                    }
+                });
+        LinearLayout qtRow = UiHelper.buttonRow(this, btnQuickText, btnClipQr);
         LinearLayout.LayoutParams qtLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         qtLp.topMargin = UiHelper.dp(this, 8);
-        statusCard.addView(UiHelper.primaryButton(this, getString(R.string.btn_quick_text), new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                Intent i = new Intent(SettingsActivity.this, SharePrintActivity.class);
-                i.putExtra("quick_text_mode", true);
-                startActivity(i);
-            }
-        }), qtLp);
+        statusCard.addView(qtRow, qtLp);
 
         // Dedicated Last Printed Label Panel (clean separation of details + 1-tap Reprint button)
         reprintPanel = UiHelper.subPanel(this);
