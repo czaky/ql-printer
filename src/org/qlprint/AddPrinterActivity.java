@@ -120,7 +120,7 @@ public class AddPrinterActivity extends Activity {
                                     e.displayTitle() + " \u2022 " + e.effectiveMediaSummary(AddPrinterActivity.this), false);
                             titleTv.setTypeface(null, android.graphics.Typeface.BOLD);
                             item.addView(UiHelper.headerWithAction(AddPrinterActivity.this, titleTv, pill));
-                            String sub = e.ip + (e.hostname != null && !e.hostname.isEmpty()
+                            String sub = e.endpointSummary() + (e.hostname != null && !e.hostname.isEmpty()
                                     ? " (" + e.hostname + ")" : "")
                                     + (issue.isErrorOrWarning()
                                             ? " \u2022 " + UiHelper.formatIssue(AddPrinterActivity.this, issue, false) : "");

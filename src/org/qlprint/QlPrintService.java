@@ -620,9 +620,10 @@ public class QlPrintService extends PrintService {
         String modeInfo = previewOn
                 ? (scopeLabel + " \u2022 " + getString(R.string.preview_section))
                 : scopeLabel;
+        String ep = e.endpointSummary();
         String desc = hasError
-                ? (UiHelper.formatIssue(this, issue, false) + " \u2013 " + e.ip)
-                : (modeInfo + " \u2013 " + e.ip);
+                ? (UiHelper.formatIssue(this, issue, false) + " \u2013 " + ep)
+                : (modeInfo + " \u2013 " + ep);
         ib.setDescription(desc);
         return ib.build();
     }
@@ -1024,12 +1025,10 @@ public class QlPrintService extends PrintService {
             SharedPreferences p = prefs();
             PrinterStore.PrinterEntry entry = PrinterStore.getById(this, opts.printerId);
             if (entry == null) entry = PrinterStore.getDefaultPrinter(this);
-            if (entry == null || entry.ip == null || entry.ip.trim().isEmpty()) {
+            if (entry == null || !entry.hasAnyEndpoint()) {
                 throw new IOException("No printer configured: open QL-Printer and discover or add a printer.");
             }
 
-            String ip = entry.ip.trim();
-            int port = entry.port > 0 ? entry.port : 9100;
             String model = entry.model != null ? entry.model : "QL-1110NWB";
             boolean autoDetect = entry.autoDetect;
             boolean diecut = entry.effectiveIsDieCut();
@@ -1047,11 +1046,9 @@ public class QlPrintService extends PrintService {
 
             updateProgressOnMain(job, 0.1f, getString(R.string.svc_checking_sensors));
 
-            // Pre-flight status query + DHCP self-healing: IPP+SNMP -> HTTP -> Raw TCP
+            // Pre-flight status query + DHCP self-healing + Bluetooth failover
             LanDiscovery.PreflightResult pf = LanDiscovery.preflightAndHeal(this, entry, timeoutMs);
             entry = pf.entry;
-            ip = entry.ip.trim();
-            port = entry.port > 0 ? entry.port : 9100;
             model = entry.model != null ? entry.model : model;
             BrotherRaster.DetectedMedia detected = pf.media;
 
@@ -1174,8 +1171,8 @@ public class QlPrintService extends PrintService {
             int totalLabels = rendered.size() * opts.copies;
             updateProgressOnMain(job, 0.85f, getString(R.string.svc_sending_to, model));
             Log.i(TAG, "Sending " + totalLabels + " label(s), " + rendered.get(0).rows + " rows, "
-                    + (stream.length / 1024) + " kB to " + ip + ":" + port);
-            String err = QlNet.send(ip, port, stream);
+                    + (stream.length / 1024) + " kB to " + entry.endpointSummary());
+            String err = QlTransport.sendWithFailover(this, entry, stream, timeoutMs);
             if (err != null) throw new IOException(err);
 
             PrinterStore.saveLastJob(this, entry, totalLabels, stream);

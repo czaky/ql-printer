@@ -900,4 +900,32 @@ public final class BrotherRaster {
     public static int[] cleanExteriorBackdropOnArgb(int[] argb, int w, int h) {
         return QlLayout.cleanExteriorBackdropOnArgb(argb, w, h);
     }
+
+    // ------------------------------------------------------------------ //
+    // Multi-transport constants & deduplication facade (Wi-Fi > Bluetooth)
+    // ------------------------------------------------------------------ //
+
+    public static final int TRANSPORT_NONE = 0;
+    public static final int TRANSPORT_WIFI = 1;
+    public static final int TRANSPORT_BT = 2;
+
+    public static String normalizeSerialToken(String raw) {
+        return QlProtocol.normalizeSerialToken(raw);
+    }
+
+    public static boolean isSamePhysicalPrinter(String modelA, String serialA, String hostA,
+                                                String btNameA, String ipA, String btAddrA,
+                                                String modelB, String serialB, String hostB,
+                                                String btNameB, String ipB, String btAddrB) {
+        return QlProtocol.isSamePhysicalPrinter(modelA, serialA, hostA, btNameA, ipA, btAddrA,
+                modelB, serialB, hostB, btNameB, ipB, btAddrB);
+    }
+
+    public static int pickBestVerifiedTransport(boolean wifiVerifiedOk, boolean btVerifiedOk) {
+        return QlProtocol.pickBestVerifiedTransport(wifiVerifiedOk, btVerifiedOk);
+    }
+
+    public static String transportLabel(int transport) {
+        return QlProtocol.transportLabel(transport);
+    }
 }

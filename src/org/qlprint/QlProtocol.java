@@ -521,4 +521,103 @@ final class QlProtocol {
         }
         return o.toByteArray();
     }
+
+    // ------------------------------------------------------------------ //
+    // Multi-transport (Wi-Fi + Classic Bluetooth) deduplication & priority
+    // ------------------------------------------------------------------ //
+
+    private static final Pattern BT_MODEL_PREFIX_RE =
+            Pattern.compile("(?i)^(?:brother\\s+)?ql[-\\s_]*\\d{3,4}[a-z]*[-\\s_]*");
+
+    /** Normalizes a printer serial, mDNS hostname (BRW...), or BT name (QL-1110NWB1234) into an uppercase token. */
+    public static String normalizeSerialToken(String raw) {
+        if (raw == null) return "";
+        String s = raw.trim();
+        if (s.isEmpty()) return "";
+        int dot = s.indexOf('.');
+        if (dot > 0) s = s.substring(0, dot);
+        s = BT_MODEL_PREFIX_RE.matcher(s).replaceFirst("");
+        if ((s.startsWith("BRW") || s.startsWith("BRN") || s.startsWith("brw") || s.startsWith("brn"))
+                && s.length() >= 9) {
+            s = s.substring(3);
+        }
+        StringBuilder sb = new StringBuilder(s.length());
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if ((c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')) {
+                sb.append(Character.toUpperCase(c));
+            }
+        }
+        String out = sb.toString();
+        return out.length() >= 4 ? out : "";
+    }
+
+    private static String normalizeModelKey(String model) {
+        if (model == null) return "";
+        String matched = BrotherRaster.matchModel(model);
+        if (matched != null) return matched.toUpperCase(Locale.US);
+        return model.trim().toUpperCase(Locale.US);
+    }
+
+    private static String bestSerialToken(String serial, String host, String btName) {
+        String s = normalizeSerialToken(serial);
+        if (!s.isEmpty()) return s;
+        String b = normalizeSerialToken(btName);
+        if (!b.isEmpty()) return b;
+        return normalizeSerialToken(host);
+    }
+
+    /**
+     * Returns true when two printer records (e.g. Wi-Fi mDNS and Classic Bluetooth) represent the
+     * same physical Brother QL printer and should be merged into a single deduplicated entry.
+     */
+    public static boolean isSamePhysicalPrinter(String modelA, String serialA, String hostA,
+                                                String btNameA, String ipA, String btAddrA,
+                                                String modelB, String serialB, String hostB,
+                                                String btNameB, String ipB, String btAddrB) {
+        String aIp = ipA != null ? ipA.trim() : "";
+        String bIp = ipB != null ? ipB.trim() : "";
+        if (!aIp.isEmpty() && aIp.equals(bIp)) return true;
+
+        String aBt = btAddrA != null ? btAddrA.trim() : "";
+        String bBt = btAddrB != null ? btAddrB.trim() : "";
+        if (!aBt.isEmpty() && aBt.equalsIgnoreCase(bBt)) return true;
+
+        String mA = normalizeModelKey(modelA);
+        String mB = normalizeModelKey(modelB);
+        if (!mA.isEmpty() && !mB.isEmpty() && !mA.equals(mB)) return false;
+
+        String tA = bestSerialToken(serialA, hostA, btNameA);
+        String tB = bestSerialToken(serialB, hostB, btNameB);
+        if (!tA.isEmpty() && !tB.isEmpty()) {
+            if (tA.equals(tB)) return true;
+            String shorter = tA.length() <= tB.length() ? tA : tB;
+            String longer = tA.length() <= tB.length() ? tB : tA;
+            if (shorter.length() >= 4 && longer.endsWith(shorter)) return true;
+            return false;
+        }
+
+        if (!aIp.isEmpty() && !bIp.isEmpty() && !aIp.equals(bIp)) return false;
+        if (!aBt.isEmpty() && !bBt.isEmpty() && !aBt.equalsIgnoreCase(bBt)) return false;
+
+        boolean aWifiOnly = !aIp.isEmpty() && aBt.isEmpty();
+        boolean bWifiOnly = !bIp.isEmpty() && bBt.isEmpty();
+        boolean aBtOnly = aIp.isEmpty() && !aBt.isEmpty();
+        boolean bBtOnly = bIp.isEmpty() && !bBt.isEmpty();
+        return !mA.isEmpty() && mA.equals(mB) && ((aWifiOnly && bBtOnly) || (aBtOnly && bWifiOnly));
+    }
+
+    /** Picks the best verified live transport in strict priority order: Wi-Fi > Bluetooth > None. */
+    public static int pickBestVerifiedTransport(boolean wifiVerifiedOk, boolean btVerifiedOk) {
+        if (wifiVerifiedOk) return TRANSPORT_WIFI;
+        if (btVerifiedOk) return TRANSPORT_BT;
+        return TRANSPORT_NONE;
+    }
+
+    /** Human-readable transport label for telemetry/status display. */
+    public static String transportLabel(int transport) {
+        if (transport == TRANSPORT_WIFI) return "Wi-Fi";
+        if (transport == TRANSPORT_BT) return "Bluetooth";
+        return "Offline";
+    }
 }

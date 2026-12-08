@@ -1326,7 +1326,7 @@ public class SharePrintActivity extends Activity {
         String[] names = new String[printers.size()];
         int sel = 0;
         for (int i = 0; i < printers.size(); i++) {
-            names[i] = printers.get(i).displayTitle() + " (" + printers.get(i).ip + ")";
+            names[i] = printers.get(i).displayTitle() + " (" + printers.get(i).endpointSummary() + ")";
             if (selectedPrinter != null && printers.get(i).id.equals(selectedPrinter.id)) sel = i;
         }
         UiHelper.styleSpinner(this, printerSpin, names, sel);
@@ -1424,11 +1424,11 @@ public class SharePrintActivity extends Activity {
             @Override
             public void run() {
                 try {
-                    final BrotherRaster.DetectedMedia det =
-                            QlNet.detectMedia(cur.ip, cur.port, cur.model, timeoutMs, timeoutMs);
-                    final boolean reachable = det != null || QlNet.probe(cur.ip, cur.port, 500);
-                    PrinterStore.PrinterEntry updated =
-                            PrinterStore.updateSensor(SharePrintActivity.this, cur.id, det, reachable);
+                    final QlTransport.ProbeResult pr = QlTransport.probeBestLive(
+                            SharePrintActivity.this, cur, timeoutMs);
+                    final boolean reachable = pr.reachable;
+                    PrinterStore.PrinterEntry updated = PrinterStore.updateSensor(
+                            SharePrintActivity.this, cur.id, pr.media, pr.reachable, pr.verifiedTransport);
                     if (updated != null) selectedPrinter = updated;
                     runOnUiThread(new Runnable() {
                         @Override
@@ -2477,7 +2477,8 @@ public class SharePrintActivity extends Activity {
 
                     byte[] stream = Rasterizer.encodePages(rendered, copies, model, dieCut, geom.spec,
                             rollMm, twoColor, optCutMode, hq, maxLenMm, allowLong);
-                    String netErr = QlNet.send(cur.ip, cur.port, stream);
+                    String netErr = QlTransport.sendWithFailover(
+                            SharePrintActivity.this, cur, stream, PrinterStore.readNetTimeoutMs(prefs));
                     if (netErr != null) throw new IOException(netErr);
 
                     PrinterStore.saveLastJob(SharePrintActivity.this, cur,

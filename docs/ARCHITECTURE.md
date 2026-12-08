@@ -36,7 +36,9 @@
 | Class | Responsibility |
 |---|---|
 | `Rasterizer` | Bridges Android `Bitmap`, `PdfRenderer.Page`, and `StaticLayout` text rendering into `BrotherRaster` and `QlLabelNet`. Orchestrates `Smart Auto` scope inspection, camera sticker rectification (`rectifyCameraStickerBitmap`), 2-up/cut-line multi-label splitting, best-fill auto-orientation, physical printable-zone placement, and WYSIWYG preview unpacking. |
-| `LanDiscovery` | Concurrent Wi-Fi discovery combining multicast/unicast `QlMdns` with a bounded `invokeAll` `/24` TCP `:9100` subnet sweep, user-preference-preserving printer upserts, and pre-flight UUID-matched DHCP IP self-healing (`preflightAndHeal`). |
+| `LanDiscovery` | Concurrent Wi-Fi + bonded Classic Bluetooth discovery combining multicast/unicast `QlMdns`, a bounded `invokeAll` `/24` TCP `:9100` subnet sweep, `QlBluetooth` bonded device merging, and pre-flight DHCP self-healing + transport failover (`preflightAndHeal`). |
+| `QlTransport` | Unified multi-transport coordinator (`Wi-Fi > Bluetooth`) probing configured endpoints on each deduplicated printer (`probeBestLive`) and performing automatic Wi-Fi-to-Bluetooth print failover (`sendWithFailover`). |
+| `QlBluetooth` | Classic Bluetooth RFCOMM SPP (`00001101-0000-1000-8000-00805F9B34FB`) transport for `QL-820NWB` / `QL-1110NWB` printers with API 31+ `BLUETOOTH_CONNECT` permission guarding, 32-byte `ESC i S` status queries, and raw ESC/P streaming. |
 | `QlNet` | Socket transport for Raw TCP `:9100` (`send`, `queryStatus`, `probe`), IPP `:631` (`HttpURLConnection` POST `application/ipp`), connected UDP SNMPv1 `:161` (`querySnmpStatus`), HTTP EWS `:80` (`queryHttpStatus`), and 4-port health diagnostics. |
 | `PrinterStore` | Persistent multi-printer registry (`SharedPreferences` + `org.json`) and crash-safe `android.util.AtomicFile` storage for the 1-tap `Reprint Last` print stream (`<= 8 MB`). |
 | `CrashLog` | Thread-safe on-device diagnostic and uncaught-exception logger with UTF-8 I/O, idempotent handler installation, and automatic `256 KB` `.old` file rotation. |

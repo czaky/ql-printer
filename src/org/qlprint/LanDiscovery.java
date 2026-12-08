@@ -169,11 +169,17 @@ public final class LanDiscovery {
     }
 
     private static boolean refreshPrinterSensor(Context c, PrinterStore.PrinterEntry e) {
-        if (e.ip == null || e.ip.trim().isEmpty()) return false;
-        BrotherRaster.DetectedMedia det = QlNet.detectMedia(e.ip, e.port, e.model, 900, 900);
-        boolean reachable = det != null || QlNet.probe(e.ip, e.port, 500);
-        PrinterStore.updateSensor(c, e.id, det, reachable);
-        return reachable;
+        if (e == null || !e.hasAnyEndpoint()) return false;
+        QlTransport.ProbeResult pr = QlTransport.probeBestLive(c, e, 900);
+        PrinterStore.updateSensor(c, e.id, pr.media, pr.reachable, pr.verifiedTransport);
+        return pr.reachable;
+    }
+
+    private static void syncBondedBluetoothPrinters(Context c) {
+        List<QlBluetooth.BtPrinterInfo> btList = QlBluetooth.discoverBondedPrinters(c);
+        for (QlBluetooth.BtPrinterInfo bp : btList) {
+            PrinterStore.upsertFromBluetooth(c, bp, null);
+        }
     }
 
     /**
@@ -207,6 +213,7 @@ public final class LanDiscovery {
                     if (found != null) saveFoundPrinters(c, found);
                 } catch (Exception ignored) {
                 }
+                syncBondedBluetoothPrinters(c);
                 long freshCutoff = System.currentTimeMillis() - 4000L;
                 for (PrinterStore.PrinterEntry e : PrinterStore.loadAll(c)) {
                     if (e.detSource != null && !e.detSource.isEmpty() && e.lastSeenMs >= freshCutoff) {
@@ -217,15 +224,20 @@ public final class LanDiscovery {
                 return PrinterStore.loadAll(c);
             }
 
+            syncBondedBluetoothPrinters(c);
             Future<List<QlMdns.DiscoveredPrinter>> mdnsFut = startMdnsTask(pool, c, 500, knownIps);
             int onlineCount = 0;
-            for (PrinterStore.PrinterEntry e : initial) {
+            for (PrinterStore.PrinterEntry e : PrinterStore.loadAll(c)) {
                 if (refreshPrinterSensor(c, e)) onlineCount++;
             }
             collectMdns(c, mdnsFut, 1000L);
             if (onlineCount == 0) {
                 for (String prefix : localSubnets()) {
                     saveFoundPrinters(c, scanSubnet(prefix, 280));
+                }
+                syncBondedBluetoothPrinters(c);
+                for (PrinterStore.PrinterEntry e : PrinterStore.loadAll(c)) {
+                    if (!e.online) refreshPrinterSensor(c, e);
                 }
             }
             return PrinterStore.loadAll(c);
@@ -320,20 +332,21 @@ public final class LanDiscovery {
                                                    int timeoutMs) {
         PrinterStore.PrinterEntry cur = initial;
         int tMs = Math.max(500, timeoutMs);
-        BrotherRaster.DetectedMedia det = QlNet.detectMedia(cur.ip, cur.port, cur.model, tMs, tMs);
-        if (det == null && !QlNet.probe(cur.ip, cur.port, Math.min(700, tMs))) {
+        QlTransport.ProbeResult pr = QlTransport.probeBestLive(c, cur, tMs);
+        if (!pr.reachable && cur.hasWifi()) {
             PrinterStore.PrinterEntry healed = healPrinter(c, cur.id);
             String oldIp = cur.ip != null ? cur.ip.trim() : "";
-            if (healed != null && healed.ip != null && !healed.ip.trim().isEmpty()) {
+            if (healed != null && healed.hasAnyEndpoint()) {
                 cur = healed;
-                if (!healed.ip.trim().equals(oldIp)) {
-                    det = QlNet.detectMedia(cur.ip, cur.port, cur.model, tMs, tMs);
+                String newIp = healed.ip != null ? healed.ip.trim() : "";
+                if (!newIp.equals(oldIp) || healed.hasBluetooth()) {
+                    pr = QlTransport.probeBestLive(c, cur, tMs);
                 }
             }
         }
-        boolean reachable = det != null || QlNet.probe(cur.ip, cur.port, Math.min(700, tMs));
-        PrinterStore.PrinterEntry updated = PrinterStore.updateSensor(c, cur.id, det, reachable);
-        return new PreflightResult(updated != null ? updated : cur, det, reachable);
+        PrinterStore.PrinterEntry updated = PrinterStore.updateSensor(
+                c, cur.id, pr.media, pr.reachable, pr.verifiedTransport);
+        return new PreflightResult(updated != null ? updated : cur, pr.media, pr.reachable);
     }
 
     /**

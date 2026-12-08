@@ -494,6 +494,42 @@ public class TestStatus {
                 httpPrt != null && httpPrt.error == null && httpPrt.printerState == 4
                         && httpPrt.issueCode == BrotherRaster.ISSUE_PRINTING);
 
+        // 13. v3.6.0: Wi-Fi + Classic Bluetooth single-printer deduplication & priority (Wi-Fi > BT)
+        check("normalizeSerialToken strips BRW prefix & .local",
+                "AABBCCDD1234".equals(BrotherRaster.normalizeSerialToken("BRWAABBCCDD1234.local")));
+        check("normalizeSerialToken extracts BT model suffix",
+                "1234".equals(BrotherRaster.normalizeSerialToken("QL-1110NWB1234")));
+        check("isSamePhysicalPrinter merges Wi-Fi + BT with matching serial suffix",
+                BrotherRaster.isSamePhysicalPrinter(
+                        "QL-1110NWB", "", "BRWAABBCCDD1234.local", "", "192.168.1.198", "",
+                        "QL-1110NWB", "", "", "QL-1110NWB1234", "", "AA:BB:CC:DD:12:34"));
+        check("isSamePhysicalPrinter merges Wi-Fi-only + BT-only same model when serial absent",
+                BrotherRaster.isSamePhysicalPrinter(
+                        "QL-820NWB", "", "", "", "192.168.1.50", "",
+                        "QL-820NWB", "", "", "QL-820NWB", "", "11:22:33:44:55:66"));
+        check("isSamePhysicalPrinter keeps two printers with different serials separate",
+                !BrotherRaster.isSamePhysicalPrinter(
+                        "QL-1110NWB", "", "BRWAABBCCDD1234.local", "", "192.168.1.198", "",
+                        "QL-1110NWB", "", "", "QL-1110NWB9999", "", "AA:BB:CC:DD:99:99"));
+        check("isSamePhysicalPrinter keeps two Wi-Fi printers with different IPs separate",
+                !BrotherRaster.isSamePhysicalPrinter(
+                        "QL-1110NWB", "", "", "", "192.168.1.198", "",
+                        "QL-1110NWB", "", "", "", "192.168.1.199", ""));
+        check("isSamePhysicalPrinter keeps different models separate",
+                !BrotherRaster.isSamePhysicalPrinter(
+                        "QL-820NWB", "", "", "", "192.168.1.50", "",
+                        "QL-1110NWB", "", "", "QL-1110NWB", "", "11:22:33:44:55:66"));
+        check("pickBestVerifiedTransport prefers Wi-Fi over Bluetooth",
+                BrotherRaster.pickBestVerifiedTransport(true, true) == BrotherRaster.TRANSPORT_WIFI);
+        check("pickBestVerifiedTransport falls back to Bluetooth when Wi-Fi offline",
+                BrotherRaster.pickBestVerifiedTransport(false, true) == BrotherRaster.TRANSPORT_BT);
+        check("pickBestVerifiedTransport returns NONE when both offline",
+                BrotherRaster.pickBestVerifiedTransport(false, false) == BrotherRaster.TRANSPORT_NONE);
+        check("transportLabel formatting",
+                "Wi-Fi".equals(BrotherRaster.transportLabel(BrotherRaster.TRANSPORT_WIFI))
+                        && "Bluetooth".equals(BrotherRaster.transportLabel(BrotherRaster.TRANSPORT_BT))
+                        && "Offline".equals(BrotherRaster.transportLabel(BrotherRaster.TRANSPORT_NONE)));
+
         System.out.println(fails == 0 ? "TestStatus: ALL PASSED" : fails + " FAILURES");
         if (fails > 0) System.exit(1);
     }

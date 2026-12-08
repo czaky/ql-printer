@@ -39,6 +39,10 @@ public final class PrinterStore {
         public String model = "QL-1110NWB";
         public String hostname = "";
         public String adminUrl = "";
+        public String btAddress = "";
+        public String btName = "";
+        public String serial = "";
+        public int activeTransport = BrotherRaster.TRANSPORT_NONE;
         public boolean autoDetect = true;
         public String mediaType = "roll";   // "roll" or "diecut"
         public int rollMm = 62;
@@ -145,6 +149,35 @@ public final class PrinterStore {
                     BrotherRaster.formatMeasure(effectiveRollMm(), imp, true));
         }
 
+        public boolean hasWifi() {
+            return ip != null && !ip.trim().isEmpty();
+        }
+
+        public boolean hasBluetooth() {
+            return btAddress != null && !btAddress.trim().isEmpty();
+        }
+
+        public boolean hasAnyEndpoint() {
+            return hasWifi() || hasBluetooth();
+        }
+
+        public String endpointSummary() {
+            boolean w = hasWifi();
+            boolean b = hasBluetooth();
+            if (w && b) {
+                return activeTransport == BrotherRaster.TRANSPORT_BT
+                        ? ("Bluetooth \u2022 " + ip.trim())
+                        : (ip.trim() + " \u2022 BT");
+            }
+            if (w) return ip.trim();
+            if (b) {
+                String label = (btName != null && !btName.trim().isEmpty())
+                        ? btName.trim() : btAddress.trim();
+                return "Bluetooth (" + label + ")";
+            }
+            return "";
+        }
+
         public String effectiveWebUrl() {
             if (ip != null && !ip.trim().isEmpty()) return "http://" + ip.trim() + "/";
             return (adminUrl != null && adminUrl.startsWith("http")) ? adminUrl : "";
@@ -159,6 +192,10 @@ public final class PrinterStore {
             o.put("model", model != null ? model : "QL-1110NWB");
             o.put("hostname", hostname != null ? hostname : "");
             o.put("adminUrl", adminUrl != null ? adminUrl : "");
+            o.put("btAddress", btAddress != null ? btAddress : "");
+            o.put("btName", btName != null ? btName : "");
+            o.put("serial", serial != null ? serial : "");
+            o.put("activeTransport", activeTransport);
             o.put("autoDetect", autoDetect);
             o.put("mediaType", mediaType != null ? mediaType : "roll");
             o.put("rollMm", rollMm);
@@ -192,6 +229,10 @@ public final class PrinterStore {
             e.model = o.optString("model", "QL-1110NWB");
             e.hostname = o.optString("hostname", "");
             e.adminUrl = o.optString("adminUrl", "");
+            e.btAddress = o.optString("btAddress", "");
+            e.btName = o.optString("btName", "");
+            e.serial = o.optString("serial", "");
+            e.activeTransport = o.optInt("activeTransport", BrotherRaster.TRANSPORT_NONE);
             e.autoDetect = o.optBoolean("autoDetect", true);
             e.mediaType = o.optString("mediaType", "roll");
             e.rollMm = o.optInt("rollMm", 62);
@@ -256,7 +297,7 @@ public final class PrinterStore {
                 JSONObject o = arr.optJSONObject(i);
                 if (o != null) {
                     PrinterEntry e = PrinterEntry.fromJson(o);
-                    if (!e.id.isEmpty() && !e.ip.isEmpty()) out.add(e);
+                    if (!e.id.isEmpty() && e.hasAnyEndpoint()) out.add(e);
                 }
             }
         } catch (JSONException ignored) {
@@ -333,9 +374,14 @@ public final class PrinterStore {
         }
         if (target == null) {
             for (PrinterEntry e : list) {
-                if (e.id.startsWith("manual-") && dp.ip.equals(e.ip)) {
-                    oldManualId = e.id;
-                    e.id = dp.uuid;
+                if ((e.id.startsWith("manual-") && dp.ip.equals(e.ip))
+                        || BrotherRaster.isSamePhysicalPrinter(
+                                e.model, e.serial, e.hostname, e.btName, e.ip, e.btAddress,
+                                dp.model, "", dp.hostname, "", dp.ip, "")) {
+                    if (e.id.startsWith("manual-") || e.id.startsWith("bt-")) {
+                        oldManualId = e.id;
+                        e.id = dp.uuid;
+                    }
                     target = e;
                     break;
                 }
@@ -349,12 +395,19 @@ public final class PrinterStore {
         target.ip = dp.ip;
         target.port = dp.rawPort;
         if (dp.model != null && !dp.model.isEmpty()) target.model = dp.model;
-        if (dp.hostname != null && !dp.hostname.isEmpty()) target.hostname = dp.hostname;
+        if (dp.hostname != null && !dp.hostname.isEmpty()) {
+            target.hostname = dp.hostname;
+            String tok = BrotherRaster.normalizeSerialToken(dp.hostname);
+            if (!tok.isEmpty() && (target.serial == null || target.serial.isEmpty())) {
+                target.serial = tok;
+            }
+        }
         if (dp.adminUrl != null && !dp.adminUrl.isEmpty()) target.adminUrl = dp.adminUrl;
         if ((target.nickname == null || target.nickname.isEmpty())
                 && dp.note != null && !dp.note.isEmpty()) {
             target.nickname = dp.note;
         }
+        target.activeTransport = BrotherRaster.TRANSPORT_WIFI;
         target.online = true;
         target.lastSeenMs = System.currentTimeMillis();
         saveAll(c, list);
@@ -367,10 +420,77 @@ public final class PrinterStore {
         return target;
     }
 
+    /** Inserts or merges a paired Classic Bluetooth Brother QL printer without duplicating Wi-Fi entries. */
+    public static synchronized PrinterEntry upsertFromBluetooth(Context c,
+                                                                QlBluetooth.BtPrinterInfo bp,
+                                                                BrotherRaster.DetectedMedia det) {
+        if (bp == null || bp.address == null || bp.address.trim().isEmpty()) return null;
+        String addr = bp.address.trim();
+        String btSerial = BrotherRaster.normalizeSerialToken(bp.name);
+        List<PrinterEntry> list = loadAll(c);
+        PrinterEntry target = null;
+        for (PrinterEntry e : list) {
+            if (BrotherRaster.isSamePhysicalPrinter(
+                    e.model, e.serial, e.hostname, e.btName, e.ip, e.btAddress,
+                    bp.model, btSerial, "", bp.name, "", addr)) {
+                target = e;
+                break;
+            }
+        }
+        if (target == null) {
+            target = new PrinterEntry();
+            target.id = "bt-" + addr.toLowerCase(Locale.US).replace(":", "");
+            target.autoDetect = true;
+            list.add(target);
+        }
+        target.btAddress = addr;
+        if (bp.name != null && !bp.name.isEmpty()) target.btName = bp.name;
+        if (bp.model != null && !bp.model.isEmpty()
+                && (target.model == null || target.model.isEmpty() || !target.hasWifi())) {
+            target.model = bp.model;
+        }
+        if (!btSerial.isEmpty() && (target.serial == null || target.serial.isEmpty())) {
+            target.serial = btSerial;
+        }
+        if (det != null) {
+            if (det.model != null && target.autoDetect) target.model = det.model;
+            if (det.isUsable()) {
+                if (det.dieCut) {
+                    target.detType = "diecut";
+                    target.detDiecutId = det.dieCutSpec.id;
+                    target.detTwoColor = false;
+                } else {
+                    target.detType = "roll";
+                    target.detRollMm = det.rollMm;
+                    target.detTwoColor = det.twoColor;
+                }
+            }
+            target.online = true;
+            target.activeTransport = target.hasWifi() && target.activeTransport == BrotherRaster.TRANSPORT_WIFI
+                    ? BrotherRaster.TRANSPORT_WIFI : BrotherRaster.TRANSPORT_BT;
+            target.lastSeenMs = System.currentTimeMillis();
+        }
+        saveAll(c, list);
+
+        SharedPreferences p = prefs(c);
+        if (p.getString(KEY_DEFAULT_ID, "").isEmpty()) {
+            p.edit().putString(KEY_DEFAULT_ID, target.id).apply();
+        }
+        return target;
+    }
+
     /** Updates cached sensor/telemetry fields for a printer ID. */
     public static synchronized PrinterEntry updateSensor(Context c, String id,
                                                          BrotherRaster.DetectedMedia d,
                                                          boolean reachable) {
+        return updateSensor(c, id, d, reachable, -1);
+    }
+
+    /** Updates cached sensor/telemetry fields and verified active transport for a printer ID. */
+    public static synchronized PrinterEntry updateSensor(Context c, String id,
+                                                         BrotherRaster.DetectedMedia d,
+                                                         boolean reachable,
+                                                         int verifiedTransport) {
         List<PrinterEntry> list = loadAll(c);
         PrinterEntry target = null;
         for (PrinterEntry e : list) {
@@ -381,6 +501,11 @@ public final class PrinterStore {
         }
         if (target == null) return null;
         target.online = reachable;
+        if (verifiedTransport >= BrotherRaster.TRANSPORT_NONE) {
+            target.activeTransport = verifiedTransport;
+        } else if (!reachable) {
+            target.activeTransport = BrotherRaster.TRANSPORT_NONE;
+        }
         target.lastSeenMs = System.currentTimeMillis();
         if (d != null) {
             target.detSource = d.source != null ? d.source : "";

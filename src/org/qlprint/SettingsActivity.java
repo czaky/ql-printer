@@ -81,10 +81,11 @@ public class SettingsActivity extends Activity {
                     @Override
                     public void run() {
                         try {
-                            final BrotherRaster.DetectedMedia det = QlNet.detectMedia(target.ip, target.port,
-                                    target.model, timeoutMs, timeoutMs);
-                            boolean reachable = det != null || QlNet.probe(target.ip, target.port, Math.min(800, timeoutMs));
-                            PrinterStore.updateSensor(SettingsActivity.this, target.id, det, reachable);
+                            final QlTransport.ProbeResult pr = QlTransport.probeBestLive(
+                                    SettingsActivity.this, target, timeoutMs);
+                            PrinterStore.updateSensor(SettingsActivity.this, target.id,
+                                    pr.media, pr.reachable, pr.verifiedTransport);
+                            final BrotherRaster.DetectedMedia det = pr.media;
                             runOnUiThread(new Runnable() {
                                 @Override
                                 public void run() {
@@ -179,10 +180,15 @@ public class SettingsActivity extends Activity {
         pollHandler.postDelayed(pollRunnable, PrinterStore.readPollIntervalMs(prefs));
     }
 
+    private static final int REQ_BT_CONNECT = 202;
+
     @Override
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
         refreshPermissionUi();
+        if (requestCode == REQ_BT_CONNECT && QlBluetooth.hasConnectPermission(this)) {
+            runMdnsAndRefreshStatus(false);
+        }
     }
 
     private void refreshPermissionUi() {
@@ -412,6 +418,11 @@ public class SettingsActivity extends Activity {
         TextView btnDiscover = UiHelper.chipButton(this, getString(R.string.btn_auto_discover), new View.OnClickListener() {
             @Override
             public void onClick(View v) {
+                if (android.os.Build.VERSION.SDK_INT >= 31 && !QlBluetooth.hasConnectPermission(SettingsActivity.this)
+                        && !prefs.getBoolean("asked_bt_perm", false)) {
+                    prefs.edit().putBoolean("asked_bt_perm", true).apply();
+                    requestPermissions(new String[]{"android.permission.BLUETOOTH_CONNECT"}, REQ_BT_CONNECT);
+                }
                 runMdnsAndRefreshStatus(true);
             }
         });
@@ -959,17 +970,19 @@ public class SettingsActivity extends Activity {
             stReasons.setTextColor(UiHelper.color(this, R.color.text_primary));
         }
 
-        // Network
-        stNetwork.setText(cur.ip + (cur.hostname != null && !cur.hostname.isEmpty()
+        // Network / Transport
+        stNetwork.setText(cur.endpointSummary() + (cur.hostname != null && !cur.hostname.isEmpty()
                 ? " (" + cur.hostname + ")"
                 : ""));
 
-        // Ports
+        // Ports / Transport health
         if (lastPortHealth != null) {
             stPorts.setText("SNMP :161" + (lastPortHealth.snmpOpen ? " \u2714" : " \u2716")
                     + "   IPP :631" + (lastPortHealth.ippOpen ? " \u2714" : " \u2716")
                     + "   HTTP :80" + (lastPortHealth.httpOpen ? " \u2714" : " \u2716")
                     + "   Raw :" + lastPortHealth.rawPort + (lastPortHealth.rawOpen ? " \u2714" : " \u2716"));
+        } else if (!cur.hasWifi() && cur.hasBluetooth()) {
+            stPorts.setText("Bluetooth SPP (" + cur.btAddress + ")");
         } else {
             stPorts.setText(getString(R.string.ports_probe_hint, cur.port));
         }
@@ -1063,7 +1076,7 @@ public class SettingsActivity extends Activity {
             plp.rightMargin = UiHelper.dp(this, 8);
             metaRow.addView(rowPill, plp);
             TextView subTv = UiHelper.bodyText(this,
-                    e.ip + " \u2022 " + e.effectiveMediaSummary(this), true);
+                    e.endpointSummary() + " \u2022 " + e.effectiveMediaSummary(this), true);
             metaRow.addView(subTv, new LinearLayout.LayoutParams(
                     UiHelper.fontScale(this) >= 1.35f ? ViewGroup.LayoutParams.MATCH_PARENT : 0,
                     ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -1096,11 +1109,18 @@ public class SettingsActivity extends Activity {
                 PrinterStore.PrinterEntry active = activePrinter();
                 BrotherRaster.DetectedMedia det = null;
                 QlNet.PortHealth ph = null;
-                if (active != null && active.ip != null && !active.ip.trim().isEmpty()) {
-                    det = QlNet.detectMedia(active.ip, active.port, active.model);
-                    ph = QlNet.checkPorts(active.ip, active.port, 900);
-                    PrinterStore.updateSensor(SettingsActivity.this, active.id, det,
-                            det != null || ph.snmpOpen || ph.rawOpen || ph.ippOpen || ph.httpOpen);
+                if (active != null && active.hasAnyEndpoint()) {
+                    QlTransport.ProbeResult pr = QlTransport.probeBestLive(
+                            SettingsActivity.this, active, PrinterStore.readNetTimeoutMs(prefs));
+                    det = pr.media;
+                    if (active.hasWifi()) {
+                        ph = QlNet.checkPorts(active.ip, active.port, 900);
+                    }
+                    boolean wifiPortUp = ph != null && (ph.snmpOpen || ph.rawOpen || ph.ippOpen || ph.httpOpen);
+                    boolean reachable = pr.reachable || wifiPortUp;
+                    int vt = pr.reachable ? pr.verifiedTransport
+                            : (wifiPortUp ? BrotherRaster.TRANSPORT_WIFI : BrotherRaster.TRANSPORT_NONE);
+                    PrinterStore.updateSensor(SettingsActivity.this, active.id, det, reachable, vt);
                 }
                 final BrotherRaster.DetectedMedia fDet = det;
                 final QlNet.PortHealth fPh = ph;
@@ -1131,15 +1151,20 @@ public class SettingsActivity extends Activity {
             return;
         }
         if (showFeedbackMsg)
-            showFeedback(getString(R.string.fb_querying_sensors, cur.ip));
+            showFeedback(getString(R.string.fb_querying_sensors, cur.endpointSummary()));
         new Thread(new Runnable() {
             @Override
             public void run() {
-                final BrotherRaster.DetectedMedia det = QlNet.detectMedia(cur.ip, cur.port, cur.model);
-                final QlNet.PortHealth ph = QlNet.checkPorts(cur.ip, cur.port, 900);
-                boolean reachable = det != null || ph.snmpOpen || ph.rawOpen || ph.ippOpen || ph.httpOpen;
+                final QlTransport.ProbeResult pr = QlTransport.probeBestLive(
+                        SettingsActivity.this, cur, PrinterStore.readNetTimeoutMs(prefs));
+                final BrotherRaster.DetectedMedia det = pr.media;
+                final QlNet.PortHealth ph = cur.hasWifi() ? QlNet.checkPorts(cur.ip, cur.port, 900) : null;
+                boolean wifiPortUp = ph != null && (ph.snmpOpen || ph.rawOpen || ph.ippOpen || ph.httpOpen);
+                boolean reachable = pr.reachable || wifiPortUp;
+                int vt = pr.reachable ? pr.verifiedTransport
+                        : (wifiPortUp ? BrotherRaster.TRANSPORT_WIFI : BrotherRaster.TRANSPORT_NONE);
                 final PrinterStore.PrinterEntry updated =
-                        PrinterStore.updateSensor(SettingsActivity.this, cur.id, det, reachable);
+                        PrinterStore.updateSensor(SettingsActivity.this, cur.id, det, reachable, vt);
                 runOnUiThread(new Runnable() {
                     @Override
                     public void run() {
@@ -1152,7 +1177,7 @@ public class SettingsActivity extends Activity {
                             showFeedback(det != null
                                     ? getString(R.string.fb_live_sensor,
                                             updated != null ? updated.effectiveMediaSummary(SettingsActivity.this) : det.describe())
-                                    : getString(R.string.fb_no_sensor_resp, cur.ip));
+                                    : getString(R.string.fb_no_sensor_resp, cur.endpointSummary()));
                         }
                     }
                 });
@@ -1312,7 +1337,7 @@ public class SettingsActivity extends Activity {
         sv.addView(box);
 
         new AlertDialog.Builder(this)
-                .setTitle(getString(R.string.configure_title, entry.ip))
+                .setTitle(getString(R.string.configure_title, entry.endpointSummary()))
                 .setView(sv)
                 .setPositiveButton(getString(R.string.btn_save), new DialogInterface.OnClickListener() {
                     @Override
@@ -1417,7 +1442,8 @@ public class SettingsActivity extends Activity {
                             throw new Exception(getString(R.string.err_no_media));
                         }
                     }
-                    String err = QlNet.send(cur.ip, cur.port, stream);
+                    String err = QlTransport.sendWithFailover(
+                            SettingsActivity.this, cur, stream, PrinterStore.readNetTimeoutMs(prefs));
                     if (err != null) errText = UiHelper.localizeError(SettingsActivity.this, err, false);
                 } catch (Exception e) {
                     errText = e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
@@ -1528,7 +1554,8 @@ public class SettingsActivity extends Activity {
                                     new int[] { rows }, activeModel, spec, cutMode, hq)
                             : BrotherRaster.encode(Collections.singletonList(raster),
                                     new int[] { rows }, activeModel, rollMm, cutMode, hq, Rasterizer.MAX_ROWS);
-                    String err = QlNet.send(target.ip, target.port, stream);
+                    String err = QlTransport.sendWithFailover(
+                            SettingsActivity.this, target, stream, PrinterStore.readNetTimeoutMs(prefs));
                     boolean imp = UiHelper.isImperial(SettingsActivity.this);
                     String mediaStr;
                     if (dcMode) {

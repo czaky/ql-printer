@@ -5,6 +5,12 @@ Archived APKs are stored under `releases/QL-Printer_v<Version>_code<Build>.apk`.
 
 ---
 
+## v3.6.0 (Build 56) — 2026-12-07
+- **Wi-Fi + Classic Bluetooth with Single-Printer Deduplication & Live Verified Transport (`QlBluetooth` / `QlTransport` / `QlProtocol` / `PrinterStore` / `LanDiscovery`):**
+  - Added Classic Bluetooth RFCOMM SPP (`00001101-0000-1000-8000-00805F9B34FB`) discovery, 32-byte `ESC i S` live status querying, and raw ESC/P printing for `QL-820NWB` / `QL-1110NWB` printers (with API 31+ `BLUETOOTH_CONNECT` permission guarding)
+  - Added pure-Java single-printer deduplication (`QlProtocol.isSamePhysicalPrinter` / `normalizeSerialToken`) so a printer reachable over both Wi-Fi and Bluetooth merges into a single `PrinterEntry` (`ip • BT`) instead of appearing twice
+  - Added `QlTransport.probeBestLive` & `sendWithFailover` selecting the fastest verified live transport (`Wi-Fi > Bluetooth`) with automatic failover to Bluetooth when Wi-Fi is unreachable, plus unit tests in `TestStatus`
+
 ## v3.5.1 (Build 55) — 2026-12-07
 - **Fix Default Photo/Screenshot Stretching & Crop-Handle Rotation/Aspect Jumps (`QlLayout` / `Rasterizer` / `SharePrintActivity`):**
   - Hardened `QlLayout.detectDistortedLabelTransform` with white-paper document preconditions, continuous-tone photo rejection, and shipping-label evidence gating so dark-mode phone screenshots and natural photos never trigger false anisotropic `autoStretch` under `Scaling: Fit both`
