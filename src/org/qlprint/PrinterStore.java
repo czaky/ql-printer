@@ -164,16 +164,20 @@ public final class PrinterStore {
         public String endpointSummary() {
             boolean w = hasWifi();
             boolean b = hasBluetooth();
+            String btTag = b
+                    ? ("BT: " + ((btName != null && !btName.trim().isEmpty())
+                            ? btName.trim() : btAddress.trim()))
+                    : "";
             if (w && b) {
                 return activeTransport == BrotherRaster.TRANSPORT_BT
-                        ? ("Bluetooth \u2022 " + ip.trim())
-                        : (ip.trim() + " \u2022 BT");
+                        ? (btTag + " \u2022 " + ip.trim())
+                        : (ip.trim() + " \u2022 " + btTag);
             }
             if (w) return ip.trim();
             if (b) {
-                String label = (btName != null && !btName.trim().isEmpty())
-                        ? btName.trim() : btAddress.trim();
-                return "Bluetooth (" + label + ")";
+                return (btName != null && !btName.trim().isEmpty())
+                        ? (btTag + " (" + btAddress.trim() + ")")
+                        : btTag;
             }
             return "";
         }
@@ -608,7 +612,7 @@ public final class PrinterStore {
 
     public static int readPhotoGammaX100(SharedPreferences p) {
         int v = p != null ? p.getInt("photo_gamma_x100", DEFAULT_PHOTO_GAMMA_X100) : DEFAULT_PHOTO_GAMMA_X100;
-        return Math.max(80, Math.min(240, v));
+        return Math.max(55, Math.min(260, v));
     }
 
     public static int readPhotoSharpenPct(SharedPreferences p) {
@@ -621,7 +625,7 @@ public final class PrinterStore {
     }
 
     public static BrotherRaster.HalftoneTuning readHalftoneTuning(SharedPreferences p, int overrideGammaX100) {
-        int gx = (overrideGammaX100 >= 80 && overrideGammaX100 <= 240)
+        int gx = (overrideGammaX100 >= 55 && overrideGammaX100 <= 260)
                 ? overrideGammaX100 : readPhotoGammaX100(p);
         return new BrotherRaster.HalftoneTuning(
                 gx / 100.0, readPhotoSharpenPct(p), readPhotoAutoContrast(p));

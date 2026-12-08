@@ -175,8 +175,8 @@ public final class LanDiscovery {
         return pr.reachable;
     }
 
-    private static void syncBondedBluetoothPrinters(Context c) {
-        List<QlBluetooth.BtPrinterInfo> btList = QlBluetooth.discoverBondedPrinters(c);
+    private static void syncBluetoothPrinters(Context c, int activeScanMs) {
+        List<QlBluetooth.BtPrinterInfo> btList = QlBluetooth.discoverPrinters(c, activeScanMs);
         for (QlBluetooth.BtPrinterInfo bp : btList) {
             PrinterStore.upsertFromBluetooth(c, bp, null);
         }
@@ -193,7 +193,7 @@ public final class LanDiscovery {
                                                                   boolean forceSubnetSweep) {
         final List<PrinterStore.PrinterEntry> initial = PrinterStore.loadAll(c);
         final List<String> knownIps = PrinterStore.allKnownIps(c);
-        ExecutorService pool = Executors.newFixedThreadPool(2);
+        ExecutorService pool = Executors.newFixedThreadPool(3);
         try {
             if (initial.isEmpty() || forceSubnetSweep) {
                 Future<List<QlMdns.DiscoveredPrinter>> mdnsFut = startMdnsTask(pool, c, 650, knownIps);
@@ -207,13 +207,27 @@ public final class LanDiscovery {
                         return allFound;
                     }
                 });
+                Future<List<QlBluetooth.BtPrinterInfo>> btFut = pool.submit(new Callable<List<QlBluetooth.BtPrinterInfo>>() {
+                    @Override
+                    public List<QlBluetooth.BtPrinterInfo> call() {
+                        return QlBluetooth.discoverPrinters(c, 3200);
+                    }
+                });
                 collectMdns(c, mdnsFut, 1500L);
                 try {
                     List<FoundPrinter> found = sweepFut.get(4500L, TimeUnit.MILLISECONDS);
                     if (found != null) saveFoundPrinters(c, found);
                 } catch (Exception ignored) {
                 }
-                syncBondedBluetoothPrinters(c);
+                try {
+                    List<QlBluetooth.BtPrinterInfo> btFound = btFut.get(4000L, TimeUnit.MILLISECONDS);
+                    if (btFound != null) {
+                        for (QlBluetooth.BtPrinterInfo bp : btFound) {
+                            PrinterStore.upsertFromBluetooth(c, bp, null);
+                        }
+                    }
+                } catch (Exception ignored) {
+                }
                 long freshCutoff = System.currentTimeMillis() - 4000L;
                 for (PrinterStore.PrinterEntry e : PrinterStore.loadAll(c)) {
                     if (e.detSource != null && !e.detSource.isEmpty() && e.lastSeenMs >= freshCutoff) {
@@ -224,7 +238,7 @@ public final class LanDiscovery {
                 return PrinterStore.loadAll(c);
             }
 
-            syncBondedBluetoothPrinters(c);
+            syncBluetoothPrinters(c, 0);
             Future<List<QlMdns.DiscoveredPrinter>> mdnsFut = startMdnsTask(pool, c, 500, knownIps);
             int onlineCount = 0;
             for (PrinterStore.PrinterEntry e : PrinterStore.loadAll(c)) {
@@ -235,7 +249,7 @@ public final class LanDiscovery {
                 for (String prefix : localSubnets()) {
                     saveFoundPrinters(c, scanSubnet(prefix, 280));
                 }
-                syncBondedBluetoothPrinters(c);
+                syncBluetoothPrinters(c, 2200);
                 for (PrinterStore.PrinterEntry e : PrinterStore.loadAll(c)) {
                     if (!e.online) refreshPrinterSensor(c, e);
                 }

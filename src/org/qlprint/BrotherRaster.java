@@ -740,7 +740,7 @@ public final class BrotherRaster {
         final int[] gammaLut;
 
         public HalftoneTuning(double gamma, int sharpenPct, boolean autoContrast) {
-            this.gamma = Math.max(0.80, Math.min(2.40, gamma));
+            this.gamma = Math.max(0.55, Math.min(2.60, gamma));
             this.sharpenPct = Math.max(0, Math.min(100, sharpenPct));
             this.autoContrast = autoContrast;
             this.gammaLut = new int[256];

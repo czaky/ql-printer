@@ -282,6 +282,31 @@ public class TestAdaptiveAndRed {
         check("HalftoneTuning gamma monotonic (gamma 1.0=" + dotsLow + " > 1.55=" + dotsDef + " > 2.1=" + dotsHigh + ")",
                 dotsLow > dotsDef && dotsDef > dotsHigh);
 
+        // v3.7.1: Full-range continuous Darkness & widened Photo Gamma (0.55..2.60) response
+        byte[] d15 = BrotherRaster.packPhotoDither(midGray, gw, gh, 216, BrotherRaster.HalftoneTuning.DEFAULT); // 15%
+        byte[] d45 = BrotherRaster.packPhotoDither(midGray, gw, gh, 140, BrotherRaster.HalftoneTuning.DEFAULT); // 45%
+        byte[] d70 = BrotherRaster.packPhotoDither(midGray, gw, gh, 76, BrotherRaster.HalftoneTuning.DEFAULT);  // 70%
+        byte[] d92 = BrotherRaster.packPhotoDither(midGray, gw, gh, 20, BrotherRaster.HalftoneTuning.DEFAULT);  // 92%
+        int b15 = 0, b45 = 0, b70 = 0, b92 = 0;
+        for (byte b : d15) b15 += Integer.bitCount(b & 0xff);
+        for (byte b : d45) b45 += Integer.bitCount(b & 0xff);
+        for (byte b : d70) b70 += Integer.bitCount(b & 0xff);
+        for (byte b : d92) b92 += Integer.bitCount(b & 0xff);
+        int totalMidPx = gw * gh;
+        check("v3.7.1 continuous Darkness monotonic across 15%..92% (" + b15 + " < " + b45 + " < " + b70 + " < " + b92
+                        + ", span=" + ((b92 - b15) * 100 / totalMidPx) + "%)",
+                b15 < b45 && b45 < b70 && b70 < b92 && (b92 - b15) * 100 >= totalMidPx * 35);
+
+        byte[] g060 = BrotherRaster.packPhotoDither(midGray, gw, gh, 76,
+                new BrotherRaster.HalftoneTuning(0.60, 25, false));
+        byte[] g250 = BrotherRaster.packPhotoDither(midGray, gw, gh, 76,
+                new BrotherRaster.HalftoneTuning(2.50, 25, false));
+        int b060 = 0, b250 = 0;
+        for (byte b : g060) b060 += Integer.bitCount(b & 0xff);
+        for (byte b : g250) b250 += Integer.bitCount(b & 0xff);
+        check("v3.7.1 widened Gamma (0.60..2.50) strong dynamic sweep (" + b060 + " > " + dotsDef + " > " + b250 + ")",
+                b060 > dotsDef + totalMidPx / 5 && dotsDef > b250 + totalMidPx / 12);
+
         // 8. v3.3.1 Dark-mode chat screenshot: gray bubble (56) on dark bg (18) with white text (250)
         //    must NOT create 16x16 solid-black blocks around text and must keep white text 100% readable
         int dw = 256, dh = 192;

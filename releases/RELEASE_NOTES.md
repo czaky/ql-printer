@@ -5,6 +5,18 @@ Archived APKs are stored under `releases/QL-Printer_v<Version>_code<Build>.apk`.
 
 ---
 
+## v3.7.1 (Build 58) — 2026-12-07
+- **Continuous Sliders (`SeekBar`) & Full-Range Live Preview for Darkness, Photo Gamma, and Photo Crispness (`QlHalftone` / `Rasterizer` / `UiHelper` / `SharePrintActivity` / `SettingsActivity` / `PrintOptionsActivity`):**
+  - Replaced the `[-16, +16]` clamped darkness offset in `QlHalftone.enhancePhotoTone` with a full-range continuous highlight-safe exposure LUT across `10%–95%` (eliminating the `10%–45%` dead zone while staying bit-identical at default `70%`), widened `Photo gamma` to `0.55–2.60` (centered at `1.55`), and applied custom gamma curves to intermediate gray tones in `HALFTONE_AUTO` sharp mode
+  - Enabled GPU trilinear mipmaps (`setHasMipMap(true)`) on `Rasterizer.previewBitmap` so 1-bit dithered dot density changes render cleanly and accurately on screen without Moiré aliasing
+  - Converted `Darkness`, `Photo gamma`, and `Photo crispness` from stepper buttons to smooth continuous `SeekBar` sliders (`UiHelper.sliderRow`) with debounced live preview updates while dragging in `SharePrintActivity`, verified by new monotonicity unit tests in `TestAdaptiveAndRed`
+- **Bluetooth (`Nearby Devices`) Permission, Active Classic + BLE Discovery & Connection Display (`AndroidManifest` / `QlBluetooth` / `LanDiscovery` / `PrinterStore` / `UiHelper` / `SettingsActivity`):**
+  - Added `BLUETOOTH_SCAN` (`neverForLocation`) + `BLUETOOTH_ADMIN` (`maxSdkVersion=30`) and active concurrent Classic BR/EDR (`startDiscovery`) + BLE (`BluetoothLeScanner`) discovery so unpaired nearby `QL-820NWB` / `QL-1110NWB` printers are automatically discovered and displayed next to the printer's current IP (`192.168.x.x • BT: QL-1110NWB...`)
+  - Added `3. Bluetooth (Nearby Devices)` to the `Permissions` dialog across all 5 locales with 1-tap `Allow Bluetooth` / `Bluetooth Settings`
+- **Inactive-Only Print Service Controls & Consistent Button Styling (`UiHelper` / `SettingsActivity`):**
+  - Restored `Android Print Service` with the `Print Settings` enable button inside `Permissions`, dynamically hidden whenever the service is active and shown only when inactive; hid the `Service: ✔ Active` status row and firmware uptime on the main Status Card unless the service is inactive
+  - Unified `Text Label` (`btnQuickText`) and `Permissions` dialog buttons to consistent `chipButton` styling matching all other non-submit buttons
+
 ## v3.7.0 (Build 57) — 2026-12-07
 - **Android 15+ (`targetSdkVersion 35`) Edge-to-Edge `WindowInsets` (`UiHelper` / All 4 Activities):**
   - Added `UiHelper.applyEdgeToEdge(act, contentRoot, includeIme)` with transparent system bars, `WindowInsetsController` Day/Night bar legibility, `ScrollView.setClipToPadding(false)`, and idempotent `WindowInsets.Type.systemBars() | displayCutout() | ime()` padding across API 21–35+

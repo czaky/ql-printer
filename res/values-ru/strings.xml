@@ -350,6 +350,12 @@
     <string name="perm_notif_desc">Показывает баннер «Просмотр / Печать», если показ поверх других приложений выключен.</string>
     <string name="btn_perm_allow_notif">Разрешить уведомления</string>
     <string name="perm_notif_rationale">Разрешите уведомления, чтобы QL-Printer показывал баннер предпросмотра при печати из других приложений.</string>
+    <string name="perm_print_title">Служба печати Android</string>
+    <string name="perm_print_desc">Включите «QL-Printer», чтобы принтеры Brother QL появились в меню «Печать» в Chrome, Gmail, PDF и других приложениях.</string>
+    <string name="perm_bt_title">3. Bluetooth (Устройства рядом)</string>
+    <string name="perm_bt_desc">Поиск и печать по Bluetooth на QL-820NWB / QL-1110NWB (нажмите кнопку Bluetooth на принтере, чтобы загорелся синий индикатор).</string>
+    <string name="btn_perm_allow_bt">Разрешить Bluetooth</string>
+    <string name="btn_perm_bt_settings">Настройки Bluetooth</string>
     <string name="btn_continue">Продолжить</string>
     <string name="btn_done">Готово</string>
     <string name="btn_setup_permissions">Разрешения</string>

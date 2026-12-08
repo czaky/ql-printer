@@ -114,6 +114,7 @@ public class SettingsActivity extends Activity {
     private TextView stPrinterName, stStatePill;
     private TextView stMediaTitle, stMediaGeom, stMediaSource;
     private TextView stPrintQueue, stReasons, stNetwork, stPorts, stFirmware, stServiceCheck;
+    private View stServiceRow;
     private LinearLayout reprintPanel;
     private TextView stReprintDetails, stReprintBtn;
     private TextView stActionFeedback;
@@ -127,6 +128,7 @@ public class SettingsActivity extends Activity {
     private TextView advToggleChip;
     private boolean advancedExpanded = false;
     private TextView advDarkVal, advGammaVal, advSharpVal, advCropVal, advPollVal;
+    private android.widget.SeekBar advDarkSeek, advGammaSeek, advSharpSeek;
     private EditText maxLenEdit, netTimeoutEdit;
     private Switch autoContrastSw, allowLongSw;
     private boolean suppressAdvWatchers = false;
@@ -189,7 +191,7 @@ public class SettingsActivity extends Activity {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
         refreshPermissionUi();
         if (requestCode == REQ_BT_CONNECT && QlBluetooth.hasConnectPermission(this)) {
-            runMdnsAndRefreshStatus(false);
+            runMdnsAndRefreshStatus(true);
         }
     }
 
@@ -204,9 +206,10 @@ public class SettingsActivity extends Activity {
         }
         if (permStatusBtn != null) {
             int granted = UiHelper.countGrantedSetupItems(this);
-            permStatusBtn.setText(granted >= 2
-                    ? getString(R.string.btn_perm_all_ok, granted, 2)
-                    : getString(R.string.btn_perm_progress_fmt, granted, 2));
+            boolean svcOk = isServiceEnabled();
+            permStatusBtn.setText((svcOk && granted >= 3)
+                    ? getString(R.string.btn_perm_all_ok, granted, 3)
+                    : getString(R.string.btn_perm_progress_fmt, granted, 3));
         }
         if (permDialogRefreshHolder[0] != null) {
             permDialogRefreshHolder[0].run();
@@ -316,7 +319,15 @@ public class SettingsActivity extends Activity {
         statusCard.addView(UiHelper.kvRow(this, getString(R.string.kv_network), stNetwork));
         statusCard.addView(UiHelper.kvRow(this, getString(R.string.kv_ports), stPorts));
         statusCard.addView(UiHelper.kvRow(this, getString(R.string.kv_firmware), stFirmware));
-        statusCard.addView(UiHelper.kvRow(this, getString(R.string.kv_android_service), stServiceCheck));
+        stServiceRow = UiHelper.kvRow(this, getString(R.string.kv_android_service), stServiceCheck);
+        stServiceRow.setClickable(true);
+        stServiceRow.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                openAndroidPrintSettings();
+            }
+        });
+        statusCard.addView(stServiceRow);
 
         permStatusBtn = UiHelper.chipButton(this, getString(R.string.btn_setup_permissions),
                 new View.OnClickListener() {
@@ -353,7 +364,7 @@ public class SettingsActivity extends Activity {
         stActions.setPadding(0, UiHelper.dp(this, 10), 0, 0);
         statusCard.addView(stActions);
 
-        TextView btnQuickText = UiHelper.primaryButton(this, getString(R.string.btn_quick_text),
+        TextView btnQuickText = UiHelper.chipButton(this, getString(R.string.btn_quick_text),
                 new View.OnClickListener() {
                     @Override
                     public void onClick(View v) {
@@ -420,10 +431,13 @@ public class SettingsActivity extends Activity {
         TextView btnDiscover = UiHelper.chipButton(this, getString(R.string.btn_auto_discover), new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                if (android.os.Build.VERSION.SDK_INT >= 31 && !QlBluetooth.hasConnectPermission(SettingsActivity.this)
+                if (android.os.Build.VERSION.SDK_INT >= 31 && !QlBluetooth.hasAllPermissions(SettingsActivity.this)
                         && !prefs.getBoolean("asked_bt_perm", false)) {
                     prefs.edit().putBoolean("asked_bt_perm", true).apply();
-                    requestPermissions(new String[]{"android.permission.BLUETOOTH_CONNECT"}, REQ_BT_CONNECT);
+                    requestPermissions(new String[]{
+                            "android.permission.BLUETOOTH_CONNECT",
+                            "android.permission.BLUETOOTH_SCAN"
+                    }, REQ_BT_CONNECT);
                 }
                 runMdnsAndRefreshStatus(true);
             }
@@ -652,25 +666,25 @@ public class SettingsActivity extends Activity {
                 }));
 
         TextView[] darkOut = new TextView[1];
-        advancedContent.addView(UiHelper.stepperRow(this, getString(R.string.lbl_darkness_short),
-                PrinterStore.readThresholdPct(prefs) + "%",
-                new View.OnClickListener() {
+        android.widget.SeekBar[] darkSeekOut = new android.widget.SeekBar[1];
+        advancedContent.addView(UiHelper.sliderRow(this, getString(R.string.lbl_darkness_short),
+                10, 95, PrinterStore.readThresholdPct(prefs),
+                new UiHelper.SliderFormatter() {
                     @Override
-                    public void onClick(View v) {
-                        int nv = Math.max(10, PrinterStore.readThresholdPct(prefs) - 5);
-                        prefs.edit().putInt("threshold", nv).apply();
-                        advDarkVal.setText(nv + "%");
+                    public String format(int value) {
+                        return value + "%";
                     }
                 },
-                new View.OnClickListener() {
+                new UiHelper.OnSliderChangeListener() {
                     @Override
-                    public void onClick(View v) {
-                        int nv = Math.min(95, PrinterStore.readThresholdPct(prefs) + 5);
-                        prefs.edit().putInt("threshold", nv).apply();
-                        advDarkVal.setText(nv + "%");
+                    public void onChanged(int value, boolean fromUser, boolean isFinal) {
+                        if (!suppressAdvWatchers && fromUser) {
+                            prefs.edit().putInt("threshold", value).apply();
+                        }
                     }
-                }, darkOut));
+                }, darkOut, darkSeekOut));
         advDarkVal = darkOut[0];
+        advDarkSeek = darkSeekOut[0];
 
         LinearLayout contrastRow = UiHelper.switchRow(this, getString(R.string.sw_photo_contrast),
                 getString(R.string.sw_photo_contrast_sub),
@@ -687,46 +701,46 @@ public class SettingsActivity extends Activity {
         advancedContent.addView(contrastRow);
 
         TextView[] gammaOut = new TextView[1];
-        advancedContent.addView(UiHelper.stepperRow(this, getString(R.string.lbl_photo_gamma_short),
-                String.format(Locale.US, "%.2f", PrinterStore.readPhotoGammaX100(prefs) / 100.0),
-                new View.OnClickListener() {
+        android.widget.SeekBar[] gammaSeekOut = new android.widget.SeekBar[1];
+        advancedContent.addView(UiHelper.sliderRow(this, getString(R.string.lbl_photo_gamma_short),
+                55, 260, PrinterStore.readPhotoGammaX100(prefs),
+                new UiHelper.SliderFormatter() {
                     @Override
-                    public void onClick(View v) {
-                        int nv = Math.max(80, PrinterStore.readPhotoGammaX100(prefs) - 5);
-                        prefs.edit().putInt("photo_gamma_x100", nv).apply();
-                        advGammaVal.setText(String.format(Locale.US, "%.2f", nv / 100.0));
+                    public String format(int value) {
+                        return String.format(Locale.US, "%.2f", value / 100.0);
                     }
                 },
-                new View.OnClickListener() {
+                new UiHelper.OnSliderChangeListener() {
                     @Override
-                    public void onClick(View v) {
-                        int nv = Math.min(240, PrinterStore.readPhotoGammaX100(prefs) + 5);
-                        prefs.edit().putInt("photo_gamma_x100", nv).apply();
-                        advGammaVal.setText(String.format(Locale.US, "%.2f", nv / 100.0));
+                    public void onChanged(int value, boolean fromUser, boolean isFinal) {
+                        if (!suppressAdvWatchers && fromUser) {
+                            prefs.edit().putInt("photo_gamma_x100", value).apply();
+                        }
                     }
-                }, gammaOut));
+                }, gammaOut, gammaSeekOut));
         advGammaVal = gammaOut[0];
+        advGammaSeek = gammaSeekOut[0];
 
         TextView[] sharpOut = new TextView[1];
-        advancedContent.addView(UiHelper.stepperRow(this, getString(R.string.lbl_photo_sharpen),
-                PrinterStore.readPhotoSharpenPct(prefs) + "%",
-                new View.OnClickListener() {
+        android.widget.SeekBar[] sharpSeekOut = new android.widget.SeekBar[1];
+        advancedContent.addView(UiHelper.sliderRow(this, getString(R.string.lbl_photo_sharpen),
+                0, 100, PrinterStore.readPhotoSharpenPct(prefs),
+                new UiHelper.SliderFormatter() {
                     @Override
-                    public void onClick(View v) {
-                        int nv = Math.max(0, PrinterStore.readPhotoSharpenPct(prefs) - 5);
-                        prefs.edit().putInt("photo_sharpen_pct", nv).apply();
-                        advSharpVal.setText(nv + "%");
+                    public String format(int value) {
+                        return value + "%";
                     }
                 },
-                new View.OnClickListener() {
+                new UiHelper.OnSliderChangeListener() {
                     @Override
-                    public void onClick(View v) {
-                        int nv = Math.min(100, PrinterStore.readPhotoSharpenPct(prefs) + 5);
-                        prefs.edit().putInt("photo_sharpen_pct", nv).apply();
-                        advSharpVal.setText(nv + "%");
+                    public void onChanged(int value, boolean fromUser, boolean isFinal) {
+                        if (!suppressAdvWatchers && fromUser) {
+                            prefs.edit().putInt("photo_sharpen_pct", value).apply();
+                        }
                     }
-                }, sharpOut));
+                }, sharpOut, sharpSeekOut));
         advSharpVal = sharpOut[0];
+        advSharpSeek = sharpSeekOut[0];
 
         // Block 4: Connection & Diagnostics
         advancedContent.addView(UiHelper.divider(this));
@@ -914,7 +928,8 @@ public class SettingsActivity extends Activity {
             stNetwork.setText("\u2014");
             stPorts.setText("\u2014");
             stFirmware.setText("\u2014");
-            stServiceCheck.setText(getString(svcOn ? R.string.service_enabled_full : R.string.service_disabled_full));
+            if (stServiceRow != null) stServiceRow.setVisibility(svcOn ? View.GONE : View.VISIBLE);
+            stServiceCheck.setText(getString(R.string.service_disabled_full));
             reprintPanel.setVisibility(View.GONE);
             return;
         }
@@ -972,10 +987,24 @@ public class SettingsActivity extends Activity {
             stReasons.setTextColor(UiHelper.color(this, R.color.text_primary));
         }
 
-        // Network / Transport
-        stNetwork.setText(cur.endpointSummary() + (cur.hostname != null && !cur.hostname.isEmpty()
-                ? " (" + cur.hostname + ")"
-                : ""));
+        // Network / Transport (Wi-Fi IP + Bluetooth side-by-side when both exist)
+        StringBuilder netSb = new StringBuilder();
+        if (cur.hasWifi()) {
+            netSb.append(cur.ip.trim());
+            if (cur.hostname != null && !cur.hostname.isEmpty()) {
+                netSb.append(" (").append(cur.hostname).append(")");
+            }
+        }
+        if (cur.hasBluetooth()) {
+            if (netSb.length() > 0) netSb.append(" \u2022 ");
+            netSb.append("BT: ");
+            if (cur.btName != null && !cur.btName.isEmpty()) {
+                netSb.append(cur.btName).append(" [").append(cur.btAddress).append("]");
+            } else {
+                netSb.append(cur.btAddress);
+            }
+        }
+        stNetwork.setText(netSb.length() > 0 ? netSb.toString() : "\u2014");
 
         // Ports / Transport health
         if (lastPortHealth != null) {
@@ -989,17 +1018,13 @@ public class SettingsActivity extends Activity {
             stPorts.setText(getString(R.string.ports_probe_hint, cur.port));
         }
 
-        // Firmware & uptime
+        // Firmware
         String fw = (cur.firmware != null && !cur.firmware.isEmpty()) ? ("v" + cur.firmware) : "\u2014";
-        String up = cur.upTimeSec >= 0 ? BrotherRaster.DetectedMedia.formatUptime(cur.upTimeSec) : "";
-        stFirmware.setText(up.isEmpty() ? fw : (fw + " \u2022 " + getString(R.string.up_fmt, up)));
+        stFirmware.setText(fw);
 
-        // Android service + last checked timestamp
-        String checkedStr = cur.lastSeenMs > 0
-                ? " \u2022 " + getString(R.string.checked_time_fmt,
-                        DateFormat.getTimeFormat(this).format(new Date(cur.lastSeenMs)))
-                : "";
-        stServiceCheck.setText(getString(svcOn ? R.string.service_active : R.string.service_disabled) + checkedStr);
+        // Android service row: hidden completely when active, shown only when inactive
+        if (stServiceRow != null) stServiceRow.setVisibility(svcOn ? View.GONE : View.VISIBLE);
+        stServiceCheck.setText(getString(R.string.service_disabled_full));
 
         // Dedicated Last Printed Label Panel
         if (PrinterStore.hasLastJob(this)) {
@@ -1392,12 +1417,7 @@ public class SettingsActivity extends Activity {
     }
 
     private void openAndroidPrintSettings() {
-        try {
-            startActivity(new Intent(Settings.ACTION_PRINT_SETTINGS));
-        } catch (Exception e) {
-            Toast.makeText(this, getString(R.string.fb_settings_error, e.getMessage()),
-                    Toast.LENGTH_LONG).show();
-        }
+        UiHelper.openAndroidPrintSettings(this);
     }
 
     private void showPermissionsDialog() {
@@ -1635,11 +1655,17 @@ public class SettingsActivity extends Activity {
     private void syncAdvancedFields() {
         suppressAdvWatchers = true;
         try {
-            if (advDarkVal != null) advDarkVal.setText(PrinterStore.readThresholdPct(prefs) + "%");
+            int curDark = PrinterStore.readThresholdPct(prefs);
+            if (advDarkVal != null) advDarkVal.setText(curDark + "%");
+            if (advDarkSeek != null) advDarkSeek.setProgress(Math.max(0, Math.min(85, curDark - 10)));
+            int curGamma = PrinterStore.readPhotoGammaX100(prefs);
             if (advGammaVal != null) {
-                advGammaVal.setText(String.format(Locale.US, "%.2f", PrinterStore.readPhotoGammaX100(prefs) / 100.0));
+                advGammaVal.setText(String.format(Locale.US, "%.2f", curGamma / 100.0));
             }
-            if (advSharpVal != null) advSharpVal.setText(PrinterStore.readPhotoSharpenPct(prefs) + "%");
+            if (advGammaSeek != null) advGammaSeek.setProgress(Math.max(0, Math.min(205, curGamma - 55)));
+            int curSharp = PrinterStore.readPhotoSharpenPct(prefs);
+            if (advSharpVal != null) advSharpVal.setText(curSharp + "%");
+            if (advSharpSeek != null) advSharpSeek.setProgress(Math.max(0, Math.min(100, curSharp)));
             if (autoContrastSw != null) autoContrastSw.setChecked(PrinterStore.readPhotoAutoContrast(prefs));
             if (advCropVal != null) advCropVal.setText(PrinterStore.readCropMarginMm(prefs) + " mm");
             if (advPollVal != null) advPollVal.setText(PrinterStore.readPollIntervalSec(prefs) + " s");

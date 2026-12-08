@@ -350,6 +350,12 @@
     <string name="perm_notif_desc">Zeigt ein 1-Tipp-Banner für Vorschau / Drucken, falls „Über anderen Apps“ deaktiviert ist.</string>
     <string name="btn_perm_allow_notif">Benachrichtig. erlauben</string>
     <string name="perm_notif_rationale">Erlauben Sie Benachrichtigungen, damit QL-Printer beim Drucken aus anderen Apps ein Vorschau-Banner zeigen kann.</string>
+    <string name="perm_print_title">Android-Druckdienst</string>
+    <string name="perm_print_desc">Aktiviere \"QL-Printer\", damit Brother-QL-Drucker im Druckdialog von Chrome, Gmail, PDF-Readern und anderen Apps erscheinen.</string>
+    <string name="perm_bt_title">3. Bluetooth (Geräte in der Nähe)</string>
+    <string name="perm_bt_desc">Findet und druckt per Bluetooth auf QL-820NWB / QL-1110NWB (Bluetooth-Taste am Drucker drücken, bis die blaue LED leuchtet).</string>
+    <string name="btn_perm_allow_bt">Bluetooth erlauben</string>
+    <string name="btn_perm_bt_settings">Bluetooth-Einstellungen</string>
     <string name="btn_continue">Weiter</string>
     <string name="btn_done">Fertig</string>
     <string name="btn_setup_permissions">Berechtigungen</string>

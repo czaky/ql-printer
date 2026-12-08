@@ -206,7 +206,7 @@ public class SharePrintActivity extends Activity {
             optCutMode = Math.max(0, Math.min(2, savedInstanceState.getInt("opt_cut_mode", optCutMode)));
             optFitMode = Math.max(0, Math.min(3, savedInstanceState.getInt("opt_fit_mode", optFitMode)));
             optThresholdPct = Math.max(10, Math.min(95, savedInstanceState.getInt("opt_threshold", optThresholdPct)));
-            optGammaX100 = Math.max(80, Math.min(240, savedInstanceState.getInt("opt_gamma", optGammaX100)));
+            optGammaX100 = Math.max(55, Math.min(260, savedInstanceState.getInt("opt_gamma", optGammaX100)));
             optAutoCrop = savedInstanceState.getBoolean("opt_auto_crop", optAutoCrop);
             optAutoLength = savedInstanceState.getBoolean("opt_auto_length", optAutoLength);
             optSplitMulti = savedInstanceState.getBoolean("opt_split_multi", optSplitMulti);
@@ -1006,55 +1006,43 @@ public class SharePrintActivity extends Activity {
         }
 
         TextView[] darkOut = new TextView[1];
-        optCard.addView(UiHelper.stepperRow(this, getString(R.string.lbl_darkness_short),
-                optThresholdPct + "%",
-                new View.OnClickListener() {
+        optCard.addView(UiHelper.sliderRow(this, getString(R.string.lbl_darkness_short),
+                10, 95, optThresholdPct,
+                new UiHelper.SliderFormatter() {
                     @Override
-                    public void onClick(View v) {
-                        if (optThresholdPct > 10) {
-                            optThresholdPct = Math.max(10, optThresholdPct - 5);
-                            darknessValText.setText(optThresholdPct + "%");
-                            rebuildPreviewAsync();
-                        }
+                    public String format(int value) {
+                        return value + "%";
                     }
                 },
-                new View.OnClickListener() {
+                new UiHelper.OnSliderChangeListener() {
                     @Override
-                    public void onClick(View v) {
-                        if (optThresholdPct < 95) {
-                            optThresholdPct = Math.min(95, optThresholdPct + 5);
-                            darknessValText.setText(optThresholdPct + "%");
-                            rebuildPreviewAsync();
-                        }
+                    public void onChanged(int value, boolean fromUser, boolean isFinal) {
+                        if (!fromUser) return;
+                        optThresholdPct = value;
+                        scheduleSliderPreview(isFinal);
                     }
-                }, darkOut));
+                }, darkOut, null));
         darknessValText = darkOut[0];
 
         gammaBox = new LinearLayout(this);
         gammaBox.setOrientation(LinearLayout.VERTICAL);
         TextView[] gammaOut = new TextView[1];
-        gammaBox.addView(UiHelper.stepperRow(this, getString(R.string.lbl_photo_gamma_short),
-                String.format(Locale.US, "%.2f", optGammaX100 / 100.0),
-                new View.OnClickListener() {
+        gammaBox.addView(UiHelper.sliderRow(this, getString(R.string.lbl_photo_gamma_short),
+                55, 260, optGammaX100,
+                new UiHelper.SliderFormatter() {
                     @Override
-                    public void onClick(View v) {
-                        if (optGammaX100 > 80) {
-                            optGammaX100 = Math.max(80, optGammaX100 - 5);
-                            gammaValText.setText(String.format(Locale.US, "%.2f", optGammaX100 / 100.0));
-                            rebuildPreviewAsync();
-                        }
+                    public String format(int value) {
+                        return String.format(Locale.US, "%.2f", value / 100.0);
                     }
                 },
-                new View.OnClickListener() {
+                new UiHelper.OnSliderChangeListener() {
                     @Override
-                    public void onClick(View v) {
-                        if (optGammaX100 < 240) {
-                            optGammaX100 = Math.min(240, optGammaX100 + 5);
-                            gammaValText.setText(String.format(Locale.US, "%.2f", optGammaX100 / 100.0));
-                            rebuildPreviewAsync();
-                        }
+                    public void onChanged(int value, boolean fromUser, boolean isFinal) {
+                        if (!fromUser) return;
+                        optGammaX100 = value;
+                        scheduleSliderPreview(isFinal);
                     }
-                }, gammaOut));
+                }, gammaOut, null));
         gammaValText = gammaOut[0];
         optCard.addView(gammaBox);
         updateGammaVisibility();
@@ -1170,6 +1158,24 @@ public class SharePrintActivity extends Activity {
             renderTextAndPreview();
         }
     };
+
+    private final Runnable debouncedSliderPreview = new Runnable() {
+        @Override
+        public void run() {
+            if (UiHelper.isActivityAlive(SharePrintActivity.this)) {
+                rebuildPreviewAsync();
+            }
+        }
+    };
+
+    private void scheduleSliderPreview(boolean isFinal) {
+        uiHandler.removeCallbacks(debouncedSliderPreview);
+        if (isFinal) {
+            rebuildPreviewAsync();
+        } else {
+            uiHandler.postDelayed(debouncedSliderPreview, 65L);
+        }
+    }
 
     private void updateFitVisibility() {
         if (fitBox != null) {

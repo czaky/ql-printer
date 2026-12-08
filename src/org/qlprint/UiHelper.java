@@ -432,6 +432,90 @@ public final class UiHelper {
         return row;
     }
 
+    /** Formatter turning an integer slider value into its live display string (e.g. "70%", "1.55"). */
+    public interface SliderFormatter {
+        String format(int value);
+    }
+
+    /** Callback for continuous slider drag & release events. */
+    public interface OnSliderChangeListener {
+        void onChanged(int value, boolean fromUser, boolean isFinal);
+    }
+
+    /** Builds a labeled continuous SeekBar slider row with live right-aligned value readout. */
+    public static LinearLayout sliderRow(Context c, String label,
+                                         final int minVal, final int maxVal, int initialVal,
+                                         final SliderFormatter formatter,
+                                         final OnSliderChangeListener listener,
+                                         TextView[] outValueView,
+                                         android.widget.SeekBar[] outSeekBar) {
+        final int span = Math.max(1, maxVal - minVal);
+        int clamped = Math.max(minVal, Math.min(maxVal, initialVal));
+
+        LinearLayout container = new LinearLayout(c);
+        container.setOrientation(LinearLayout.VERTICAL);
+        container.setPadding(0, dp(c, 6), 0, dp(c, 4));
+
+        LinearLayout hdr = new LinearLayout(c);
+        hdr.setOrientation(LinearLayout.HORIZONTAL);
+        hdr.setGravity(Gravity.CENTER_VERTICAL);
+
+        TextView lbl = bodyText(c, label, true);
+        LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        llp.rightMargin = dp(c, 8);
+        hdr.addView(lbl, llp);
+
+        final TextView val = new TextView(c);
+        val.setText(formatter != null ? formatter.format(clamped) : String.valueOf(clamped));
+        val.setTextSize(13);
+        val.setTypeface(null, Typeface.BOLD);
+        val.setTextColor(color(c, R.color.text_primary));
+        val.setGravity(Gravity.END);
+        val.setMinWidth(dp(c, 48));
+        hdr.addView(val);
+        container.addView(hdr);
+
+        android.widget.SeekBar bar = new android.widget.SeekBar(c);
+        bar.setMax(span);
+        bar.setProgress(clamped - minVal);
+        bar.setContentDescription(label);
+        bar.setPadding(dp(c, 6), dp(c, 4), dp(c, 6), dp(c, 2));
+        if (Build.VERSION.SDK_INT >= 21) {
+            android.content.res.ColorStateList accentTint =
+                    android.content.res.ColorStateList.valueOf(color(c, R.color.accent));
+            bar.setProgressTintList(accentTint);
+            bar.setThumbTintList(accentTint);
+        }
+        bar.setOnSeekBarChangeListener(new android.widget.SeekBar.OnSeekBarChangeListener() {
+            @Override
+            public void onProgressChanged(android.widget.SeekBar seekBar, int progress, boolean fromUser) {
+                int v = minVal + progress;
+                val.setText(formatter != null ? formatter.format(v) : String.valueOf(v));
+                if (listener != null) listener.onChanged(v, fromUser, false);
+            }
+
+            @Override
+            public void onStartTrackingTouch(android.widget.SeekBar seekBar) {
+            }
+
+            @Override
+            public void onStopTrackingTouch(android.widget.SeekBar seekBar) {
+                int v = minVal + seekBar.getProgress();
+                val.setText(formatter != null ? formatter.format(v) : String.valueOf(v));
+                if (listener != null) listener.onChanged(v, true, true);
+            }
+        });
+        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        blp.topMargin = dp(c, 2);
+        container.addView(bar, blp);
+
+        if (outValueView != null && outValueView.length > 0) outValueView[0] = val;
+        if (outSeekBar != null && outSeekBar.length > 0) outSeekBar[0] = bar;
+        return container;
+    }
+
     public static TextView chipButton(Context c, String text, View.OnClickListener onClick) {
         TextView t = new TextView(c);
         t.setText(text);
@@ -912,12 +996,64 @@ public final class UiHelper {
         }
     }
 
-    /** Dynamically counts how many of the 2 optional app permissions (Overlay, Notifications) are granted. */
+    /** Opens Android Print Services settings so the user can enable QL-Printer. */
+    public static void openAndroidPrintSettings(Context c) {
+        if (c == null) return;
+        try {
+            c.startActivity(new Intent(Settings.ACTION_PRINT_SETTINGS));
+        } catch (Throwable t) {
+            try {
+                android.widget.Toast.makeText(c,
+                        c.getString(R.string.fb_settings_error, t.getMessage()),
+                        android.widget.Toast.LENGTH_LONG).show();
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    /** Opens Android Bluetooth settings so the user can toggle Bluetooth or pair a printer. */
+    public static void openBluetoothSettings(Context c) {
+        if (c == null) return;
+        try {
+            c.startActivity(new Intent(Settings.ACTION_BLUETOOTH_SETTINGS));
+        } catch (Throwable ignored) {
+            if (c instanceof Activity) openAppInfoSettings((Activity) c);
+        }
+    }
+
+    /** Requests Nearby Devices (Bluetooth) runtime permissions on Android 12+, or opens Bluetooth settings. */
+    public static void requestBluetoothPermissions(Activity act) {
+        if (act == null) return;
+        if (Build.VERSION.SDK_INT >= 31 && !QlBluetooth.hasAllPermissions(act)) {
+            SharedPreferences p = act.getSharedPreferences("ql", Context.MODE_PRIVATE);
+            boolean askedBefore = p.getBoolean("asked_bt_perm", false);
+            boolean canAsk = !askedBefore
+                    || act.shouldShowRequestPermissionRationale("android.permission.BLUETOOTH_CONNECT")
+                    || act.shouldShowRequestPermissionRationale("android.permission.BLUETOOTH_SCAN");
+            if (canAsk) {
+                p.edit().putBoolean("asked_bt_perm", true).apply();
+                try {
+                    act.requestPermissions(new String[]{
+                            "android.permission.BLUETOOTH_CONNECT",
+                            "android.permission.BLUETOOTH_SCAN"
+                    }, 202);
+                    return;
+                } catch (Throwable ignored) {
+                }
+            }
+            openAppPermissionsSettings(act);
+            return;
+        }
+        openBluetoothSettings(act);
+    }
+
+    /** Dynamically counts how many of the 3 app permissions (Overlay, Notifications, Bluetooth) are granted. */
     public static int countGrantedSetupItems(Context c) {
         if (c == null) return 0;
         int n = 0;
         if (QlPrintService.canOverlayPopup(c)) n++;
         if (QlPrintService.canPostNotifications(c)) n++;
+        if (QlBluetooth.hasAllPermissions(c)) n++;
         return n;
     }
 
@@ -996,6 +1132,27 @@ public final class UiHelper {
         sumLp.bottomMargin = dp(act, 10);
         root.addView(summaryPill, sumLp);
 
+        // ---- 0. Android Print Service (ONLY shown when inactive; hidden completely when active) ----
+        final LinearLayout pService = subPanel(act);
+        TextView tSvc = bodyText(act, act.getString(R.string.perm_print_title), false);
+        tSvc.setTypeface(null, Typeface.BOLD);
+        final TextView pillSvc = pill(act, "", R.drawable.bg_pill_warn, R.color.status_warn_fg);
+        pService.addView(headerWithAction(act, tSvc, pillSvc));
+        TextView dSvc = bodyText(act, act.getString(R.string.perm_print_desc), true);
+        dSvc.setTextSize(12);
+        dSvc.setPadding(0, dp(act, 4), 0, dp(act, 8));
+        pService.addView(dSvc);
+        TextView btnSvc = chipButton(act, act.getString(R.string.btn_open_print_settings),
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        openAndroidPrintSettings(act);
+                    }
+                });
+        pService.addView(btnSvc, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        root.addView(pService);
+
         // ---- 1. Display Over Other Apps (+ 2-Step Visual Mini-Screen Walkthrough) ----
         LinearLayout p2 = subPanel(act);
         TextView t2 = bodyText(act, act.getString(R.string.perm_overlay_title), false);
@@ -1040,7 +1197,7 @@ public final class UiHelper {
         g2Lp.bottomMargin = dp(act, 8);
         p2.addView(guideOverlay, g2Lp);
 
-        final TextView btnOverlay = primaryButton(act, act.getString(R.string.btn_perm_step2_overlay),
+        final TextView btnOverlay = chipButton(act, act.getString(R.string.btn_perm_step2_overlay),
                 new View.OnClickListener() {
                     @Override
                     public void onClick(View v) {
@@ -1072,21 +1229,53 @@ public final class UiHelper {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         root.addView(p3);
 
+        // ---- 3. Bluetooth (Nearby Devices) ----
+        LinearLayout pBt = subPanel(act);
+        TextView tBt = bodyText(act, act.getString(R.string.perm_bt_title), false);
+        tBt.setTypeface(null, Typeface.BOLD);
+        final TextView pillBt = pill(act, "", R.drawable.bg_pill_info, R.color.status_info_fg);
+        pBt.addView(headerWithAction(act, tBt, pillBt));
+        TextView dBt = bodyText(act, act.getString(R.string.perm_bt_desc), true);
+        dBt.setTextSize(12);
+        dBt.setPadding(0, dp(act, 4), 0, dp(act, 8));
+        pBt.addView(dBt);
+        final TextView btnBt = chipButton(act, act.getString(R.string.btn_perm_allow_bt),
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        requestBluetoothPermissions(act);
+                    }
+                });
+        pBt.addView(btnBt, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        root.addView(pBt);
+
         sv.addView(root);
 
         final Runnable refreshDialog = new Runnable() {
             @Override
             public void run() {
+                boolean svcOk = QlPrintService.isServiceEnabled(act);
                 boolean ovlOk = QlPrintService.canOverlayPopup(act);
                 boolean ntfOk = QlPrintService.canPostNotifications(act);
-                int count = (ovlOk ? 1 : 0) + (ntfOk ? 1 : 0);
+                boolean btOk = QlBluetooth.hasAllPermissions(act);
+                int count = (ovlOk ? 1 : 0) + (ntfOk ? 1 : 0) + (btOk ? 1 : 0);
 
-                summaryPill.setText(act.getString(R.string.perm_summary_fmt, count, 2));
-                summaryPill.setBackgroundResource(count == 2 ? R.drawable.bg_pill_ok : R.drawable.bg_pill_info);
-                summaryPill.setTextColor(color(act, count == 2 ? R.color.status_ok_fg : R.color.status_info_fg));
+                pService.setVisibility(svcOk ? View.GONE : View.VISIBLE);
+                applyPermPill(act, pillSvc, svcOk, true);
+
+                summaryPill.setText(act.getString(R.string.perm_summary_fmt, count, 3));
+                boolean allGood = svcOk && count == 3;
+                summaryPill.setBackgroundResource(allGood ? R.drawable.bg_pill_ok
+                        : (!svcOk ? R.drawable.bg_pill_warn : R.drawable.bg_pill_info));
+                summaryPill.setTextColor(color(act, allGood ? R.color.status_ok_fg
+                        : (!svcOk ? R.color.status_warn_fg : R.color.status_info_fg)));
 
                 applyPermPill(act, pill2, ovlOk, false);
                 applyPermPill(act, pill3, ntfOk, false);
+                applyPermPill(act, pillBt, btOk, false);
+                btnBt.setText(act.getString(btOk
+                        ? R.string.btn_perm_bt_settings : R.string.btn_perm_allow_bt));
 
                 boolean showStep1 = Build.VERSION.SDK_INT >= 33 && !ovlOk;
                 guideAllPerms.setVisibility(showStep1 ? View.VISIBLE : View.GONE);

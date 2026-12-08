@@ -781,7 +781,7 @@ public class QlPrintService extends PrintService {
                     ? Math.max(10, Math.min(95, job.getAdvancedIntOption(OPT_THRESHOLD)))
                     : PrinterStore.readThresholdPct(p);
             int gammaX100 = job.hasAdvancedOption(OPT_GAMMA_X100)
-                    ? Math.max(80, Math.min(240, job.getAdvancedIntOption(OPT_GAMMA_X100)))
+                    ? Math.max(55, Math.min(260, job.getAdvancedIntOption(OPT_GAMMA_X100)))
                     : PrinterStore.readPhotoGammaX100(p);
             int cropMode = job.hasAdvancedOption(OPT_CROP_MODE)
                     ? Math.max(0, Math.min(2, job.getAdvancedIntOption(OPT_CROP_MODE)))

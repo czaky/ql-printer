@@ -111,7 +111,7 @@ public class PrintOptionsActivity extends Activity {
                         incomingJob.getAdvancedIntOption(QlPrintService.OPT_THRESHOLD)));
             }
             if (incomingJob.hasAdvancedOption(QlPrintService.OPT_GAMMA_X100)) {
-                optGammaX100 = Math.max(80, Math.min(240,
+                optGammaX100 = Math.max(55, Math.min(260,
                         incomingJob.getAdvancedIntOption(QlPrintService.OPT_GAMMA_X100)));
             }
         }
@@ -260,51 +260,39 @@ public class PrintOptionsActivity extends Activity {
                 getResources().getStringArray(R.array.crop_modes), cropMode);
 
         TextView[] darkOut = new TextView[1];
-        optCard.addView(UiHelper.stepperRow(this, getString(R.string.lbl_darkness_short),
-                optThresholdPct + "%",
-                new View.OnClickListener() {
+        optCard.addView(UiHelper.sliderRow(this, getString(R.string.lbl_darkness_short),
+                10, 95, optThresholdPct,
+                new UiHelper.SliderFormatter() {
                     @Override
-                    public void onClick(View v) {
-                        if (optThresholdPct > 10) {
-                            optThresholdPct = Math.max(10, optThresholdPct - 5);
-                            darknessValText.setText(optThresholdPct + "%");
-                        }
+                    public String format(int value) {
+                        return value + "%";
                     }
                 },
-                new View.OnClickListener() {
+                new UiHelper.OnSliderChangeListener() {
                     @Override
-                    public void onClick(View v) {
-                        if (optThresholdPct < 95) {
-                            optThresholdPct = Math.min(95, optThresholdPct + 5);
-                            darknessValText.setText(optThresholdPct + "%");
-                        }
+                    public void onChanged(int value, boolean fromUser, boolean isFinal) {
+                        if (fromUser) optThresholdPct = value;
                     }
-                }, darkOut));
+                }, darkOut, null));
         darknessValText = darkOut[0];
 
         gammaBox = new LinearLayout(this);
         gammaBox.setOrientation(LinearLayout.VERTICAL);
         TextView[] gammaOut = new TextView[1];
-        gammaBox.addView(UiHelper.stepperRow(this, getString(R.string.lbl_photo_gamma_short),
-                String.format(Locale.US, "%.2f", optGammaX100 / 100.0),
-                new View.OnClickListener() {
+        gammaBox.addView(UiHelper.sliderRow(this, getString(R.string.lbl_photo_gamma_short),
+                55, 260, optGammaX100,
+                new UiHelper.SliderFormatter() {
                     @Override
-                    public void onClick(View v) {
-                        if (optGammaX100 > 80) {
-                            optGammaX100 = Math.max(80, optGammaX100 - 5);
-                            gammaValText.setText(String.format(Locale.US, "%.2f", optGammaX100 / 100.0));
-                        }
+                    public String format(int value) {
+                        return String.format(Locale.US, "%.2f", value / 100.0);
                     }
                 },
-                new View.OnClickListener() {
+                new UiHelper.OnSliderChangeListener() {
                     @Override
-                    public void onClick(View v) {
-                        if (optGammaX100 < 240) {
-                            optGammaX100 = Math.min(240, optGammaX100 + 5);
-                            gammaValText.setText(String.format(Locale.US, "%.2f", optGammaX100 / 100.0));
-                        }
+                    public void onChanged(int value, boolean fromUser, boolean isFinal) {
+                        if (fromUser) optGammaX100 = value;
                     }
-                }, gammaOut));
+                }, gammaOut, null));
         gammaValText = gammaOut[0];
         gammaBox.setVisibility(halftoneMode == BrotherRaster.HALFTONE_SHARP ? View.GONE : View.VISIBLE);
         optCard.addView(gammaBox);

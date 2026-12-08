@@ -637,14 +637,38 @@ final class QlHalftone {
             }
         }
 
-        // Step 2 & 3: configurable micro-contrast + thermal dot-gain gamma LUT + gentle user darkness offset
-        // Default threshold=70% -> thresholdByte=76 -> darknessBias=0
-        int darknessBias = (thresholdByte - 76) / 4;
-        if (darknessBias < -16) darknessBias = -16;
-        else if (darknessBias > 16) darknessBias = 16;
-
+        // Step 2 & 3: configurable micro-contrast + combined thermal dot-gain gamma & continuous darkness LUT
+        // Default threshold=70% -> thresholdByte=76 -> delta=0 (neutral, bit-identical to default gamma LUT)
+        int delta = thresholdByte - 76;
         int sharpPct = cfg.sharpenPct;
         int[] lut = cfg.gammaLut;
+        int[] toneLut = new int[256];
+        if (delta == 0) {
+            System.arraycopy(lut, 0, toneLut, 0, 256);
+        } else if (delta > 0) {
+            // Lighter (percent < 70%, delta up to +153 at 10%): smooth continuous highlight-safe lift
+            double lightFrac = 0.78 * Math.pow(Math.min(1.0, delta / 153.0), 1.35);
+            for (int i = 0; i < 256; i++) {
+                int m = lut[i];
+                if (m > 0 && m < 255) {
+                    m = Math.min(254, m + (int) Math.round((255 - m) * lightFrac));
+                }
+                toneLut[i] = m;
+            }
+        } else {
+            // Darker (percent > 70%, -delta up to 64 at 95%): rich midtone/shadow darkening, pure paper white stays clean
+            double darkFrac = Math.min(0.75, ((-delta) / 64.0) * 0.72);
+            for (int i = 0; i < 256; i++) {
+                int m = lut[i];
+                if (m > 0 && m < 252) {
+                    m = Math.max(1, (int) Math.round(m * (1.0 - darkFrac)));
+                } else if (m >= 252 && m < 255) {
+                    m = Math.max(1, m - (int) Math.round((255 - m) * 6.0 * darkFrac));
+                }
+                toneLut[i] = m;
+            }
+        }
+
         for (int y = 0; y < h; y++) {
             int rowOff = y * w;
             int tyRow = (y >> 4) * tw;
@@ -665,13 +689,7 @@ final class QlHalftone {
                         else if (v > 255) v = 255;
                     }
                 }
-                int mapped = lut[v];
-                if (mapped > 0 && mapped < 255 && darknessBias != 0) {
-                    mapped += darknessBias;
-                    if (mapped < 1) mapped = 1;
-                    else if (mapped > 254) mapped = 254;
-                }
-                work[rowOff + x] = mapped;
+                work[rowOff + x] = toneLut[v];
             }
         }
     }
@@ -850,6 +868,13 @@ final class QlHalftone {
         }
         int[] work = autoLevelPaper(lum, w, h);
         if (detected == HALFTONE_SHARP) {
+            if (tuning != null && Math.abs(tuning.gamma - HalftoneTuning.DEFAULT_GAMMA) > 0.01) {
+                int[] glut = tuning.gammaLut;
+                for (int i = 0, n = w * h; i < n; i++) {
+                    int v = work[i];
+                    if (v > 0 && v < 255) work[i] = glut[v];
+                }
+            }
             return packLuminance(work, w, h, thresholdByte, false);
         }
         int tw = (w + 15) >> 4;

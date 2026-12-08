@@ -1791,6 +1791,7 @@ public final class Rasterizer {
                         pr.data, devicePx, printablePx, rightMargin, pr.rows);
         int rows = pr.rows;
         Bitmap full = Bitmap.createBitmap(pixels, printablePx, rows, Bitmap.Config.ARGB_8888);
+        full.setHasMipMap(true);
         int maxDim = 2400;
         if (rows <= maxDim && printablePx <= maxDim) {
             return full;
@@ -1799,7 +1800,10 @@ public final class Rasterizer {
         int sw = Math.max(1, Math.round(printablePx * scale));
         int sh = Math.max(1, Math.round(rows * scale));
         Bitmap scaled = Bitmap.createScaledBitmap(full, sw, sh, true);
-        if (scaled != full) full.recycle();
+        if (scaled != full) {
+            scaled.setHasMipMap(true);
+            full.recycle();
+        }
         return scaled;
     }
 
