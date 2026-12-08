@@ -118,10 +118,6 @@ public class PermissionGuideView extends View {
         }
     }
 
-    public void setState(boolean showRestrictedStep, boolean overlayGranted) {
-        setState(overlayGranted);
-    }
-
     @Override
     protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
         int w = MeasureSpec.getSize(widthMeasureSpec);
@@ -227,9 +223,9 @@ public class PermissionGuideView extends View {
             Paint.FontMetrics fmSub = textSecondaryPaint.getFontMetrics();
             float r1Cy = (cardT + midY) / 2f;
             float r2Cy = (midY + cardB) / 2f;
-            canvas.drawText("Network", cardL + UiHelper.dp(c, 12),
+            canvas.drawText(c.getString(R.string.guide_row_network), cardL + UiHelper.dp(c, 12),
                     r1Cy - (fmSub.ascent + fmSub.descent) / 2f, textSecondaryPaint);
-            canvas.drawText("Notifications", cardL + UiHelper.dp(c, 12),
+            canvas.drawText(c.getString(R.string.guide_row_notifications), cardL + UiHelper.dp(c, 12),
                     r2Cy - (fmSub.ascent + fmSub.descent) / 2f, textSecondaryPaint);
         }
 

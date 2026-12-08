@@ -20,7 +20,6 @@
     <string name="pill_scanning">SZUKAM</string>
     <string name="pill_not_found">BRAK</string>
     <string name="pill_offline">OFFLINE</string>
-    <string name="pill_attention">UWAGA</string>
     <string name="pill_printing">DRUKUJE</string>
     <string name="pill_ready">GOTOWA</string>
     <string name="pill_cover">POKRYWA</string>
@@ -74,12 +73,8 @@
     <string name="paused_jobs">Pauza</string>
     <string name="no_active_errors">OK</string>
     <string name="ports_probe_hint">:%1$d (Odśwież)</string>
-    <string name="up_fmt">Czas %1$s</string>
     <string name="service_enabled_full">✔ Włączona</string>
     <string name="service_disabled_full">✖ Wyłączona</string>
-    <string name="service_active">✔ Aktywna</string>
-    <string name="service_disabled">✖ Wyłącz.</string>
-    <string name="checked_time_fmt">%1$s</string>
 
     <!-- Błędy sprzętowe i wskazówki -->
     <string name="err_cover_open">Pokrywa otwarta</string>
@@ -182,8 +177,6 @@
 
     <!-- Zaawansowane i diagnostyka -->
     <string name="advanced_section">Zaawans.</string>
-    <string name="lbl_threshold">Czerń</string>
-    <string name="lbl_photo_gamma">Gamma foto</string>
     <string name="lbl_photo_sharpen">Ostrość foto</string>
     <string name="sw_photo_contrast">Auto-kontrast (foto)</string>
     <string name="sw_photo_contrast_sub">Pełny zakres tonalny</string>
@@ -233,7 +226,6 @@
     <string name="lbl_copies">Kopie</string>
     <string name="btn_print_label">Drukuj</string>
     <string name="btn_printing">Drukowanie…</string>
-    <string name="no_printer_badge">▲ Brak drukarki</string>
     <string name="still_searching">Szukam drukarki…</string>
     <string name="nothing_to_print">Brak danych.</string>
     <string name="loading_webpage">Wczytuję %1$s…</string>
@@ -241,11 +233,9 @@
     <string name="region_mixed">Tekst ostry + Foto</string>
     <string name="region_photo">Foto (raster)</string>
     <string name="region_sharp">Ostry cz.-b.</string>
-    <string name="preview_split_fmt">%1$d etyk. (#1) • </string>
     <string name="preview_img_of_fmt">1/%1$d obr. • </string>
     <string name="preview_page_of_fmt">1/%1$d str. • </string>
     <string name="preview_error">Błąd: %1$s</string>
-    <string name="warn_shrink_fmt">Skala %1$d%% na %2$s — małe kody mogą być trudne do odczytu</string>
     <string name="sent_to_printer">Wysłano do %1$s</string>
     <string name="print_failed">Błąd: %1$s</string>
 
@@ -264,7 +254,6 @@
 
     <!-- Postęp usługi druku -->
     <string name="svc_checking_sensors">Sprawdzam drukarkę…</string>
-    <string name="svc_reconnecting">Łączenie…</string>
     <string name="svc_rendering_page">Str. %1$d/%2$d…</string>
     <string name="svc_sending_to">Wysyłanie do %1$s…</string>
 
@@ -328,8 +317,6 @@
     <string name="sw_preview_print">Podgląd przed drukiem</string>
     <string name="sw_preview_print_sub">Pokaż kadr i opcje po kliknięciu Drukuj</string>
     <string name="share_sub_print_svc">Podgląd druku Android</string>
-    <string name="btn_allow_popup">Włącz powiadomienie podglądu</string>
-    <string name="banner_popup_perm">Zezwól na powiadomienia, aby po kliknięciu Drukuj pokazać baner podglądu — inaczej druk ruszy od razu.</string>
     <string name="notif_preview_title">Etykieta gotowa do podglądu</string>
     <string name="notif_preview_body">Dotknij: kadr, Cała strona lub QR</string>
 
@@ -349,22 +336,15 @@
     <string name="perm_notif_title">3. Powiadomienia podglądu</string>
     <string name="perm_notif_desc">Pokazuje baner Podgląd / Drukuj, gdy wyświetlanie nad innymi aplikacjami jest wyłączone.</string>
     <string name="btn_perm_allow_notif">Zezwól na powiadomienia</string>
-    <string name="perm_notif_rationale">Zezwól na powiadomienia, aby QL-Printer mógł wyświetlać baner podglądu przy drukowaniu z innych aplikacji.</string>
     <string name="perm_print_title">1. Usługa drukowania Android</string>
     <string name="perm_print_desc">Włącz \"QL-Printer\", aby drukarki Brother QL były widoczne w menu Drukuj w Chrome, Gmailu, PDF i innych aplikacjach.</string>
     <string name="perm_bt_title">4. Urządzenia w pobliżu (Bluetooth)</string>
     <string name="perm_bt_desc">Wykrywa i drukuje przez Bluetooth na QL-820NWB / QL-1110NWB (włącz przycisk Bluetooth na drukarce, aby świeciła niebieska dioda).</string>
     <string name="btn_perm_allow_bt">Zezwól na urządzenia w pobliżu</string>
     <string name="btn_perm_bt_settings">Ustawienia Bluetooth</string>
-    <string name="btn_continue">Kontynuuj</string>
-    <string name="btn_done">Gotowe</string>
     <string name="btn_setup_permissions">Uprawnienia</string>
-    <string name="btn_setup_overlay">Włącz natychmiastowy podgląd</string>
-    <string name="btn_permissions_short">Uprawnienia</string>
     <string name="btn_perm_progress_fmt">⚙ Uprawnienia (%1$d/%2$d)</string>
     <string name="btn_perm_all_ok">✔ Uprawnienia (%1$d/%2$d)</string>
-    <string name="banner_overlay_active">✔ Natychmiastowy podgląd aktywny</string>
-    <string name="banner_overlay_recommended">Baner aktywny. Włącz „Wyświetlanie nad innymi aplikacjami”, aby otwierać podgląd od razu.</string>
     <string name="guide_card1_hdr">Uprawnienia aplikacji</string>
     <string name="guide_card1_menu">Wszystkie uprawn.</string>
     <string name="guide_card2_hdr">Wyświetlanie nad aplik.</string>
@@ -382,4 +362,7 @@
     <string name="btn_clipboard_qr">Schowek → QR</string>
     <string name="shortcut_clip_qr">Schowek → QR</string>
     <string name="shortcut_quick_text">Szybki tekst</string>
+    <string name="a11y_back">Wstecz</string>
+    <string name="guide_row_network">Sieć</string>
+    <string name="guide_row_notifications">Powiadomienia</string>
 </resources>

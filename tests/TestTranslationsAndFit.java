@@ -154,7 +154,7 @@ public class TestTranslationsAndFit {
             String rp = loc.strings.get("btn_reprint_last");
             int rpLen = rp.codePointCount(0, rp.length());
             String[] pills = {"pill_checking", "pill_scanning", "pill_not_found", "pill_offline",
-                    "pill_attention", "pill_printing", "pill_ready", "pill_cover", "pill_cooling",
+                    "pill_printing", "pill_ready", "pill_cover", "pill_cooling",
                     "pill_size", "pill_no_roll", "pill_empty", "pill_feed", "pill_cutter",
                     "pill_jam", "pill_comm", "pill_error", "pill_system"};
             boolean okPills = true;

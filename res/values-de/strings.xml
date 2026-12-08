@@ -20,7 +20,6 @@
     <string name="pill_scanning">SUCHE</string>
     <string name="pill_not_found">FEHLT</string>
     <string name="pill_offline">OFFLINE</string>
-    <string name="pill_attention">HINWEIS</string>
     <string name="pill_printing">DRUCKT</string>
     <string name="pill_ready">BEREIT</string>
     <string name="pill_cover">DECKEL</string>
@@ -74,12 +73,8 @@
     <string name="paused_jobs">Pausiert</string>
     <string name="no_active_errors">OK</string>
     <string name="ports_probe_hint">:%1$d (Neu laden)</string>
-    <string name="up_fmt">An %1$s</string>
     <string name="service_enabled_full">✔ Aktiviert</string>
     <string name="service_disabled_full">✖ Deaktiviert</string>
-    <string name="service_active">✔ Aktiv</string>
-    <string name="service_disabled">✖ Aus</string>
-    <string name="checked_time_fmt">%1$s</string>
 
     <!-- Hardware-Fehler & Hinweise -->
     <string name="err_cover_open">Deckel offen</string>
@@ -182,8 +177,6 @@
 
     <!-- Erweitert & Diagnose -->
     <string name="advanced_section">Erweitert</string>
-    <string name="lbl_threshold">Schwärzung</string>
-    <string name="lbl_photo_gamma">Foto-Gamma</string>
     <string name="lbl_photo_sharpen">Foto-Schärfe</string>
     <string name="sw_photo_contrast">Auto-Kontrast (Fotos)</string>
     <string name="sw_photo_contrast_sub">Vollen Dynamikumfang nutzen</string>
@@ -233,7 +226,6 @@
     <string name="lbl_copies">Kopien</string>
     <string name="btn_print_label">Drucken</string>
     <string name="btn_printing">Druckt…</string>
-    <string name="no_printer_badge">▲ Kein Drucker gefunden</string>
     <string name="still_searching">Suche Drucker…</string>
     <string name="nothing_to_print">Nichts geladen.</string>
     <string name="loading_webpage">Lade %1$s…</string>
@@ -241,11 +233,9 @@
     <string name="region_mixed">Text scharf + Foto-Raster</string>
     <string name="region_photo">Foto-Raster</string>
     <string name="region_sharp">Scharf S/W</string>
-    <string name="preview_split_fmt">%1$d Etik. (#1) • </string>
     <string name="preview_img_of_fmt">1/%1$d Bilder • </string>
     <string name="preview_page_of_fmt">1/%1$d S. • </string>
     <string name="preview_error">Fehler: %1$s</string>
-    <string name="warn_shrink_fmt">Auf %1$d%% skaliert (%2$s) — kleine Barcodes evtl. schwer lesbar</string>
     <string name="sent_to_printer">Gesendet an %1$s</string>
     <string name="print_failed">Fehler: %1$s</string>
 
@@ -264,7 +254,6 @@
 
     <!-- PrintService Fortschritt -->
     <string name="svc_checking_sensors">Prüfe Drucker…</string>
-    <string name="svc_reconnecting">Verbinde neu…</string>
     <string name="svc_rendering_page">Seite %1$d/%2$d…</string>
     <string name="svc_sending_to">Sende an %1$s…</string>
 
@@ -328,8 +317,6 @@
     <string name="sw_preview_print">Vorschau vor Druck</string>
     <string name="sw_preview_print_sub">Zuschnitt &amp; Optionen vor Druck zeigen</string>
     <string name="share_sub_print_svc">Android-Druckvorschau</string>
-    <string name="btn_allow_popup">Vorschau-Hinweis erlauben</string>
-    <string name="banner_popup_perm">Erlauben Sie Benachrichtigungen für das 1-Tipp-Vorschau-Banner nach „Drucken“ — sonst wird direkt gedruckt.</string>
     <string name="notif_preview_title">Etikett bereit zur Vorschau</string>
     <string name="notif_preview_body">Tippen für Zuschnitt, Ganze Seite oder QR</string>
 
@@ -349,22 +336,15 @@
     <string name="perm_notif_title">3. Vorschau-Benachrichtigungen</string>
     <string name="perm_notif_desc">Zeigt ein 1-Tipp-Banner für Vorschau / Drucken, falls „Über anderen Apps“ deaktiviert ist.</string>
     <string name="btn_perm_allow_notif">Benachrichtig. erlauben</string>
-    <string name="perm_notif_rationale">Erlauben Sie Benachrichtigungen, damit QL-Printer beim Drucken aus anderen Apps ein Vorschau-Banner zeigen kann.</string>
     <string name="perm_print_title">1. Android-Druckdienst</string>
     <string name="perm_print_desc">Aktiviere \"QL-Printer\", damit Brother-QL-Drucker im Druckdialog von Chrome, Gmail, PDF-Readern und anderen Apps erscheinen.</string>
     <string name="perm_bt_title">4. Geräte in der Nähe (Bluetooth)</string>
     <string name="perm_bt_desc">Findet und druckt per Bluetooth auf QL-820NWB / QL-1110NWB (Bluetooth-Taste am Drucker drücken, bis die blaue LED leuchtet).</string>
     <string name="btn_perm_allow_bt">Geräte in der Nähe erlauben</string>
     <string name="btn_perm_bt_settings">Bluetooth-Einstellungen</string>
-    <string name="btn_continue">Weiter</string>
-    <string name="btn_done">Fertig</string>
     <string name="btn_setup_permissions">Berechtigungen</string>
-    <string name="btn_setup_overlay">Sofort-Pop-up einrichten</string>
-    <string name="btn_permissions_short">Rechte</string>
     <string name="btn_perm_progress_fmt">⚙ Berechtigungen (%1$d/%2$d)</string>
     <string name="btn_perm_all_ok">✔ Berechtigungen (%1$d/%2$d)</string>
-    <string name="banner_overlay_active">✔ Sofort-Pop-up-Vorschau aktiv</string>
-    <string name="banner_overlay_recommended">Benachrichtigung aktiv. Aktivieren Sie „Über anderen Apps“ für eine sofortige Pop-up-Vorschau.</string>
     <string name="guide_card1_hdr">App-Berechtigungen</string>
     <string name="guide_card1_menu">Alle Berechtigungen</string>
     <string name="guide_card2_hdr">Über anderen Apps</string>
@@ -382,4 +362,7 @@
     <string name="btn_clipboard_qr">Zwischenabl. → QR</string>
     <string name="shortcut_clip_qr">Zwischenabl. → QR</string>
     <string name="shortcut_quick_text">Schnelltext</string>
+    <string name="a11y_back">Zurück</string>
+    <string name="guide_row_network">Netzwerk</string>
+    <string name="guide_row_notifications">Benachrichtigungen</string>
 </resources>

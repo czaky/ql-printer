@@ -20,7 +20,6 @@
     <string name="pill_scanning">SCAN</string>
     <string name="pill_not_found">NOT FOUND</string>
     <string name="pill_offline">OFFLINE</string>
-    <string name="pill_attention">ALERT</string>
     <string name="pill_printing">PRINTING</string>
     <string name="pill_ready">READY</string>
     <string name="pill_cover">COVER</string>
@@ -74,12 +73,8 @@
     <string name="paused_jobs">Paused</string>
     <string name="no_active_errors">OK</string>
     <string name="ports_probe_hint">:%1$d (tap Refresh)</string>
-    <string name="up_fmt">Up %1$s</string>
     <string name="service_enabled_full">✔ Enabled</string>
     <string name="service_disabled_full">✖ Disabled</string>
-    <string name="service_active">✔ Active</string>
-    <string name="service_disabled">✖ Disabled</string>
-    <string name="checked_time_fmt">%1$s</string>
 
     <!-- Hardware Errors & Hints -->
     <string name="err_cover_open">Cover open</string>
@@ -182,8 +177,6 @@
 
     <!-- Advanced & Diagnostics -->
     <string name="advanced_section">Advanced</string>
-    <string name="lbl_threshold">Darkness</string>
-    <string name="lbl_photo_gamma">Photo gamma</string>
     <string name="lbl_photo_sharpen">Photo crispness</string>
     <string name="sw_photo_contrast">Auto-contrast photos</string>
     <string name="sw_photo_contrast_sub">Stretch full dynamic range</string>
@@ -233,7 +226,6 @@
     <string name="lbl_copies">Copies</string>
     <string name="btn_print_label">Print</string>
     <string name="btn_printing">Printing…</string>
-    <string name="no_printer_badge">▲ No printer found</string>
     <string name="still_searching">Searching for printer…</string>
     <string name="nothing_to_print">Nothing to print.</string>
     <string name="loading_webpage">Loading %1$s…</string>
@@ -241,11 +233,9 @@
     <string name="region_mixed">Text sharp + Photo dither</string>
     <string name="region_photo">Photo dither</string>
     <string name="region_sharp">Sharp B/W</string>
-    <string name="preview_split_fmt">%1$d labels (#1) • </string>
     <string name="preview_img_of_fmt">1/%1$d imgs • </string>
     <string name="preview_page_of_fmt">1/%1$d pgs • </string>
     <string name="preview_error">Error: %1$s</string>
-    <string name="warn_shrink_fmt">Scaled to %1$d%% on %2$s — small barcodes may be hard to scan</string>
     <string name="sent_to_printer">Sent to %1$s</string>
     <string name="print_failed">Failed: %1$s</string>
 
@@ -264,7 +254,6 @@
 
     <!-- PrintService Progress -->
     <string name="svc_checking_sensors">Checking printer…</string>
-    <string name="svc_reconnecting">Reconnecting…</string>
     <string name="svc_rendering_page">Page %1$d/%2$d…</string>
     <string name="svc_sending_to">Sending to %1$s…</string>
 
@@ -328,8 +317,6 @@
     <string name="sw_preview_print">Preview before printing</string>
     <string name="sw_preview_print_sub">Show cropped label &amp; options on Print</string>
     <string name="share_sub_print_svc">Android Print Preview</string>
-    <string name="btn_allow_popup">Allow preview notifications</string>
-    <string name="banner_popup_perm">Allow Notifications so QL-Printer can show a 1-tap Preview banner when you tap Print — otherwise jobs print directly.</string>
     <string name="notif_preview_title">Label ready to preview</string>
     <string name="notif_preview_body">Tap to preview crop, Full Page, or QR</string>
 
@@ -349,22 +336,15 @@
     <string name="perm_notif_title">3. Preview Notifications</string>
     <string name="perm_notif_desc">Shows a 1-tap Preview / Print banner if Display over other apps is turned off.</string>
     <string name="btn_perm_allow_notif">Allow Notifications</string>
-    <string name="perm_notif_rationale">Allow notifications so QL-Printer can post a 1-tap Preview banner when you print from other apps.</string>
     <string name="perm_print_title">1. Android Print Service</string>
     <string name="perm_print_desc">Enable \"QL-Printer\" so Brother QL printers appear in Print across Chrome, Gmail, PDF viewers, and other apps.</string>
     <string name="perm_bt_title">4. Nearby Devices (Bluetooth)</string>
     <string name="perm_bt_desc">Discovers and prints to QL-820NWB / QL-1110NWB over Bluetooth (press the printer\'s Bluetooth button so its blue LED is on).</string>
     <string name="btn_perm_allow_bt">Allow Nearby Devices</string>
     <string name="btn_perm_bt_settings">Bluetooth Settings</string>
-    <string name="btn_continue">Continue</string>
-    <string name="btn_done">Done</string>
     <string name="btn_setup_permissions">Permissions</string>
-    <string name="btn_setup_overlay">Setup Instant Pop-Up</string>
-    <string name="btn_permissions_short">Permissions</string>
     <string name="btn_perm_progress_fmt">⚙ Permissions (%1$d/%2$d)</string>
     <string name="btn_perm_all_ok">✔ Permissions (%1$d/%2$d)</string>
-    <string name="banner_overlay_active">✔ Instant pop-up preview active</string>
-    <string name="banner_overlay_recommended">Notification banner active. Enable \"Display over other apps\" for instant zero-tap pop-up preview.</string>
     <string name="guide_card1_hdr">App permissions</string>
     <string name="guide_card1_menu">All permissions</string>
     <string name="guide_card2_hdr">Display over other apps</string>
@@ -382,4 +362,7 @@
     <string name="btn_clipboard_qr">Clipboard → QR</string>
     <string name="shortcut_clip_qr">Clipboard → QR</string>
     <string name="shortcut_quick_text">Quick Text</string>
+    <string name="a11y_back">Back</string>
+    <string name="guide_row_network">Network</string>
+    <string name="guide_row_notifications">Notifications</string>
 </resources>

@@ -20,7 +20,6 @@
     <string name="pill_scanning">ПОИСК</string>
     <string name="pill_not_found">НЕ НАЙДЕН</string>
     <string name="pill_offline">ОФЛАЙН</string>
-    <string name="pill_attention">ВНИМАНИЕ</string>
     <string name="pill_printing">ПЕЧАТЬ</string>
     <string name="pill_ready">ГОТОВ</string>
     <string name="pill_cover">КРЫШКА</string>
@@ -74,12 +73,8 @@
     <string name="paused_jobs">Пауза</string>
     <string name="no_active_errors">OK</string>
     <string name="ports_probe_hint">:%1$d (Обновить)</string>
-    <string name="up_fmt">Вкл %1$s</string>
     <string name="service_enabled_full">✔ Включена</string>
     <string name="service_disabled_full">✖ Откл.</string>
-    <string name="service_active">✔ Активна</string>
-    <string name="service_disabled">✖ Откл.</string>
-    <string name="checked_time_fmt">%1$s</string>
 
     <!-- Аппаратные ошибки и подсказки -->
     <string name="err_cover_open">Крышка открыта</string>
@@ -182,8 +177,6 @@
 
     <!-- Дополнительно -->
     <string name="advanced_section">Ещё</string>
-    <string name="lbl_threshold">Плотность</string>
-    <string name="lbl_photo_gamma">Гамма фото</string>
     <string name="lbl_photo_sharpen">Резкость фото</string>
     <string name="sw_photo_contrast">Автоконтраст (фото)</string>
     <string name="sw_photo_contrast_sub">Полный динамический диапазон</string>
@@ -233,7 +226,6 @@
     <string name="lbl_copies">Копии</string>
     <string name="btn_print_label">Печать</string>
     <string name="btn_printing">Печать…</string>
-    <string name="no_printer_badge">▲ Принтер не найден</string>
     <string name="still_searching">Поиск принтера…</string>
     <string name="nothing_to_print">Нет данных.</string>
     <string name="loading_webpage">Загрузка %1$s…</string>
@@ -241,11 +233,9 @@
     <string name="region_mixed">Текст + фото-растр</string>
     <string name="region_photo">Фото-растр</string>
     <string name="region_sharp">Чёткий ч/б</string>
-    <string name="preview_split_fmt">%1$d этик. (#1) • </string>
     <string name="preview_img_of_fmt">1/%1$d фото • </string>
     <string name="preview_page_of_fmt">1/%1$d стр. • </string>
     <string name="preview_error">Ошибка: %1$s</string>
-    <string name="warn_shrink_fmt">Масштаб %1$d%% на %2$s — мелкие штрихкоды могут плохо читаться</string>
     <string name="sent_to_printer">Отправлено на %1$s</string>
     <string name="print_failed">Ошибка: %1$s</string>
 
@@ -264,7 +254,6 @@
 
     <!-- Прогресс службы печати -->
     <string name="svc_checking_sensors">Проверка принтера…</string>
-    <string name="svc_reconnecting">Переподключение…</string>
     <string name="svc_rendering_page">Стр. %1$d/%2$d…</string>
     <string name="svc_sending_to">Отправка на %1$s…</string>
 
@@ -328,8 +317,6 @@
     <string name="sw_preview_print">Предпросмотр печати</string>
     <string name="sw_preview_print_sub">Показать обрезку и опции перед печатью</string>
     <string name="share_sub_print_svc">Предпросмотр Android</string>
-    <string name="btn_allow_popup">Разрешить уведомл. просмотра</string>
-    <string name="banner_popup_perm">Разрешите уведомления для баннера предпросмотра после «Печать» — иначе печать начнётся сразу.</string>
     <string name="notif_preview_title">Этикетка готова к просмотру</string>
     <string name="notif_preview_body">Нажмите: обрезка, Вся стр. или QR</string>
 
@@ -349,22 +336,15 @@
     <string name="perm_notif_title">3. Уведомления предпросмотра</string>
     <string name="perm_notif_desc">Показывает баннер «Просмотр / Печать», если показ поверх других приложений выключен.</string>
     <string name="btn_perm_allow_notif">Разрешить уведомления</string>
-    <string name="perm_notif_rationale">Разрешите уведомления, чтобы QL-Printer показывал баннер предпросмотра при печати из других приложений.</string>
     <string name="perm_print_title">1. Служба печати Android</string>
     <string name="perm_print_desc">Включите «QL-Printer», чтобы принтеры Brother QL появились в меню «Печать» в Chrome, Gmail, PDF и других приложениях.</string>
     <string name="perm_bt_title">4. Устройства рядом (Bluetooth)</string>
     <string name="perm_bt_desc">Поиск и печать по Bluetooth на QL-820NWB / QL-1110NWB (нажмите кнопку Bluetooth на принтере, чтобы загорелся синий индикатор).</string>
     <string name="btn_perm_allow_bt">Разрешить устройства рядом</string>
     <string name="btn_perm_bt_settings">Настройки Bluetooth</string>
-    <string name="btn_continue">Продолжить</string>
-    <string name="btn_done">Готово</string>
     <string name="btn_setup_permissions">Разрешения</string>
-    <string name="btn_setup_overlay">Настроить быстрый просмотр</string>
-    <string name="btn_permissions_short">Права</string>
     <string name="btn_perm_progress_fmt">⚙ Разрешения (%1$d/%2$d)</string>
     <string name="btn_perm_all_ok">✔ Разрешения (%1$d/%2$d)</string>
-    <string name="banner_overlay_active">✔ Мгновенный предпросмотр активен</string>
-    <string name="banner_overlay_recommended">Баннер активен. Включите «Поверх других приложений» для мгновенного окна предпросмотра.</string>
     <string name="guide_card1_hdr">Разрешения прилож.</string>
     <string name="guide_card1_menu">Все разрешения</string>
     <string name="guide_card2_hdr">Поверх других прилож.</string>
@@ -382,4 +362,7 @@
     <string name="btn_clipboard_qr">Буфер → QR</string>
     <string name="shortcut_clip_qr">Буфер → QR</string>
     <string name="shortcut_quick_text">Быстрый текст</string>
+    <string name="a11y_back">Назад</string>
+    <string name="guide_row_network">Сеть</string>
+    <string name="guide_row_notifications">Уведомления</string>
 </resources>

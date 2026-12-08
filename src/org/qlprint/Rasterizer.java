@@ -286,11 +286,6 @@ public final class Rasterizer {
         }
     }
 
-    /** Returns the loaded on-device QlLabelNet instance, or null if unavailable. */
-    public static QlLabelNet getLabelNet() {
-        return cachedLabelNet;
-    }
-
     /** Summary of detected printable regions on a page or photo for interactive UI choice chips. */
     public static final class ScopeInspection {
         public final boolean isPhoto;
@@ -404,21 +399,6 @@ public final class Rasterizer {
         return mapSubRect(sym, pl.step, page300.getWidth(), page300.getHeight(), Math.max(0, marginPx));
     }
 
-    /** Determines automatic crop bounds: framed shipping label or densest content block, or null. */
-    public static int[] detectCrop(Bitmap page300) {
-        return detectCrop(page300, CROP_MARGIN_PX, BrotherRaster.CROP_HYBRID);
-    }
-
-    /** Determines automatic crop bounds with an explicit pixel margin. */
-    public static int[] detectCrop(Bitmap page300, int marginPx) {
-        return detectCrop(page300, marginPx, BrotherRaster.CROP_HYBRID);
-    }
-
-    /** Determines automatic crop bounds using the selected detection mode (Hybrid, Neural, Classic). */
-    public static int[] detectCrop(Bitmap page300, int marginPx, int cropMode) {
-        return detectCrop(page300, marginPx, cropMode, null);
-    }
-
     private static QlLabelNet.Detection scaleDetectionToFull(QlLabelNet.Detection d, int step, int w, int h) {
         if (d == null) return null;
         if (step <= 1) return d;
@@ -446,11 +426,6 @@ public final class Rasterizer {
                 d.rot90Prob, d.rot180Prob, d.angleDeg, d.aspectFix,
                 d.illuminationNeed, d.sharpenNeed, scaledQuad, d.orientQuadrant,
                 scaledMesh, d.maxMeshCurvature);
-    }
-
-    private static int[] detectCrop(Bitmap page300, int marginPx, int cropMode,
-                                    QlLabelNet.Detection[] outHint) {
-        return detectCrop(page300, marginPx, cropMode, outHint, true);
     }
 
     /**
@@ -619,28 +594,6 @@ public final class Rasterizer {
         }
         int bi = pickBestRowBlock(rowInk, blocks, pl);
         return bi < 0 ? null : cropRectForRows(page300, blocks[2 * bi], blocks[2 * bi + 1], true, marginPx);
-    }
-
-    /** Detects multiple substantial label blocks stacked vertically with default 2 mm margin. */
-    public static List<int[]> detectMultiCrops(Bitmap page300) {
-        return detectMultiCrops(page300, CROP_MARGIN_PX, BrotherRaster.CROP_HYBRID);
-    }
-
-    public static List<int[]> detectMultiCrops(Bitmap page300, int marginPx) {
-        return detectMultiCrops(page300, marginPx, BrotherRaster.CROP_HYBRID);
-    }
-
-    /**
-     * Detects framed shipping labels (plus any trailing RMA barcode slip), on-device neural
-     * detections, symbology-anchored regions, side-by-side landscape 2-up sheets, or stacked blocks.
-     */
-    public static List<int[]> detectMultiCrops(Bitmap page300, int marginPx, int cropMode) {
-        return detectMultiCrops(page300, marginPx, cropMode, null);
-    }
-
-    private static List<int[]> detectMultiCrops(Bitmap page300, int marginPx, int cropMode,
-                                                List<QlLabelNet.Detection> outHints) {
-        return detectMultiCrops(page300, marginPx, cropMode, outHints, true);
     }
 
     private static List<int[]> detectMultiCrops(Bitmap page300, int marginPx, int cropMode,
@@ -865,117 +818,9 @@ public final class Rasterizer {
     }
 
     /**
-     * Generalized renderer supporting region-adaptive halftoning ({@code halftoneMode})
-     * and optional DK-22251 2-color Black+Red output ({@code twoColor}).
-     */
-    public static PageRaster renderBitmap(Bitmap src, int devicePx, int printablePx,
-                                          int rightMargin, int targetRows, int fixedRows,
-                                          boolean dieCut, int thresholdByte,
-                                          boolean autoLength, boolean autoCrop,
-                                          int halftoneMode, int rotationMode, int rollMm,
-                                          boolean twoColor) {
-        return renderBitmap(src, devicePx, printablePx, rightMargin, targetRows, fixedRows,
-                dieCut, thresholdByte, autoLength, autoCrop, halftoneMode, rotationMode,
-                rollMm, twoColor, BrotherRaster.FIT_BOTH);
-    }
-
-    public static PageRaster renderBitmap(Bitmap src, int devicePx, int printablePx,
-                                          int rightMargin, int targetRows, int fixedRows,
-                                          boolean dieCut, int thresholdByte,
-                                          boolean autoLength, boolean autoCrop,
-                                          int halftoneMode, int rotationMode, int rollMm,
-                                          boolean twoColor, int fitMode) {
-        return renderBitmap(src, devicePx, printablePx, rightMargin, targetRows, fixedRows,
-                dieCut, thresholdByte, autoLength, autoCrop, halftoneMode, rotationMode,
-                rollMm, twoColor, fitMode, CROP_MARGIN_PX, BrotherRaster.HalftoneTuning.DEFAULT);
-    }
-
-    public static PageRaster renderBitmap(Bitmap src, int devicePx, int printablePx,
-                                          int rightMargin, int targetRows, int fixedRows,
-                                          boolean dieCut, int thresholdByte,
-                                          boolean autoLength, boolean autoCrop,
-                                          int halftoneMode, int rotationMode, int rollMm,
-                                          boolean twoColor, int fitMode, int cropMarginPx,
-                                          BrotherRaster.HalftoneTuning tuning) {
-        return renderBitmap(src, devicePx, printablePx, rightMargin, targetRows, fixedRows,
-                dieCut, thresholdByte, autoLength, autoCrop, halftoneMode, rotationMode,
-                rollMm, twoColor, fitMode, cropMarginPx, tuning, BrotherRaster.CROP_HYBRID);
-    }
-
-    public static PageRaster renderBitmap(Bitmap src, int devicePx, int printablePx,
-                                          int rightMargin, int targetRows, int fixedRows,
-                                          boolean dieCut, int thresholdByte,
-                                          boolean autoLength, boolean autoCrop,
-                                          int halftoneMode, int rotationMode, int rollMm,
-                                          boolean twoColor, int fitMode, int cropMarginPx,
-                                          BrotherRaster.HalftoneTuning tuning, int cropMode) {
-        int[] crop = autoCrop ? detectCrop(src, cropMarginPx, cropMode) : null;
-        return renderBitmapWithCrop(src, crop, null, devicePx, printablePx, rightMargin, targetRows,
-                fixedRows, dieCut, thresholdByte, autoLength, halftoneMode, rotationMode,
-                rollMm, twoColor, fitMode, tuning);
-    }
-
-    /**
      * Renders a bitmap, splitting it into multiple labels if {@code autoCrop && splitMulti}
      * detects 2+ substantial stacked label blocks on the page.
      */
-    public static List<PageRaster> renderBitmapMulti(Bitmap src, int devicePx, int printablePx,
-                                                     int rightMargin, int targetRows, int fixedRows,
-                                                     boolean dieCut, int thresholdByte,
-                                                     boolean autoLength, boolean autoCrop,
-                                                     boolean splitMulti, int halftoneMode,
-                                                     int rotationMode, int rollMm,
-                                                     boolean twoColor) {
-        return renderBitmapMulti(src, devicePx, printablePx, rightMargin, targetRows, fixedRows,
-                dieCut, thresholdByte, autoLength, autoCrop, splitMulti, halftoneMode,
-                rotationMode, rollMm, twoColor, BrotherRaster.FIT_BOTH,
-                CROP_MARGIN_PX, BrotherRaster.HalftoneTuning.DEFAULT);
-    }
-
-    public static List<PageRaster> renderBitmapMulti(Bitmap src, int devicePx, int printablePx,
-                                                     int rightMargin, int targetRows, int fixedRows,
-                                                     boolean dieCut, int thresholdByte,
-                                                     boolean autoLength, boolean autoCrop,
-                                                     boolean splitMulti, int halftoneMode,
-                                                     int rotationMode, int rollMm,
-                                                     boolean twoColor, int fitMode) {
-        return renderBitmapMulti(src, devicePx, printablePx, rightMargin, targetRows, fixedRows,
-                dieCut, thresholdByte, autoLength, autoCrop, splitMulti, halftoneMode,
-                rotationMode, rollMm, twoColor, fitMode,
-                CROP_MARGIN_PX, BrotherRaster.HalftoneTuning.DEFAULT);
-    }
-
-    public static List<PageRaster> renderBitmapMulti(Bitmap src, int devicePx, int printablePx,
-                                                     int rightMargin, int targetRows, int fixedRows,
-                                                     boolean dieCut, int thresholdByte,
-                                                     boolean autoLength, boolean autoCrop,
-                                                     boolean splitMulti, int halftoneMode,
-                                                     int rotationMode, int rollMm,
-                                                     boolean twoColor, int fitMode,
-                                                     int cropMarginPx,
-                                                     BrotherRaster.HalftoneTuning tuning) {
-        return renderBitmapMulti(src, devicePx, printablePx, rightMargin, targetRows, fixedRows,
-                dieCut, thresholdByte, autoLength, autoCrop, splitMulti, halftoneMode,
-                rotationMode, rollMm, twoColor, fitMode, cropMarginPx, tuning,
-                BrotherRaster.CROP_HYBRID);
-    }
-
-    public static List<PageRaster> renderBitmapMulti(Bitmap src, int devicePx, int printablePx,
-                                                     int rightMargin, int targetRows, int fixedRows,
-                                                     boolean dieCut, int thresholdByte,
-                                                     boolean autoLength, boolean autoCrop,
-                                                     boolean splitMulti, int halftoneMode,
-                                                     int rotationMode, int rollMm,
-                                                     boolean twoColor, int fitMode,
-                                                     int cropMarginPx,
-                                                     BrotherRaster.HalftoneTuning tuning,
-                                                     int cropMode) {
-        return renderBitmapMulti(src, devicePx, printablePx, rightMargin, targetRows, fixedRows,
-                dieCut, thresholdByte, autoLength, autoCrop, splitMulti, halftoneMode,
-                rotationMode, rollMm, twoColor, fitMode, cropMarginPx, tuning, cropMode,
-                BrotherRaster.SCOPE_SMART_AUTO);
-    }
-
     public static List<PageRaster> renderBitmapMulti(Bitmap src, int devicePx, int printablePx,
                                                      int rightMargin, int targetRows, int fixedRows,
                                                      boolean dieCut, int thresholdByte,
@@ -1328,19 +1173,6 @@ public final class Rasterizer {
     }
 
     /** Renders a bitmap using an explicit user-adjusted normalized crop [nx0, ny0, nx1, ny1]. */
-    public static PageRaster renderBitmapCustomCrop(Bitmap src, float[] normCrop, int devicePx,
-                                                    int printablePx, int rightMargin,
-                                                    int targetRows, int fixedRows, boolean dieCut,
-                                                    int thresholdByte, boolean autoLength,
-                                                    int halftoneMode, int rotationMode, int rollMm,
-                                                    boolean twoColor, int fitMode,
-                                                    BrotherRaster.HalftoneTuning tuning,
-                                                    int effectiveScope) {
-        return renderBitmapCustomCrop(src, normCrop, devicePx, printablePx, rightMargin,
-                targetRows, fixedRows, dieCut, thresholdByte, autoLength, halftoneMode,
-                rotationMode, rollMm, twoColor, fitMode, tuning, effectiveScope, -1);
-    }
-
     public static PageRaster renderBitmapCustomCrop(Bitmap src, float[] normCrop,
                                                     int devicePx, int printablePx, int rightMargin,
                                                     int targetRows, int fixedRows, boolean dieCut,
@@ -1360,19 +1192,6 @@ public final class Rasterizer {
     }
 
     /** Renders a PDF page directly from vectors using an explicit normalized crop [nx0, ny0, nx1, ny1]. */
-    public static PageRaster renderPageCustomCrop(PdfRenderer.Page page, float[] normCrop,
-                                                  int devicePx, int printablePx, int rightMargin,
-                                                  int targetRows, int fixedRows, boolean dieCut,
-                                                  int thresholdByte, boolean autoLength,
-                                                  int halftoneMode, int rotationMode, int rollMm,
-                                                  boolean twoColor, int fitMode,
-                                                  BrotherRaster.HalftoneTuning tuning,
-                                                  int effectiveScope) {
-        return renderPageCustomCrop(page, normCrop, devicePx, printablePx, rightMargin,
-                targetRows, fixedRows, dieCut, thresholdByte, autoLength, halftoneMode,
-                rotationMode, rollMm, twoColor, fitMode, tuning, effectiveScope, -1);
-    }
-
     public static PageRaster renderPageCustomCrop(PdfRenderer.Page page, float[] normCrop,
                                                   int devicePx, int printablePx, int rightMargin,
                                                   int targetRows, int fixedRows, boolean dieCut,
@@ -1410,66 +1229,6 @@ public final class Rasterizer {
     }
 
     /** Renders a PDF page into 1 or more labels (splitting multi-label sheets when enabled). */
-    public static List<PageRaster> renderPageMulti(PdfRenderer.Page page, int devicePx,
-                                                   int printablePx, int rightMargin,
-                                                   int targetRows, int fixedRows,
-                                                   boolean dieCut, int thresholdByte,
-                                                   boolean autoLength, boolean autoCrop,
-                                                   boolean splitMulti, int halftoneMode,
-                                                   int rotationMode, int rollMm,
-                                                   boolean twoColor) {
-        return renderPageMulti(page, devicePx, printablePx, rightMargin, targetRows, fixedRows,
-                dieCut, thresholdByte, autoLength, autoCrop, splitMulti, halftoneMode,
-                rotationMode, rollMm, twoColor, BrotherRaster.FIT_BOTH);
-    }
-
-    public static List<PageRaster> renderPageMulti(PdfRenderer.Page page, int devicePx,
-                                                   int printablePx, int rightMargin,
-                                                   int targetRows, int fixedRows,
-                                                   boolean dieCut, int thresholdByte,
-                                                   boolean autoLength, boolean autoCrop,
-                                                   boolean splitMulti, int halftoneMode,
-                                                   int rotationMode, int rollMm,
-                                                   boolean twoColor, int fitMode) {
-        return renderPageMulti(page, devicePx, printablePx, rightMargin, targetRows, fixedRows,
-                dieCut, thresholdByte, autoLength, autoCrop, splitMulti, halftoneMode,
-                rotationMode, rollMm, twoColor, fitMode,
-                CROP_MARGIN_PX, BrotherRaster.HalftoneTuning.DEFAULT);
-    }
-
-    public static List<PageRaster> renderPageMulti(PdfRenderer.Page page, int devicePx,
-                                                   int printablePx, int rightMargin,
-                                                   int targetRows, int fixedRows,
-                                                   boolean dieCut, int thresholdByte,
-                                                   boolean autoLength, boolean autoCrop,
-                                                   boolean splitMulti, int halftoneMode,
-                                                   int rotationMode, int rollMm,
-                                                   boolean twoColor, int fitMode,
-                                                   int cropMarginPx,
-                                                   BrotherRaster.HalftoneTuning tuning) {
-        return renderPageMulti(page, devicePx, printablePx, rightMargin, targetRows, fixedRows,
-                dieCut, thresholdByte, autoLength, autoCrop, splitMulti, halftoneMode,
-                rotationMode, rollMm, twoColor, fitMode, cropMarginPx, tuning,
-                BrotherRaster.CROP_HYBRID);
-    }
-
-    public static List<PageRaster> renderPageMulti(PdfRenderer.Page page, int devicePx,
-                                                   int printablePx, int rightMargin,
-                                                   int targetRows, int fixedRows,
-                                                   boolean dieCut, int thresholdByte,
-                                                   boolean autoLength, boolean autoCrop,
-                                                   boolean splitMulti, int halftoneMode,
-                                                   int rotationMode, int rollMm,
-                                                   boolean twoColor, int fitMode,
-                                                   int cropMarginPx,
-                                                   BrotherRaster.HalftoneTuning tuning,
-                                                   int cropMode) {
-        return renderPageMulti(page, devicePx, printablePx, rightMargin, targetRows, fixedRows,
-                dieCut, thresholdByte, autoLength, autoCrop, splitMulti, halftoneMode,
-                rotationMode, rollMm, twoColor, fitMode, cropMarginPx, tuning, cropMode,
-                BrotherRaster.SCOPE_SMART_AUTO);
-    }
-
     public static List<PageRaster> renderPageMulti(PdfRenderer.Page page, int devicePx,
                                                    int printablePx, int rightMargin,
                                                    int targetRows, int fixedRows,
@@ -2131,26 +1890,11 @@ public final class Rasterizer {
         }
     }
 
-    /** Packs a full device-width bitmap into raster rows (sharp threshold). */
-    public static byte[] pack(Bitmap bmp, int thresholdByte) {
-        return pack(bmp, thresholdByte, false);
-    }
-
     /** Packs a full device-width bitmap into raster rows (threshold or Atkinson dithering). */
     public static byte[] pack(Bitmap bmp, int thresholdByte, boolean dither) {
         return packHalftone(bmp, thresholdByte,
-                dither ? BrotherRaster.HALFTONE_DITHER : BrotherRaster.HALFTONE_SHARP);
-    }
-
-    /** Packs a full device-width bitmap using {@link BrotherRaster#HALFTONE_AUTO}, SHARP, or DITHER. */
-    public static byte[] packHalftone(Bitmap bmp, int thresholdByte, int halftoneMode) {
-        return packHalftone(bmp, thresholdByte, halftoneMode, BrotherRaster.HalftoneTuning.DEFAULT);
-    }
-
-    /** Packs a full device-width bitmap with custom {@link BrotherRaster.HalftoneTuning}. */
-    public static byte[] packHalftone(Bitmap bmp, int thresholdByte, int halftoneMode,
-                                      BrotherRaster.HalftoneTuning tuning) {
-        return packHalftone(bmp, thresholdByte, halftoneMode, tuning, null);
+                dither ? BrotherRaster.HALFTONE_DITHER : BrotherRaster.HALFTONE_SHARP,
+                BrotherRaster.HalftoneTuning.DEFAULT, null);
     }
 
     private static byte[] packHalftone(Bitmap bmp, int thresholdByte, int halftoneMode,
@@ -2172,11 +1916,6 @@ public final class Rasterizer {
                     lum, w, h, neuralHint.illuminationNeed, neuralHint.sharpenNeed);
         }
         return BrotherRaster.packHalftone(lum, w, h, thresholdByte, halftoneMode, tuning);
-    }
-
-    /** Packs a full device-width bitmap into [blackPacked, redPacked] layers for DK-22251. */
-    public static byte[][] packTwoColor(Bitmap bmp, int thresholdByte, int halftoneMode) {
-        return packTwoColor(bmp, thresholdByte, halftoneMode, BrotherRaster.HalftoneTuning.DEFAULT);
     }
 
     /** Packs a full device-width bitmap into [blackPacked, redPacked] layers with custom tuning. */

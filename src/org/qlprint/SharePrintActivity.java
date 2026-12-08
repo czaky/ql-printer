@@ -144,7 +144,6 @@ public class SharePrintActivity extends Activity {
     private LinearLayout itemTabStrip;
     private TextView itemAllNoneChip;
     private TextView previewMeta;
-    private TextView pageCycleChip;
     private TextView resetCropChip;
     private TextView rotateChip;
     private LinearLayout scopeSpinBox;
@@ -153,8 +152,6 @@ public class SharePrintActivity extends Activity {
     private TextView printBtn;
     private Spinner halftoneSpin;
     private LinearLayout gammaBox;
-    private TextView gammaValText;
-    private TextView darknessValText;
     private LinearLayout fitBox;
     private LinearLayout textCard;
     private LinearLayout textGenChipRow;
@@ -194,10 +191,6 @@ public class SharePrintActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        try {
-            WebView.enableSlowWholeDocumentDraw();
-        } catch (Throwable ignored) {
-        }
         prefs = getSharedPreferences("ql", MODE_PRIVATE);
         CrashLog.install(this);
         Rasterizer.initLabelNet(this);
@@ -464,7 +457,7 @@ public class SharePrintActivity extends Activity {
             return;
         }
         String action = i.getAction();
-        String mime = i.getType() != null ? i.getType().toLowerCase() : "";
+        String mime = i.getType() != null ? i.getType().toLowerCase(Locale.US) : "";
 
         if ("android.intent.action.PROCESS_TEXT".equals(action)) {
             CharSequence cs = i.getCharSequenceExtra("android.intent.extra.PROCESS_TEXT");
@@ -713,19 +706,6 @@ public class SharePrintActivity extends Activity {
 
         // 4. WYSIWYG Preview Card (always above the fold alongside Printer + pinned Print bar)
         LinearLayout prevCard = compactCard();
-        pageCycleChip = UiHelper.chipButton(this, "1/2 \u25B8", new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                previewLabelIndex++;
-                rebuildPreviewAsync();
-            }
-        });
-        pageCycleChip.setTextSize(12);
-        pageCycleChip.setMinHeight(UiHelper.dp(this, 34));
-        pageCycleChip.setPadding(UiHelper.dp(this, 10), UiHelper.dp(this, 4),
-                UiHelper.dp(this, 10), UiHelper.dp(this, 4));
-        pageCycleChip.setVisibility(View.GONE);
-
         rotateChip = UiHelper.chipButton(this, "\u21BB " + rotLabels[optRotation],
                 new View.OnClickListener() {
                     @Override
@@ -762,10 +742,6 @@ public class SharePrintActivity extends Activity {
         LinearLayout prevActions = new LinearLayout(this);
         prevActions.setOrientation(LinearLayout.HORIZONTAL);
         prevActions.setGravity(Gravity.CENTER_VERTICAL);
-        LinearLayout.LayoutParams pcLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        pcLp.rightMargin = UiHelper.dp(this, 6);
-        prevActions.addView(pageCycleChip, pcLp);
         LinearLayout.LayoutParams rcLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         rcLp.rightMargin = UiHelper.dp(this, 6);
@@ -1023,7 +999,6 @@ public class SharePrintActivity extends Activity {
             });
         }
 
-        TextView[] darkOut = new TextView[1];
         optCard.addView(UiHelper.sliderRow(this, getString(R.string.lbl_darkness_short),
                 10, 95, optThresholdPct,
                 new UiHelper.SliderFormatter() {
@@ -1039,12 +1014,10 @@ public class SharePrintActivity extends Activity {
                         optThresholdPct = value;
                         scheduleSliderPreview(isFinal);
                     }
-                }, darkOut, null));
-        darknessValText = darkOut[0];
+                }, null, null));
 
         gammaBox = new LinearLayout(this);
         gammaBox.setOrientation(LinearLayout.VERTICAL);
-        TextView[] gammaOut = new TextView[1];
         gammaBox.addView(UiHelper.sliderRow(this, getString(R.string.lbl_photo_gamma_short),
                 55, 260, optGammaX100,
                 new UiHelper.SliderFormatter() {
@@ -1060,8 +1033,7 @@ public class SharePrintActivity extends Activity {
                         optGammaX100 = value;
                         scheduleSliderPreview(isFinal);
                     }
-                }, gammaOut, null));
-        gammaValText = gammaOut[0];
+                }, null, null));
         optCard.addView(gammaBox);
         updateGammaVisibility();
         root.addView(optCard);
@@ -1093,7 +1065,7 @@ public class SharePrintActivity extends Activity {
             }
         });
         minusBtn.setMinWidth(UiHelper.dp(this, 42));
-        minusBtn.setContentDescription(getString(R.string.lbl_copies));
+        minusBtn.setContentDescription(getString(R.string.lbl_copies) + " \u2212");
         copyBox.addView(minusBtn);
 
         copiesText = UiHelper.bodyText(this, copies + "\u00d7", false);
@@ -1112,7 +1084,7 @@ public class SharePrintActivity extends Activity {
             }
         });
         plusBtn.setMinWidth(UiHelper.dp(this, 42));
-        plusBtn.setContentDescription(getString(R.string.lbl_copies));
+        plusBtn.setContentDescription(getString(R.string.lbl_copies) + " +");
         copyBox.addView(plusBtn);
 
         printBtn = UiHelper.primaryButton(this, getString(R.string.btn_print_label), new View.OnClickListener() {
@@ -1676,6 +1648,10 @@ public class SharePrintActivity extends Activity {
         if (sharedUrl == null) return;
         previewMeta.setText(getString(R.string.loading_webpage, sharedUrl));
         if (webView == null) {
+            try {
+                WebView.enableSlowWholeDocumentDraw();
+            } catch (Throwable ignored) {
+            }
             webView = new WebView(this);
             WebSettings ws = webView.getSettings();
             ws.setJavaScriptEnabled(true);
@@ -2110,33 +2086,35 @@ public class SharePrintActivity extends Activity {
         sourceBitmap = bmp;
     }
 
+    /** Hard cap for shared files copied into the cache (guards against runaway streams). */
+    private static final long MAX_SHARED_FILE_BYTES = 256L * 1024 * 1024;
+
     private File copyUriToCache(Uri uri, String filename) throws IOException {
         InputStream in = getContentResolver().openInputStream(uri);
         if (in == null) return null;
         File f = new File(getCacheDir(), filename);
+        boolean ok = false;
         try {
             FileOutputStream out = new FileOutputStream(f);
             try {
                 byte[] buf = new byte[65536];
+                long total = 0;
                 int r;
-                while ((r = in.read(buf)) > 0) out.write(buf, 0, r);
+                while ((r = in.read(buf)) != -1) {
+                    total += r;
+                    if (total > MAX_SHARED_FILE_BYTES) throw new IOException("File too large");
+                    out.write(buf, 0, r);
+                }
+                ok = true;
             } finally {
                 out.close();
             }
         } finally {
             in.close();
+            if (!ok) //noinspection ResultOfMethodCallIgnored
+                f.delete();
         }
         return f;
-    }
-
-    private Bitmap decodeUriBitmap(Uri uri) throws IOException {
-        InputStream in = getContentResolver().openInputStream(uri);
-        if (in == null) return null;
-        try {
-            return BitmapFactory.decodeStream(in);
-        } finally {
-            in.close();
-        }
     }
 
     private void rebuildPreviewAsync() {
@@ -2162,6 +2140,21 @@ public class SharePrintActivity extends Activity {
         final int singleLockedRot = scopeLockedRot[effScopeSlot];
         final HashMap<String, float[]> itemCropsSnapshot = new HashMap<>(itemCustomCrops);
         final HashMap<String, Integer> itemRotsSnapshot = new HashMap<>(itemLockedRot);
+        // UI-thread snapshot; these locals shadow the same-named fields so the worker
+        // never reads mutable activity state.
+        final int optTargetRows = this.optTargetRows;
+        final boolean optAutoLength = this.optAutoLength;
+        final int optRotation = this.optRotation;
+        final int optFitMode = this.optFitMode;
+        final int optCropMode = this.optCropMode;
+        final int optPrintScope = this.optPrintScope;
+        final int inputMode = this.inputMode;
+        final File tempPdf = this.tempPdf;
+        final int previewIdxSnapshot = previewLabelIndex;
+        final List<File> cachedImages;
+        synchronized (this.cachedImages) {
+            cachedImages = new ArrayList<>(this.cachedImages);
+        }
 
         new Thread(new Runnable() {
             @Override
@@ -2214,11 +2207,8 @@ public class SharePrintActivity extends Activity {
                         }
                     } else if (inputMode == MODE_IMAGE && cachedImages.size() > 1) {
                         list = new ArrayList<>();
-                        List<File> files;
-                        synchronized (cachedImages) {
-                            files = new ArrayList<>(cachedImages);
-                        }
-                        int targetIdx = Math.max(0, previewLabelIndex);
+                        List<File> files = cachedImages;
+                        int targetIdx = Math.max(0, previewIdxSnapshot);
                         for (int fi = 0; fi < files.size(); fi++) {
                             Bitmap ib = decodeBitmapExifAware(files.get(fi).getAbsolutePath());
                             if (ib == null) continue;
@@ -2252,11 +2242,11 @@ public class SharePrintActivity extends Activity {
                             }
                         }
                     } else if (singleCustomCrop != null
-                            || itemCropsSnapshot.containsKey(cropKey(effScopeSlot, previewLabelIndex))) {
-                        float[] cCrop = itemCropsSnapshot.get(cropKey(effScopeSlot, previewLabelIndex));
+                            || itemCropsSnapshot.containsKey(cropKey(effScopeSlot, previewIdxSnapshot))) {
+                        float[] cCrop = itemCropsSnapshot.get(cropKey(effScopeSlot, previewIdxSnapshot));
                         if (cCrop == null) cCrop = singleCustomCrop;
                         int lockedRot = resolveLockedRot(itemRotsSnapshot, singleLockedRot,
-                                effScopeSlot, previewLabelIndex, true);
+                                effScopeSlot, previewIdxSnapshot, true);
                         list = new ArrayList<>(1);
                         list.add(Rasterizer.renderBitmapCustomCrop(
                                 src, cCrop, geom.devicePx, geom.printablePx, geom.rightMargin,
@@ -2275,8 +2265,7 @@ public class SharePrintActivity extends Activity {
                     final Bitmap fGuideSrc = activeGuideSrc;
                     if (list.isEmpty() || seq != previewSeq.get()) return;
                     final int splitCount = list.size();
-                    final int showIdx = ((previewLabelIndex % splitCount) + splitCount) % splitCount;
-                    previewLabelIndex = showIdx;
+                    final int showIdx = ((previewIdxSnapshot % splitCount) + splitCount) % splitCount;
                     final Rasterizer.PageRaster pr = list.get(showIdx);
                     final Bitmap bmp = Rasterizer.previewBitmap(pr, geom.devicePx, geom.printablePx, geom.rightMargin);
                     if (seq != previewSeq.get()) {
@@ -2315,6 +2304,7 @@ public class SharePrintActivity extends Activity {
                                 currentPreviewBmp.recycle();
                             }
                             currentPreviewBmp = bmp;
+                            previewLabelIndex = showIdx;
                             lastTotalItems = splitCount;
                             lastPreviewRotDeg = pr.rotDeg;
                             previewView.setLabel(bmp, paperWMm, paperLMm, printWMm, printHMm,
@@ -2334,9 +2324,6 @@ public class SharePrintActivity extends Activity {
                                 uiHandler.removeCallbacks(releaseMediaHoldRunnable);
                                 uiHandler.postDelayed(releaseMediaHoldRunnable,
                                         Math.max(50L, mediaHoldReleaseAtMs - SystemClock.uptimeMillis()));
-                            }
-                            if (pageCycleChip != null) {
-                                pageCycleChip.setVisibility(View.GONE);
                             }
                             String multi = "";
                             if (splitCount > 1) {
@@ -2404,6 +2391,35 @@ public class SharePrintActivity extends Activity {
         final boolean doCrop = (inputMode != MODE_TEXT) && optAutoCrop;
         final boolean doSplit = (inputMode != MODE_TEXT) && optSplitMulti;
         final int halftone = optHalftone;
+        // UI-thread snapshot; these locals shadow the same-named fields so the worker
+        // never reads mutable activity state.
+        final int optTargetRows = this.optTargetRows;
+        final boolean optAutoLength = this.optAutoLength;
+        final int optRotation = this.optRotation;
+        final int optFitMode = this.optFitMode;
+        final int optCropMode = this.optCropMode;
+        final int optCutMode = this.optCutMode;
+        final int optPrintScope = this.optPrintScope;
+        final int copies = this.copies;
+        final int inputMode = this.inputMode;
+        final boolean autoScopeEnabled = this.autoScopeEnabled;
+        final boolean userPickedScope = this.userPickedScope;
+        final Rasterizer.ScopeInspection lastScopeInfo = this.lastScopeInfo;
+        final File tempPdf = this.tempPdf;
+        final Bitmap sourceBitmap = this.sourceBitmap;
+        final int effSlotSnapshot = effectiveScopeSlot();
+        final float[][] scopeCustomCrop = new float[this.scopeCustomCrop.length][];
+        for (int s = 0; s < scopeCustomCrop.length; s++) {
+            if (this.scopeCustomCrop[s] != null) scopeCustomCrop[s] = this.scopeCustomCrop[s].clone();
+        }
+        final int[] scopeLockedRot = this.scopeLockedRot.clone();
+        final HashMap<String, float[]> itemCustomCrops = new HashMap<>(this.itemCustomCrops);
+        final HashMap<String, Integer> itemLockedRot = new HashMap<>(this.itemLockedRot);
+        final HashSet<Integer> uncheckedItems = new HashSet<>(this.uncheckedItems);
+        final List<File> cachedImages;
+        synchronized (this.cachedImages) {
+            cachedImages = new ArrayList<>(this.cachedImages);
+        }
 
         new Thread(new Runnable() {
             @Override
@@ -2453,7 +2469,7 @@ public class SharePrintActivity extends Activity {
                     }
                     int printSlot = (effPrintScope >= BrotherRaster.SCOPE_LABELS_ONLY
                             && effPrintScope <= BrotherRaster.SCOPE_FULL_PAGE)
-                            ? effPrintScope : effectiveScopeSlot();
+                            ? effPrintScope : effSlotSnapshot;
                     float[] printCustomCrop = (inputMode != MODE_TEXT && scopeCustomCrop[printSlot] != null)
                             ? scopeCustomCrop[printSlot].clone() : null;
                     final int printSingleLockedRot = scopeLockedRot[printSlot];
@@ -2496,10 +2512,7 @@ public class SharePrintActivity extends Activity {
                             else pfd.close();
                         }
                     } else if (inputMode == MODE_IMAGE && !cachedImages.isEmpty()) {
-                        List<File> files;
-                        synchronized (cachedImages) {
-                            files = new ArrayList<>(cachedImages);
-                        }
+                        List<File> files = cachedImages;
                         int imgScope = (files.size() > 1 && autoScopeEnabled && !userPickedScope)
                                 ? BrotherRaster.SCOPE_SMART_AUTO : effPrintScope;
                         for (File f : files) {

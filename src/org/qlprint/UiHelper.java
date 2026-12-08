@@ -1,7 +1,6 @@
 package org.qlprint;
 
 import android.app.Activity;
-import android.app.AlertDialog;
 import android.content.Context;
 import android.content.DialogInterface;
 import android.content.Intent;
@@ -211,12 +210,10 @@ public final class UiHelper {
         btn.setLayoutParams(lp);
         btn.setClickable(true);
         btn.setFocusable(true);
-        btn.setContentDescription("Back");
+        btn.setContentDescription(c.getString(R.string.a11y_back));
         TypedValue outVal = new TypedValue();
-        int rippleAttr = Build.VERSION.SDK_INT >= 21
-                ? android.R.attr.selectableItemBackgroundBorderless
-                : android.R.attr.selectableItemBackground;
-        if (c.getTheme().resolveAttribute(rippleAttr, outVal, true)) {
+        if (c.getTheme().resolveAttribute(
+                android.R.attr.selectableItemBackgroundBorderless, outVal, true)) {
             btn.setBackgroundResource(outVal.resourceId);
         }
         btn.setOnClickListener(onBack);
@@ -558,12 +555,10 @@ public final class UiHelper {
         bar.setProgress(clamped - minVal);
         bar.setContentDescription(label);
         bar.setPadding(dp(c, 6), dp(c, 4), dp(c, 6), dp(c, 2));
-        if (Build.VERSION.SDK_INT >= 21) {
-            android.content.res.ColorStateList accentTint =
-                    android.content.res.ColorStateList.valueOf(color(c, R.color.accent));
-            bar.setProgressTintList(accentTint);
-            bar.setThumbTintList(accentTint);
-        }
+        android.content.res.ColorStateList accentTint =
+                android.content.res.ColorStateList.valueOf(color(c, R.color.accent));
+        bar.setProgressTintList(accentTint);
+        bar.setThumbTintList(accentTint);
         bar.setOnSeekBarChangeListener(new android.widget.SeekBar.OnSeekBarChangeListener() {
             @Override
             public void onProgressChanged(android.widget.SeekBar seekBar, int progress, boolean fromUser) {
@@ -1188,14 +1183,6 @@ public final class UiHelper {
         return n;
     }
 
-    /** Returns true when Preview before printing needs notification/overlay permission on Android 10+. */
-    public static boolean needsPreviewPermissionBanner(Context c, SharedPreferences p) {
-        return Build.VERSION.SDK_INT >= 29
-                && PrinterStore.readPreviewPrintService(p)
-                && !QlPrintService.canOverlayPopup(c)
-                && !QlPrintService.canPostNotifications(c);
-    }
-
     /** Borderless container below "Preview before printing" for the clickable orange overlay link. */
     public static LinearLayout buildPreviewPermBanner(Activity act) {
         LinearLayout panel = new LinearLayout(act);
@@ -1514,9 +1501,7 @@ public final class UiHelper {
         boolean lightBars = !isNightMode(ctx);
         if (Build.VERSION.SDK_INT >= 30) {
             win.setDecorFitsSystemWindows(false);
-            if (Build.VERSION.SDK_INT >= 29) {
-                win.setNavigationBarContrastEnforced(false);
-            }
+            win.setNavigationBarContrastEnforced(false);
             win.setStatusBarColor(android.graphics.Color.TRANSPARENT);
             win.setNavigationBarColor(android.graphics.Color.TRANSPARENT);
             android.view.WindowInsetsController ctrl = win.getInsetsController();
@@ -1525,7 +1510,7 @@ public final class UiHelper {
                         | android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
                 ctrl.setSystemBarsAppearance(lightBars ? lightMask : 0, lightMask);
             }
-        } else if (Build.VERSION.SDK_INT >= 21) {
+        } else {
             win.setStatusBarColor(android.graphics.Color.TRANSPARENT);
             win.setNavigationBarColor(android.graphics.Color.TRANSPARENT);
             if (Build.VERSION.SDK_INT >= 29) {

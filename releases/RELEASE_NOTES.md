@@ -5,6 +5,14 @@ Archived APKs are stored under `releases/QL-Printer_v<Version>_code<Build>.apk`.
 
 ---
 
+## v3.7.9 (Build 66) — 2026-12-08
+- **Thread-safety (`SharePrintActivity` / `SettingsActivity`):** print and preview workers now render from an immutable UI-thread snapshot of all options, crops, rotations, checked items and cached files instead of reading live activity fields; the selected preview index is only written on the UI thread; the Settings printer-selection race (worker writing `selectedPrinterId`) is gone via a side-effect-free `peekActivePrinter()`
+- **Bluetooth (`QlBluetooth`):** RFCOMM connects now have a 4 s (status) / 8 s (print) watchdog so an unreachable printer can no longer hang the worker; discovery is cancelled before connecting; the discovery receiver is registered `RECEIVER_NOT_EXPORTED`
+- **Security / robustness:** shared files copied to cache are capped at 256 MB (partial file deleted on failure); `WebView.enableSlowWholeDocumentDraw()` is only called when a webpage is actually loaded; locale-safe `toLowerCase(Locale.US)` for MIME types
+- **Crop drag smoothness (`LabelPreviewView`):** system-gesture exclusion rects are cached and only re-registered when the band actually moves (quantized while dragging), and per-frame temporary arrays were removed — fewer allocations and binder calls per touch frame
+- **Cleanup:** removed ~300 lines of dead code (unused `Rasterizer` overloads/`getLabelNet`, `QlBluetooth` wrappers, hidden page-cycle chip, write-only slider value views, unused crop-view fields, redundant API-level checks, redundant `QlPrintService` branch), unused imports in 12 files, and 20 unused strings from all five locales
+- **Accessibility / i18n:** Back button, Copies −/+ buttons and the permission-guide illustration rows are now localized and properly labelled (en/de/es/pl/ru)
+
 ## v3.7.8 (Build 65) — 2026-12-07
 - **Linear, Non-Accelerating Edge-Pull Zoom-Out (`QlLayout` / `LabelPreviewView`):**
   - Added pure-Java `QlLayout.computeLinearEdgePullDelta` requiring outward pull past an `8 dp` deadzone from the grab/ratchet anchor inside the `38 dp` outer edge band, ramping linearly from `0` to `125 dp/s` (eliminating the premature bottom-handle trigger, `95 dp/s` step jump, and quadratic `d²` surge to `375 dp/s`)

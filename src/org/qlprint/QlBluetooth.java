@@ -15,6 +15,7 @@ import android.content.IntentFilter;
 import android.content.pm.PackageManager;
 import android.os.Build;
 
+import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.util.ArrayList;
@@ -26,6 +27,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Classic Bluetooth RFCOMM SPP + active Classic/BLE discovery for Brother QL-820NWB / QL-1110NWB.
@@ -113,11 +115,6 @@ public final class QlBluetooth {
         return null;
     }
 
-    /** Enumerates paired (bonded) Brother QL printers instantly without active radio scan. */
-    public static List<BtPrinterInfo> discoverBondedPrinters(Context ctx) {
-        return discoverPrinters(ctx, 0);
-    }
-
     /**
      * Discovers Brother QL Bluetooth printers from bonded devices and, when {@code activeScanMs > 0}
      * and {@code BLUETOOTH_SCAN} is granted, performs a concurrent Classic BR/EDR inquiry and BLE
@@ -199,7 +196,7 @@ public final class QlBluetooth {
             filter.addAction(BluetoothDevice.ACTION_NAME_CHANGED);
             filter.addAction(BluetoothAdapter.ACTION_DISCOVERY_FINISHED);
             if (Build.VERSION.SDK_INT >= 33) {
-                appCtx.registerReceiver(receiver, filter, Context.RECEIVER_EXPORTED);
+                appCtx.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED);
             } else {
                 appCtx.registerReceiver(receiver, filter);
             }
@@ -281,6 +278,48 @@ public final class QlBluetooth {
         }
     }
 
+    /**
+     * Opens an RFCOMM SPP socket with a watchdog: {@code BluetoothSocket.connect()} has no
+     * timeout of its own and can block for a long time on an unreachable printer, so a daemon
+     * thread closes the socket (which aborts connect) once {@code timeoutMs} elapses.
+     */
+    @SuppressWarnings("deprecation")
+    private static BluetoothSocket connectWithTimeout(Context ctx, BluetoothAdapter adapter,
+                                                      String addr, final long timeoutMs)
+            throws IOException {
+        try {
+            if (hasScanPermission(ctx) && adapter.isDiscovering()) adapter.cancelDiscovery();
+        } catch (Throwable ignored) {
+            // discovery slows RFCOMM connects; failing to cancel it is not fatal
+        }
+        final BluetoothSocket sock = adapter.getRemoteDevice(addr.trim())
+                .createRfcommSocketToServiceRecord(SPP_UUID);
+        final AtomicBoolean done = new AtomicBoolean(false);
+        Thread watchdog = new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    Thread.sleep(timeoutMs);
+                } catch (InterruptedException ie) {
+                    return;
+                }
+                if (!done.get()) closeQuietly(sock);
+            }
+        }, "ql-bt-connect-watchdog");
+        watchdog.setDaemon(true);
+        watchdog.start();
+        try {
+            sock.connect();
+            return sock;
+        } catch (IOException e) {
+            closeQuietly(sock);
+            throw e;
+        } finally {
+            done.set(true);
+            watchdog.interrupt();
+        }
+    }
+
     /** Queries live 32-byte Brother ESC i S status over RFCOMM SPP; returns null if unreachable. */
     public static BrotherRaster.DetectedMedia queryStatus(Context ctx, String btAddress,
                                                           String modelHint, int timeoutMs) {
@@ -290,9 +329,7 @@ public final class QlBluetooth {
         BluetoothSocket sock = null;
         try {
             if (!adapter.isEnabled()) return null;
-            BluetoothDevice dev = adapter.getRemoteDevice(btAddress.trim());
-            sock = dev.createRfcommSocketToServiceRecord(SPP_UUID);
-            sock.connect();
+            sock = connectWithTimeout(ctx, adapter, btAddress, 4000L);
             OutputStream os = sock.getOutputStream();
             InputStream is = sock.getInputStream();
             byte[] req = BrotherRaster.statusRequestPacket(modelHint);
@@ -327,11 +364,6 @@ public final class QlBluetooth {
         }
     }
 
-    /** Sends an encoded ESC/P raster stream over RFCOMM SPP. Returns null on success or error string. */
-    public static String send(Context ctx, String btAddress, byte[] data) {
-        return send(ctx, null, btAddress, data);
-    }
-
     /**
      * Sends an encoded ESC/P raster stream over RFCOMM SPP and monitors unsolicited 32-byte
      * Brother status frames on the open socket until the printer is cleanly printing (~2.4 s),
@@ -345,9 +377,7 @@ public final class QlBluetooth {
         if (adapter == null || !adapter.isEnabled()) return "Bluetooth is off";
         BluetoothSocket sock = null;
         try {
-            BluetoothDevice dev = adapter.getRemoteDevice(btAddress.trim());
-            sock = dev.createRfcommSocketToServiceRecord(SPP_UUID);
-            sock.connect();
+            sock = connectWithTimeout(ctx, adapter, btAddress, 8000L);
             OutputStream os = sock.getOutputStream();
             InputStream is = sock.getInputStream();
             int off = 0;

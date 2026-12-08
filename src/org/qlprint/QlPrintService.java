@@ -38,7 +38,6 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Iterator;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
@@ -348,9 +347,7 @@ public class QlPrintService extends PrintService {
                 String disabled = Settings.Secure.getString(
                         c.getContentResolver(), "disabled_print_services");
                 if (disabled != null && disabled.contains(pkg)) return false;
-                String enabled = Settings.Secure.getString(
-                        c.getContentResolver(), "enabled_print_services");
-                if (enabled != null && enabled.contains(pkg)) return true;
+                // API 24+: services are enabled by default unless explicitly disabled.
                 return true;
             }
             String enabled = Settings.Secure.getString(

@@ -40,8 +40,6 @@ public class PrintOptionsActivity extends Activity {
     private LinearLayout cropSwitchesBox;
     private LinearLayout previewPermBanner;
     private LinearLayout gammaBox;
-    private TextView gammaValText;
-    private TextView darknessValText;
     private Spinner cutSpin;
     private Spinner rotSpin;
     private Spinner fitSpin;
@@ -266,7 +264,6 @@ public class PrintOptionsActivity extends Activity {
                 getString(R.string.lbl_crop_mode),
                 getResources().getStringArray(R.array.crop_modes), cropMode);
 
-        TextView[] darkOut = new TextView[1];
         optCard.addView(UiHelper.sliderRow(this, getString(R.string.lbl_darkness_short),
                 10, 95, optThresholdPct,
                 new UiHelper.SliderFormatter() {
@@ -280,12 +277,10 @@ public class PrintOptionsActivity extends Activity {
                     public void onChanged(int value, boolean fromUser, boolean isFinal) {
                         if (fromUser) optThresholdPct = value;
                     }
-                }, darkOut, null));
-        darknessValText = darkOut[0];
+                }, null, null));
 
         gammaBox = new LinearLayout(this);
         gammaBox.setOrientation(LinearLayout.VERTICAL);
-        TextView[] gammaOut = new TextView[1];
         gammaBox.addView(UiHelper.sliderRow(this, getString(R.string.lbl_photo_gamma_short),
                 55, 260, optGammaX100,
                 new UiHelper.SliderFormatter() {
@@ -299,8 +294,7 @@ public class PrintOptionsActivity extends Activity {
                     public void onChanged(int value, boolean fromUser, boolean isFinal) {
                         if (fromUser) optGammaX100 = value;
                     }
-                }, gammaOut, null));
-        gammaValText = gammaOut[0];
+                }, null, null));
         gammaBox.setVisibility(halftoneMode == BrotherRaster.HALFTONE_SHARP ? View.GONE : View.VISIBLE);
         optCard.addView(gammaBox);
 

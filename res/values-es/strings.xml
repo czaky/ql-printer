@@ -20,7 +20,6 @@
     <string name="pill_scanning">BUSCANDO</string>
     <string name="pill_not_found">SIN RED</string>
     <string name="pill_offline">OFFLINE</string>
-    <string name="pill_attention">ALERTA</string>
     <string name="pill_printing">IMPRIM.</string>
     <string name="pill_ready">LISTA</string>
     <string name="pill_cover">TAPA</string>
@@ -74,12 +73,8 @@
     <string name="paused_jobs">En pausa</string>
     <string name="no_active_errors">OK</string>
     <string name="ports_probe_hint">:%1$d (toca Actualizar)</string>
-    <string name="up_fmt">Act. %1$s</string>
     <string name="service_enabled_full">✔ Activado</string>
     <string name="service_disabled_full">✖ Desactivado</string>
-    <string name="service_active">✔ Activo</string>
-    <string name="service_disabled">✖ Inactivo</string>
-    <string name="checked_time_fmt">%1$s</string>
 
     <!-- Hardware Errors & Hints -->
     <string name="err_cover_open">Tapa abierta</string>
@@ -182,8 +177,6 @@
 
     <!-- Advanced & Diagnostics -->
     <string name="advanced_section">Avanzado</string>
-    <string name="lbl_threshold">Oscuridad</string>
-    <string name="lbl_photo_gamma">Gamma foto</string>
     <string name="lbl_photo_sharpen">Nitidez foto</string>
     <string name="sw_photo_contrast">Contraste auto (fotos)</string>
     <string name="sw_photo_contrast_sub">Ampliar rango dinámico</string>
@@ -233,7 +226,6 @@
     <string name="lbl_copies">Copias</string>
     <string name="btn_print_label">Imprimir</string>
     <string name="btn_printing">Imprimiendo…</string>
-    <string name="no_printer_badge">▲ Sin impresora</string>
     <string name="still_searching">Buscando impresora…</string>
     <string name="nothing_to_print">Nada que imprimir.</string>
     <string name="loading_webpage">Cargando %1$s…</string>
@@ -241,11 +233,9 @@
     <string name="region_mixed">Texto nítido + Trama foto</string>
     <string name="region_photo">Trama foto</string>
     <string name="region_sharp">Nítido B/N</string>
-    <string name="preview_split_fmt">%1$d etiq. (#1) • </string>
     <string name="preview_img_of_fmt">1/%1$d imgs • </string>
     <string name="preview_page_of_fmt">1/%1$d págs • </string>
     <string name="preview_error">Error: %1$s</string>
-    <string name="warn_shrink_fmt">Escalado al %1$d%% en %2$s — códigos pequeños pueden costar leer</string>
     <string name="sent_to_printer">Enviado a %1$s</string>
     <string name="print_failed">Error: %1$s</string>
 
@@ -264,7 +254,6 @@
 
     <!-- PrintService Progress -->
     <string name="svc_checking_sensors">Comprobando impresora…</string>
-    <string name="svc_reconnecting">Reconectando…</string>
     <string name="svc_rendering_page">Pág. %1$d/%2$d…</string>
     <string name="svc_sending_to">Enviando a %1$s…</string>
 
@@ -328,8 +317,6 @@
     <string name="sw_preview_print">Vista previa al imprimir</string>
     <string name="sw_preview_print_sub">Mostrar recorte y opciones al imprimir</string>
     <string name="share_sub_print_svc">Vista previa Android</string>
-    <string name="btn_allow_popup">Permitir aviso de vista previa</string>
-    <string name="banner_popup_perm">Permita notificaciones para mostrar el aviso de vista previa al pulsar Imprimir; si no, se imprimirá directamente.</string>
     <string name="notif_preview_title">Etiqueta lista para revisar</string>
     <string name="notif_preview_body">Toque para ver recorte, Página o QR</string>
 
@@ -349,22 +336,15 @@
     <string name="perm_notif_title">3. Notificaciones de vista previa</string>
     <string name="perm_notif_desc">Muestra un aviso rápido de Vista previa / Imprimir si la superposición está desactivada.</string>
     <string name="btn_perm_allow_notif">Permitir notificaciones</string>
-    <string name="perm_notif_rationale">Permita notificaciones para mostrar un aviso de vista previa al imprimir desde otras aplicaciones.</string>
     <string name="perm_print_title">1. Servicio de impresión Android</string>
     <string name="perm_print_desc">Activa \"QL-Printer\" para que las impresoras Brother QL aparezcan al imprimir en Chrome, Gmail, visores PDF y otras apps.</string>
     <string name="perm_bt_title">4. Dispositivos cercanos (Bluetooth)</string>
     <string name="perm_bt_desc">Detecta e imprime por Bluetooth en QL-820NWB / QL-1110NWB (pulsa el botón Bluetooth de la impresora para encender su LED azul).</string>
     <string name="btn_perm_allow_bt">Permitir dispositivos cercanos</string>
     <string name="btn_perm_bt_settings">Ajustes de Bluetooth</string>
-    <string name="btn_continue">Continuar</string>
-    <string name="btn_done">Listo</string>
     <string name="btn_setup_permissions">Permisos</string>
-    <string name="btn_setup_overlay">Activar ventana directa</string>
-    <string name="btn_permissions_short">Permisos</string>
     <string name="btn_perm_progress_fmt">⚙ Permisos (%1$d/%2$d)</string>
     <string name="btn_perm_all_ok">✔ Permisos (%1$d/%2$d)</string>
-    <string name="banner_overlay_active">✔ Vista previa instantánea activa</string>
-    <string name="banner_overlay_recommended">Aviso activo. Active «Mostrar sobre otras apps» para abrir la vista previa al instante.</string>
     <string name="guide_card1_hdr">Permisos de la app</string>
     <string name="guide_card1_menu">Todos los permisos</string>
     <string name="guide_card2_hdr">Mostrar sobre otras apps</string>
@@ -382,4 +362,7 @@
     <string name="btn_clipboard_qr">Portapap. → QR</string>
     <string name="shortcut_clip_qr">Portapap. → QR</string>
     <string name="shortcut_quick_text">Texto rápido</string>
+    <string name="a11y_back">Atrás</string>
+    <string name="guide_row_network">Red</string>
+    <string name="guide_row_notifications">Notificaciones</string>
 </resources>

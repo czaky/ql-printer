@@ -17,16 +17,13 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.print.PrintAttributes;
-import android.provider.Settings;
 import android.text.Editable;
 import android.text.InputType;
 import android.text.TextWatcher;
-import android.text.format.DateFormat;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.AdapterView;
-import android.widget.ArrayAdapter;
 import android.widget.CompoundButton;
 import android.widget.EditText;
 import android.widget.HorizontalScrollView;
@@ -37,9 +34,7 @@ import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
 
-import java.text.SimpleDateFormat;
 import java.util.Collections;
-import java.util.Date;
 import java.util.List;
 import java.util.Locale;
 
@@ -60,7 +55,7 @@ public class SettingsActivity extends Activity {
     private static final Integer[] ROLL_WIDTHS = { 12, 29, 38, 50, 54, 62, 102, 103 };
 
     private SharedPreferences prefs;
-    private String selectedPrinterId;
+    private volatile String selectedPrinterId;
     private QlNet.PortHealth lastPortHealth;
     private BrotherRaster.DetectedMedia lastLiveTelemetry;
     private volatile boolean scanning = false;
@@ -225,16 +220,22 @@ public class SettingsActivity extends Activity {
         return QlPrintService.isServiceEnabled(this);
     }
 
+    /** UI-thread resolver; also pins the fallback default as the selection. */
     private PrinterStore.PrinterEntry activePrinter() {
-        if (selectedPrinterId != null && !selectedPrinterId.isEmpty()) {
-            PrinterStore.PrinterEntry e = PrinterStore.getById(this, selectedPrinterId);
+        PrinterStore.PrinterEntry e = peekActivePrinter();
+        if (e != null) selectedPrinterId = e.id;
+        return e;
+    }
+
+    /** Side-effect-free variant, safe to call from worker threads. */
+    private PrinterStore.PrinterEntry peekActivePrinter() {
+        String id = selectedPrinterId;
+        if (id != null && !id.isEmpty()) {
+            PrinterStore.PrinterEntry e = PrinterStore.getById(this, id);
             if (e != null)
                 return e;
         }
-        PrinterStore.PrinterEntry def = PrinterStore.getDefaultPrinter(this);
-        if (def != null)
-            selectedPrinterId = def.id;
-        return def;
+        return PrinterStore.getDefaultPrinter(this);
     }
 
     private View buildUi() {
@@ -1132,7 +1133,7 @@ public class SettingsActivity extends Activity {
             public void run() {
                 final List<PrinterStore.PrinterEntry> all = LanDiscovery.discoverAndSync(SettingsActivity.this,
                         forceSubnetSweep);
-                PrinterStore.PrinterEntry active = activePrinter();
+                PrinterStore.PrinterEntry active = peekActivePrinter();
                 BrotherRaster.DetectedMedia det = null;
                 QlNet.PortHealth ph = null;
                 if (active != null && active.hasAnyEndpoint()) {
@@ -1246,13 +1247,13 @@ public class SettingsActivity extends Activity {
                                 final PrinterStore.PrinterEntry saved = LanDiscovery
                                         .addAndVerifyByIp(SettingsActivity.this, ip, port);
                                 final QlNet.PortHealth fPh = QlNet.checkPorts(ip, port, 900);
-                                if (saved != null)
-                                    selectedPrinterId = saved.id;
                                 runOnUiThread(new Runnable() {
                                     @Override
                                     public void run() {
                                         if (!UiHelper.isActivityAlive(SettingsActivity.this))
                                             return;
+                                        if (saved != null)
+                                            selectedPrinterId = saved.id;
                                         lastLiveTelemetry = null;
                                         lastPortHealth = fPh;
                                         refreshAllUi();
