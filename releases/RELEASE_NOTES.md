@@ -5,6 +5,11 @@ Archived APKs are stored under `releases/QL-Printer_v<Version>_code<Build>.apk`.
 
 ---
 
+## v3.7.8 (Build 65) — 2026-12-07
+- **Linear, Non-Accelerating Edge-Pull Zoom-Out (`QlLayout` / `LabelPreviewView`):**
+  - Added pure-Java `QlLayout.computeLinearEdgePullDelta` requiring outward pull past an `8 dp` deadzone from the grab/ratchet anchor inside the `38 dp` outer edge band, ramping linearly from `0` to `125 dp/s` (eliminating the premature bottom-handle trigger, `95 dp/s` step jump, and quadratic `d²` surge to `375 dp/s`)
+  - Subtracted active outward finger velocity during edge-zone entry so direct dragging seamlessly hands off to continuous hold without a velocity surge, and damped `1 / zoom` feedback (`zoom^0.72` + `tau = 0.24 s` zoom-out) so outward expansion feels steady and predictable from high zoom down to `1.0×`
+
 ## v3.7.7 (Build 64) — 2026-12-07
 - **Preview-Preserving Isotropic 4-Way Crop Drag (`QlLayout` / `LabelPreviewView`):**
   - Added `QlLayout.computePreviewPreservingCropZoom` (`1.0×–32.0×`) so clicking any crop handle makes a small QR code or detail only slightly smaller (~82% of its resting preview size) with a comfortable 4-side page-context halo, rather than dramatically shrinking it

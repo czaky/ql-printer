@@ -1418,6 +1418,41 @@ public final class QlLayout {
     }
 
     /**
+     * Computes a smooth, linear, non-accelerating continuous edge-pull delta in normalized page
+     * units for one axis. Requires the finger both to lie inside the outer edgeZonePx and to have
+     * pulled outward past pullAnchorPx by at least deadzonePx; ramps linearly from 0 up to
+     * maxHoldSpeedPxPerSec (no step jump or quadratic surge), subtracts active outward finger
+     * velocity so crossing into the zone never double-counts, and scales by baseSpanPx * zoom^0.72
+     * so zoom-out maintains a steady, non-startling pace from high zoom down to 1.0x.
+     */
+    public static float computeLinearEdgePullDelta(
+            float touchPosPx, float pullAnchorPx, float viewSpanPx,
+            boolean negativeEdge, float edgeZonePx, float deadzonePx, float rampSpanPx,
+            float maxHoldSpeedPxPerSec, float outwardFingerSpeedPxPerSec,
+            float baseSpanPx, float currentZoom, float dtSec) {
+        if (viewSpanPx <= 1f || baseSpanPx <= 1f || rampSpanPx <= 1f || dtSec <= 0f) return 0f;
+        float distIntoZone = negativeEdge
+                ? (edgeZonePx - touchPosPx)
+                : (touchPosPx - (viewSpanPx - edgeZonePx));
+        if (distIntoZone <= 0f) return 0f;
+
+        float pullPastAnchor = negativeEdge
+                ? ((pullAnchorPx - deadzonePx) - touchPosPx)
+                : (touchPosPx - (pullAnchorPx + deadzonePx));
+        if (pullPastAnchor <= 0f) return 0f;
+
+        float effPull = Math.min(distIntoZone, pullPastAnchor);
+        float u = Math.max(0f, Math.min(1f, effPull / rampSpanPx));
+        float targetSpeedPx = maxHoldSpeedPxPerSec * u;
+        float netHoldSpeedPx = Math.max(0f, targetSpeedPx - Math.max(0f, outwardFingerSpeedPxPerSec));
+        if (netHoldSpeedPx <= 0f) return 0f;
+
+        float effSpanPx = Math.max(1f, baseSpanPx * (float) Math.pow(Math.max(1f, currentZoom), 0.72));
+        float mag = (netHoldSpeedPx * dtSec) / effSpanPx;
+        return negativeEdge ? -mag : mag;
+    }
+
+    /**
      * Barcode & 2D-matrix-anchored 2D whitespace-moat expansion: starts from detected 1D/2D
      * symbology anchors and expands outward to span-local whitespace moats, cut lines, or page
      * headers/footers. Solves borderless labels inside 2D L-shaped quadrant packing-slip sheets

@@ -470,6 +470,24 @@ public class TestRotate {
                         + String.format("%.2fx > %.2fx > %.2fx > %.2fx", z05, z15, z40, z100) + ")",
                 z05 > z15 && z15 > z40 && z40 > z100 && Math.abs(z100 - 1.0f) < 1e-4f);
 
+        // v3.7.8: Linear non-accelerating edge-pull helper (no premature bottom-handle surge)
+        float dTouch = QlLayout.computeLinearEdgePullDelta(
+                358f, 358f, 376f, false, 38f, 8f, 36f, 125f, 0f, 320f, 10f, 0.016f);
+        float dPull1 = QlLayout.computeLinearEdgePullDelta(
+                375f, 358f, 376f, false, 38f, 8f, 36f, 125f, 0f, 320f, 10f, 0.016f);
+        float dPull2 = QlLayout.computeLinearEdgePullDelta(
+                384f, 358f, 376f, false, 38f, 8f, 36f, 125f, 0f, 320f, 10f, 0.016f);
+        float dActiveFinger = QlLayout.computeLinearEdgePullDelta(
+                384f, 358f, 376f, false, 38f, 8f, 36f, 125f, 120f, 320f, 10f, 0.016f);
+        float dZoom1 = QlLayout.computeLinearEdgePullDelta(
+                384f, 358f, 376f, false, 38f, 8f, 36f, 125f, 0f, 320f, 1f, 0.016f);
+        check("v3.7.8 bottom-handle touch inside edgeZone produces 0 auto-expand & linear pull ramp ("
+                        + String.format("touch=%.5f ratio=%.2f finger=%.5f zoomRatio=%.2f",
+                        dTouch, dPull2 / Math.max(1e-6f, dPull1), dActiveFinger, dZoom1 / Math.max(1e-6f, dPull2)) + ")",
+                dTouch == 0f && dPull1 > 0f && Math.abs((dPull2 / dPull1) - 2.0f) < 1e-3f
+                && dActiveFinger == 0f
+                && Math.abs((dZoom1 / dPull2) - (float) Math.pow(10.0, 0.72)) < 0.02f);
+
         boolean moveOk = true;
         float[] box0 = new float[]{0.20f, 0.30f, 0.40f, 0.60f};
         for (int deg : rots) {

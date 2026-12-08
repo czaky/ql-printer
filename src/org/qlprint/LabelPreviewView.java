@@ -78,8 +78,16 @@ public class LabelPreviewView extends View {
     private long lastDragFrameMs = 0L;
     private long lastMoveTimeMs = 0L;
     private float smoothedFingerSpeedDpPerSec = 0f;
+    private float smoothedVelXPxPerSec = 0f;
+    private float smoothedVelYPxPerSec = 0f;
     private float dragRestCropW = 0f;
     private float dragRestCropH = 0f;
+    private float dragStartPageW = 0f;
+    private float dragStartPageH = 0f;
+    private float pullAnchorLeftX = 0f;
+    private float pullAnchorRightX = 0f;
+    private float pullAnchorTopY = 0f;
+    private float pullAnchorBottomY = 0f;
     private boolean calloutOnLeft = false;
     private final int[] tmpWinLoc = new int[2];
     private final int[] tmpRootLoc = new int[2];
@@ -487,6 +495,8 @@ public class LabelPreviewView extends View {
 
         activeDragZoom = computeIdealDragViewport(w, h, rotStart, idealPageRect);
         srcDrawRect.set(idealPageRect);
+        dragStartPageW = Math.max(1f, idealPageRect.width());
+        dragStartPageH = Math.max(1f, idealPageRect.height());
 
         if (animStartPageRect.isEmpty()) {
             animStartPageRect.set(srcDrawRect);
@@ -496,6 +506,12 @@ public class LabelPreviewView extends View {
         lastDragFrameMs = now;
         lastMoveTimeMs = now;
         smoothedFingerSpeedDpPerSec = 0f;
+        smoothedVelXPxPerSec = 0f;
+        smoothedVelYPxPerSec = 0f;
+        pullAnchorLeftX = touchX;
+        pullAnchorRightX = touchX;
+        pullAnchorTopY = touchY;
+        pullAnchorBottomY = touchY;
         calloutOnLeft = (touchX > w * 0.5f);
     }
 
@@ -505,33 +521,42 @@ public class LabelPreviewView extends View {
                 : 0.016f;
         lastDragFrameMs = nowMs;
         smoothedFingerSpeedDpPerSec *= (float) Math.exp(-dt / 0.14f);
+        float velDecay = (float) Math.exp(-dt / 0.09f);
+        smoothedVelXPxPerSec *= velDecay;
+        smoothedVelYPxPerSec *= velDecay;
 
         boolean autoExpanded = false;
         if (activeHandle != BrotherRaster.CROP_HANDLE_NONE
                 && (activeHandle & BrotherRaster.CROP_HANDLE_MOVE) == 0) {
-            float edgeZone = Math.min(UiHelper.dp(getContext(), 46), Math.min(w, h) * 0.18f);
-            float minSpeedPx = UiHelper.dp(getContext(), 95);
-            float addSpeedPx = UiHelper.dp(getContext(), 280);
-            float curW = Math.max(1f, srcDrawRect.width());
-            float curH = Math.max(1f, srcDrawRect.height());
+            float[] baseWH = new float[2];
+            computeBaseSourceSize(w, h, baseWH);
+            float edgeZone = Math.min(UiHelper.dp(getContext(), 38), Math.min(w, h) * 0.16f);
+            float deadzone = UiHelper.dp(getContext(), 8);
+            float rampSpan = UiHelper.dp(getContext(), 36);
+            float maxHoldSpeedPx = UiHelper.dp(getContext(), 125);
+            float curZoom = Math.max(1f, srcDrawRect.width() / Math.max(1f, baseWH[0]));
             float du = 0f;
             float dv = 0f;
 
-            if ((activeHandle & BrotherRaster.CROP_HANDLE_LEFT) != 0 && lastTouchX < edgeZone) {
-                float d = Math.max(0f, Math.min(1f, (edgeZone - lastTouchX) / edgeZone));
-                du -= ((minSpeedPx + addSpeedPx * d * d) * dt) / curW;
+            if ((activeHandle & BrotherRaster.CROP_HANDLE_LEFT) != 0) {
+                du += QlLayout.computeLinearEdgePullDelta(
+                        lastTouchX, pullAnchorLeftX, w, true, edgeZone, deadzone, rampSpan,
+                        maxHoldSpeedPx, -smoothedVelXPxPerSec, baseWH[0], curZoom, dt);
             }
-            if ((activeHandle & BrotherRaster.CROP_HANDLE_RIGHT) != 0 && lastTouchX > w - edgeZone) {
-                float d = Math.max(0f, Math.min(1f, (lastTouchX - (w - edgeZone)) / edgeZone));
-                du += ((minSpeedPx + addSpeedPx * d * d) * dt) / curW;
+            if ((activeHandle & BrotherRaster.CROP_HANDLE_RIGHT) != 0) {
+                du += QlLayout.computeLinearEdgePullDelta(
+                        lastTouchX, pullAnchorRightX, w, false, edgeZone, deadzone, rampSpan,
+                        maxHoldSpeedPx, smoothedVelXPxPerSec, baseWH[0], curZoom, dt);
             }
-            if ((activeHandle & BrotherRaster.CROP_HANDLE_TOP) != 0 && lastTouchY < edgeZone) {
-                float d = Math.max(0f, Math.min(1f, (edgeZone - lastTouchY) / edgeZone));
-                dv -= ((minSpeedPx + addSpeedPx * d * d) * dt) / curH;
+            if ((activeHandle & BrotherRaster.CROP_HANDLE_TOP) != 0) {
+                dv += QlLayout.computeLinearEdgePullDelta(
+                        lastTouchY, pullAnchorTopY, h, true, edgeZone, deadzone, rampSpan,
+                        maxHoldSpeedPx, -smoothedVelYPxPerSec, baseWH[1], curZoom, dt);
             }
-            if ((activeHandle & BrotherRaster.CROP_HANDLE_BOTTOM) != 0 && lastTouchY > h - edgeZone) {
-                float d = Math.max(0f, Math.min(1f, (lastTouchY - (h - edgeZone)) / edgeZone));
-                dv += ((minSpeedPx + addSpeedPx * d * d) * dt) / curH;
+            if ((activeHandle & BrotherRaster.CROP_HANDLE_BOTTOM) != 0) {
+                dv += QlLayout.computeLinearEdgePullDelta(
+                        lastTouchY, pullAnchorBottomY, h, false, edgeZone, deadzone, rampSpan,
+                        maxHoldSpeedPx, smoothedVelYPxPerSec, baseWH[1], curZoom, dt);
             }
 
             if (du != 0f || dv != 0f) {
@@ -550,7 +575,7 @@ public class LabelPreviewView extends View {
         float[] rotNow = QlLayout.rotateNormalizedCrop(normCrop, cropRotDeg);
         float idealZoom = computeIdealDragViewport(w, h, rotNow, idealPageRect);
         boolean zoomingOut = idealPageRect.width() < srcDrawRect.width() - 0.5f;
-        float tau = zoomingOut ? 0.20f : ((smoothedFingerSpeedDpPerSec > 170f) ? 1.15f : 0.34f);
+        float tau = zoomingOut ? 0.24f : ((smoothedFingerSpeedDpPerSec > 170f) ? 1.15f : 0.34f);
         float alpha = 1f - (float) Math.exp(-dt / tau);
 
         srcDrawRect.set(
@@ -1064,11 +1089,30 @@ public class LabelPreviewView extends View {
             float density = Math.max(0.75f, getResources().getDisplayMetrics().density);
             float instDpPerSec = ((float) Math.hypot(rawDx, rawDy) / density) / dtMove;
             smoothedFingerSpeedDpPerSec = smoothedFingerSpeedDpPerSec * 0.65f + instDpPerSec * 0.35f;
+            smoothedVelXPxPerSec = smoothedVelXPxPerSec * 0.55f + (rawDx / dtMove) * 0.45f;
+            smoothedVelYPxPerSec = smoothedVelYPxPerSec * 0.55f + (rawDy / dtMove) * 0.45f;
 
-            float sdW = Math.max(1f, drawPageRect.isEmpty() ? srcDrawRect.width() : drawPageRect.width());
-            float sdH = Math.max(1f, drawPageRect.isEmpty() ? srcDrawRect.height() : drawPageRect.height());
-            float stepDu = rawDx / sdW;
-            float stepDv = rawDy / sdH;
+            float edgeZone = Math.min(UiHelper.dp(getContext(), 38),
+                    Math.min(getWidth(), getHeight()) * 0.16f);
+            if (curX > pullAnchorLeftX) pullAnchorLeftX = Math.min(edgeZone, curX);
+            if (curX < pullAnchorRightX) pullAnchorRightX = Math.max(getWidth() - edgeZone, curX);
+            if (curY > pullAnchorTopY) pullAnchorTopY = Math.min(edgeZone, curY);
+            if (curY < pullAnchorBottomY) pullAnchorBottomY = Math.max(getHeight() - edgeZone, curY);
+
+            float curDrawW = Math.max(1f, drawPageRect.isEmpty() ? srcDrawRect.width() : drawPageRect.width());
+            float curDrawH = Math.max(1f, drawPageRect.isEmpty() ? srcDrawRect.height() : drawPageRect.height());
+            boolean expandingX = ((activeHandle & BrotherRaster.CROP_HANDLE_LEFT) != 0 && rawDx < 0f)
+                    || ((activeHandle & BrotherRaster.CROP_HANDLE_RIGHT) != 0 && rawDx > 0f);
+            boolean expandingY = ((activeHandle & BrotherRaster.CROP_HANDLE_TOP) != 0 && rawDy < 0f)
+                    || ((activeHandle & BrotherRaster.CROP_HANDLE_BOTTOM) != 0 && rawDy > 0f);
+            float sdW = (expandingX && dragStartPageW > curDrawW)
+                    ? (float) (Math.pow(curDrawW, 0.72) * Math.pow(dragStartPageW, 0.28))
+                    : curDrawW;
+            float sdH = (expandingY && dragStartPageH > curDrawH)
+                    ? (float) (Math.pow(curDrawH, 0.72) * Math.pow(dragStartPageH, 0.28))
+                    : curDrawH;
+            float stepDu = rawDx / Math.max(1f, sdW);
+            float stepDv = rawDy / Math.max(1f, sdH);
             lastTouchX = curX;
             lastTouchY = curY;
             normCrop = QlLayout.applyCropHandleDelta(
@@ -1084,6 +1128,10 @@ public class LabelPreviewView extends View {
             dragEnterStartMs = 0L;
             lastDragFrameMs = 0L;
             smoothedFingerSpeedDpPerSec = 0f;
+            smoothedVelXPxPerSec = 0f;
+            smoothedVelYPxPerSec = 0f;
+            dragStartPageW = 0f;
+            dragStartPageH = 0f;
             srcDrawRect.setEmpty();
             drawPageRect.setEmpty();
             idealPageRect.setEmpty();
