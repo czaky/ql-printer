@@ -176,6 +176,83 @@ public final class UiHelper {
         return row;
     }
 
+    /** Draws a crisp 48x48dp Android Material back arrow (<-) with borderless ripple touch feedback. */
+    private static View backArrowButton(final Context c, final View.OnClickListener onBack) {
+        final int fgColor = color(c, R.color.text_primary);
+        final float strokeW = Math.max(2f, dp(c, 2));
+        final float shaftHalf = dp(c, 8);
+        final float headDx = dp(c, 6);
+        final float headDy = dp(c, 6);
+        View btn = new View(c) {
+            private final android.graphics.Paint p = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+            {
+                p.setColor(fgColor);
+                p.setStyle(android.graphics.Paint.Style.STROKE);
+                p.setStrokeWidth(strokeW);
+                p.setStrokeCap(android.graphics.Paint.Cap.ROUND);
+                p.setStrokeJoin(android.graphics.Paint.Join.ROUND);
+            }
+            @Override
+            protected void onDraw(android.graphics.Canvas canvas) {
+                super.onDraw(canvas);
+                float cx = getWidth() / 2f;
+                float cy = getHeight() / 2f;
+                float leftX = cx - shaftHalf;
+                float rightX = cx + shaftHalf;
+                canvas.drawLine(leftX, cy, rightX, cy, p);
+                canvas.drawLine(leftX, cy, leftX + headDx, cy - headDy, p);
+                canvas.drawLine(leftX, cy, leftX + headDx, cy + headDy, p);
+            }
+        };
+        int sz = dp(c, 48);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(sz, sz);
+        lp.leftMargin = -dp(c, 12);
+        lp.rightMargin = dp(c, 4);
+        btn.setLayoutParams(lp);
+        btn.setClickable(true);
+        btn.setFocusable(true);
+        btn.setContentDescription("Back");
+        TypedValue outVal = new TypedValue();
+        int rippleAttr = Build.VERSION.SDK_INT >= 21
+                ? android.R.attr.selectableItemBackgroundBorderless
+                : android.R.attr.selectableItemBackground;
+        if (c.getTheme().resolveAttribute(rippleAttr, outVal, true)) {
+            btn.setBackgroundResource(outVal.resourceId);
+        }
+        btn.setOnClickListener(onBack);
+        return btn;
+    }
+
+    /** Standard Android sub-screen top app bar with top-left back arrow (<-), title, and optional subtitle. */
+    public static LinearLayout subScreenHeaderBar(Context c, String title, String subtitle,
+                                                  View.OnClickListener onBack) {
+        LinearLayout row = new LinearLayout(c);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(0, dp(c, 2), 0, dp(c, 10));
+
+        row.addView(backArrowButton(c, onBack));
+
+        LinearLayout col = new LinearLayout(c);
+        col.setOrientation(LinearLayout.VERTICAL);
+        TextView tv = new TextView(c);
+        tv.setText(title);
+        tv.setTextSize(20);
+        tv.setTypeface(null, Typeface.BOLD);
+        tv.setTextColor(color(c, R.color.text_primary));
+        col.addView(tv);
+
+        if (subtitle != null && !subtitle.isEmpty()) {
+            TextView sub = new TextView(c);
+            sub.setText(subtitle);
+            sub.setTextSize(13);
+            sub.setTextColor(color(c, R.color.text_secondary));
+            col.addView(sub);
+        }
+        row.addView(col, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        return row;
+    }
+
     public static LinearLayout card(Context c) {
         LinearLayout l = new LinearLayout(c);
         l.setOrientation(LinearLayout.VERTICAL);
@@ -935,44 +1012,36 @@ public final class UiHelper {
         openAppInfoSettings(act);
     }
 
+    public static final int REQ_RUNTIME_NOTIF = 101;
+    public static final int REQ_RUNTIME_NEARBY = 202;
+
+    private static int lastPermReqCode = 0;
+    private static long lastPermReqAtMs = 0L;
+    private static boolean lastPermPreRationale = false;
+    private static boolean autoSyncedNearbyGroup = false;
+
     /**
-     * Requests Notification permission (POST_NOTIFICATIONS on Android 13+ following the 3-state
-     * rationale / permanent-denial flow, or App Notification Settings if disabled in system settings).
+     * If BLUETOOTH_CONNECT is already granted (Settings shows "Nearby devices: Allowed") while
+     * newly added BLUETOOTH_SCAN is still false, calls requestPermissions once so Android's
+     * PermissionController auto-grants BLUETOOTH_SCAN from the NEARBY_DEVICES group immediately.
      */
-    public static void openPreviewPermissionSetup(final Activity act) {
-        if (act == null) return;
-        final SharedPreferences p = act.getSharedPreferences("ql", Context.MODE_PRIVATE);
-        if (Build.VERSION.SDK_INT >= 33
-                && act.checkSelfPermission("android.permission.POST_NOTIFICATIONS")
-                != PackageManager.PERMISSION_GRANTED) {
-            boolean askedBefore = p.getBoolean("asked_notif_perm", false);
-            if (act.shouldShowRequestPermissionRationale("android.permission.POST_NOTIFICATIONS")) {
-                new AlertDialog.Builder(act)
-                        .setTitle(act.getString(R.string.perm_notif_title))
-                        .setMessage(act.getString(R.string.perm_notif_rationale))
-                        .setPositiveButton(act.getString(R.string.btn_continue), new DialogInterface.OnClickListener() {
-                            @Override
-                            public void onClick(DialogInterface d, int w) {
-                                p.edit().putBoolean("asked_notif_perm", true).apply();
-                                try {
-                                    act.requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 101);
-                                } catch (Throwable ignored) {
-                                }
-                            }
-                        })
-                        .setNegativeButton(act.getString(R.string.btn_cancel), null)
-                        .show();
-                return;
-            }
-            if (!askedBefore) {
-                p.edit().putBoolean("asked_notif_perm", true).apply();
-                try {
-                    act.requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 101);
-                    return;
-                } catch (Throwable ignored) {
-                }
+    public static void syncSplitNearbyPermissionIfNeeded(Activity act) {
+        if (act == null || Build.VERSION.SDK_INT < 31 || autoSyncedNearbyGroup) return;
+        if (QlBluetooth.hasConnectPermission(act) && !QlBluetooth.hasScanPermission(act)) {
+            autoSyncedNearbyGroup = true;
+            try {
+                act.requestPermissions(new String[]{
+                        "android.permission.BLUETOOTH_CONNECT",
+                        "android.permission.BLUETOOTH_SCAN"
+                }, REQ_RUNTIME_NEARBY);
+            } catch (Throwable ignored) {
             }
         }
+    }
+
+    /** Opens Android App Notification Settings directly for QL-Printer (fallback to App Info). */
+    public static void openAppNotificationSettings(Activity act) {
+        if (act == null) return;
         if (Build.VERSION.SDK_INT >= 26) {
             try {
                 Intent ni = new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS);
@@ -983,6 +1052,28 @@ public final class UiHelper {
             }
         }
         openAppInfoSettings(act);
+    }
+
+    /**
+     * Triggers the native Android in-app system pop-up for POST_NOTIFICATIONS on Android 13+,
+     * falling back to App Notification Settings only if the OS silently suppresses the pop-up.
+     */
+    public static void openPreviewPermissionSetup(final Activity act) {
+        if (act == null) return;
+        if (Build.VERSION.SDK_INT >= 33
+                && act.checkSelfPermission("android.permission.POST_NOTIFICATIONS")
+                != PackageManager.PERMISSION_GRANTED) {
+            lastPermReqCode = REQ_RUNTIME_NOTIF;
+            lastPermReqAtMs = SystemClock.uptimeMillis();
+            lastPermPreRationale = act.shouldShowRequestPermissionRationale("android.permission.POST_NOTIFICATIONS");
+            try {
+                act.requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, REQ_RUNTIME_NOTIF);
+                return;
+            } catch (Throwable ignored) {
+                lastPermReqCode = 0;
+            }
+        }
+        openAppNotificationSettings(act);
     }
 
     /** Returns short version name (e.g. "3.3.6") without build suffix, or "". */
@@ -1021,36 +1112,76 @@ public final class UiHelper {
         }
     }
 
-    /** Requests Nearby Devices (Bluetooth) runtime permissions on Android 12+, or opens Bluetooth settings. */
+    /**
+     * Triggers the native Android in-app system pop-up for Nearby Devices (BLUETOOTH_CONNECT +
+     * BLUETOOTH_SCAN) on Android 12+, or the native system "Turn on Bluetooth" pop-up if granted
+     * while Bluetooth is off, falling back to Settings only if the OS suppresses the pop-up.
+     */
     public static void requestBluetoothPermissions(Activity act) {
         if (act == null) return;
         if (Build.VERSION.SDK_INT >= 31 && !QlBluetooth.hasAllPermissions(act)) {
-            SharedPreferences p = act.getSharedPreferences("ql", Context.MODE_PRIVATE);
-            boolean askedBefore = p.getBoolean("asked_bt_perm", false);
-            boolean canAsk = !askedBefore
-                    || act.shouldShowRequestPermissionRationale("android.permission.BLUETOOTH_CONNECT")
-                    || act.shouldShowRequestPermissionRationale("android.permission.BLUETOOTH_SCAN");
-            if (canAsk) {
-                p.edit().putBoolean("asked_bt_perm", true).apply();
+            java.util.ArrayList<String> missing = new java.util.ArrayList<>(2);
+            if (!QlBluetooth.hasConnectPermission(act)) missing.add("android.permission.BLUETOOTH_CONNECT");
+            if (!QlBluetooth.hasScanPermission(act)) missing.add("android.permission.BLUETOOTH_SCAN");
+            if (!missing.isEmpty()) {
+                lastPermReqCode = REQ_RUNTIME_NEARBY;
+                lastPermReqAtMs = SystemClock.uptimeMillis();
+                lastPermPreRationale = act.shouldShowRequestPermissionRationale("android.permission.BLUETOOTH_CONNECT")
+                        || act.shouldShowRequestPermissionRationale("android.permission.BLUETOOTH_SCAN");
                 try {
-                    act.requestPermissions(new String[]{
-                            "android.permission.BLUETOOTH_CONNECT",
-                            "android.permission.BLUETOOTH_SCAN"
-                    }, 202);
+                    act.requestPermissions(missing.toArray(new String[0]), REQ_RUNTIME_NEARBY);
                     return;
                 } catch (Throwable ignored) {
+                    lastPermReqCode = 0;
                 }
             }
             openAppPermissionsSettings(act);
             return;
         }
+        if (!QlBluetooth.isBluetoothEnabled(act)) {
+            try {
+                act.startActivity(new Intent(android.bluetooth.BluetoothAdapter.ACTION_REQUEST_ENABLE));
+                return;
+            } catch (Throwable ignored) {
+            }
+        }
         openBluetoothSettings(act);
     }
 
-    /** Dynamically counts how many of the 3 app permissions (Overlay, Notifications, Bluetooth) are granted. */
+    /**
+     * Handles onRequestPermissionsResult for native runtime pop-ups: if Android silently suppressed
+     * the pop-up (< 220 ms denied with no rationale before or after), opens the exact OS settings page.
+     */
+    public static void handleRuntimePermissionResult(Activity act, int requestCode,
+                                                     String[] permissions, int[] grantResults) {
+        if (act == null || requestCode == 0 || requestCode != lastPermReqCode) return;
+        long elapsed = SystemClock.uptimeMillis() - lastPermReqAtMs;
+        boolean preRat = lastPermPreRationale;
+        lastPermReqCode = 0;
+
+        if (requestCode == REQ_RUNTIME_NEARBY) {
+            if (QlBluetooth.hasAllPermissions(act)) return;
+            boolean postRat = Build.VERSION.SDK_INT >= 31
+                    && (act.shouldShowRequestPermissionRationale("android.permission.BLUETOOTH_CONNECT")
+                    || act.shouldShowRequestPermissionRationale("android.permission.BLUETOOTH_SCAN"));
+            if (elapsed < 220L && !preRat && !postRat) {
+                openAppPermissionsSettings(act);
+            }
+        } else if (requestCode == REQ_RUNTIME_NOTIF) {
+            if (QlPrintService.canPostNotifications(act)) return;
+            boolean postRat = Build.VERSION.SDK_INT >= 33
+                    && act.shouldShowRequestPermissionRationale("android.permission.POST_NOTIFICATIONS");
+            if (elapsed < 220L && !preRat && !postRat) {
+                openAppNotificationSettings(act);
+            }
+        }
+    }
+
+    /** Dynamically counts how many of the 4 setup items (Print Service, Overlay, Notifications, Nearby Devices) are enabled. */
     public static int countGrantedSetupItems(Context c) {
         if (c == null) return 0;
         int n = 0;
+        if (QlPrintService.isServiceEnabled(c)) n++;
         if (QlPrintService.canOverlayPopup(c)) n++;
         if (QlPrintService.canPostNotifications(c)) n++;
         if (QlBluetooth.hasAllPermissions(c)) n++;
@@ -1120,19 +1251,28 @@ public final class UiHelper {
      */
     public static void showPermissionsDialog(final Activity act, final Runnable[] activeRefreshHolder) {
         if (act == null) return;
+        syncSplitNearbyPermissionIfNeeded(act);
+        final android.app.Dialog dlg = new android.app.Dialog(act, R.style.AppTheme);
+
         ScrollView sv = new ScrollView(act);
         LinearLayout root = new LinearLayout(act);
         root.setOrientation(LinearLayout.VERTICAL);
         int pad = dp(act, 16);
-        root.setPadding(pad, dp(act, 10), pad, dp(act, 6));
+        root.setPadding(pad, dp(act, 12), pad, pad);
 
+        LinearLayout hdr = subScreenHeaderBar(act, act.getString(R.string.perm_dialog_title), null,
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        dlg.dismiss();
+                    }
+                });
         final TextView summaryPill = pill(act, "", R.drawable.bg_pill_info, R.color.status_info_fg);
-        LinearLayout.LayoutParams sumLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        sumLp.bottomMargin = dp(act, 10);
-        root.addView(summaryPill, sumLp);
+        hdr.addView(summaryPill, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        root.addView(hdr);
 
-        // ---- 0. Android Print Service (ONLY shown when inactive; hidden completely when active) ----
+        // ---- 1. Android Print Service (always visible with status + direct Print Settings button) ----
         final LinearLayout pService = subPanel(act);
         TextView tSvc = bodyText(act, act.getString(R.string.perm_print_title), false);
         tSvc.setTypeface(null, Typeface.BOLD);
@@ -1259,13 +1399,13 @@ public final class UiHelper {
                 boolean ovlOk = QlPrintService.canOverlayPopup(act);
                 boolean ntfOk = QlPrintService.canPostNotifications(act);
                 boolean btOk = QlBluetooth.hasAllPermissions(act);
-                int count = (ovlOk ? 1 : 0) + (ntfOk ? 1 : 0) + (btOk ? 1 : 0);
+                int count = (svcOk ? 1 : 0) + (ovlOk ? 1 : 0) + (ntfOk ? 1 : 0) + (btOk ? 1 : 0);
 
-                pService.setVisibility(svcOk ? View.GONE : View.VISIBLE);
+                pService.setVisibility(View.VISIBLE);
                 applyPermPill(act, pillSvc, svcOk, true);
 
-                summaryPill.setText(act.getString(R.string.perm_summary_fmt, count, 3));
-                boolean allGood = svcOk && count == 3;
+                summaryPill.setText(act.getString(R.string.perm_summary_fmt, count, 4));
+                boolean allGood = count == 4;
                 summaryPill.setBackgroundResource(allGood ? R.drawable.bg_pill_ok
                         : (!svcOk ? R.drawable.bg_pill_warn : R.drawable.bg_pill_info));
                 summaryPill.setTextColor(color(act, allGood ? R.color.status_ok_fg
@@ -1291,11 +1431,8 @@ public final class UiHelper {
             activeRefreshHolder[0] = refreshDialog;
         }
 
-        AlertDialog dlg = new AlertDialog.Builder(act)
-                .setTitle(act.getString(R.string.perm_dialog_title))
-                .setView(sv)
-                .setPositiveButton(act.getString(R.string.btn_done), null)
-                .create();
+        dlg.setContentView(sv);
+        applyWindowEdgeToEdge(act, dlg.getWindow(), sv, false);
         dlg.setOnDismissListener(new DialogInterface.OnDismissListener() {
             @Override
             public void onDismiss(DialogInterface dialog) {
@@ -1331,7 +1468,14 @@ public final class UiHelper {
     public static void applyEdgeToEdge(final Activity act, final View contentRoot,
                                        final boolean includeIme) {
         if (act == null || contentRoot == null) return;
-        configureEdgeToEdgeWindow(act);
+        applyWindowEdgeToEdge(act, act.getWindow(), contentRoot, includeIme);
+    }
+
+    /** Applies edge-to-edge WindowInsets to any Activity or full-screen Dialog window. */
+    public static void applyWindowEdgeToEdge(final Context ctx, final android.view.Window win,
+                                             final View contentRoot, final boolean includeIme) {
+        if (ctx == null || contentRoot == null) return;
+        configureEdgeToEdgeWindow(ctx, win);
         if (contentRoot instanceof ScrollView) {
             ((ScrollView) contentRoot).setClipToPadding(false);
         }
@@ -1365,10 +1509,9 @@ public final class UiHelper {
     }
 
     @SuppressWarnings("deprecation")
-    private static void configureEdgeToEdgeWindow(Activity act) {
-        android.view.Window win = act.getWindow();
+    private static void configureEdgeToEdgeWindow(Context ctx, android.view.Window win) {
         if (win == null) return;
-        boolean lightBars = !isNightMode(act);
+        boolean lightBars = !isNightMode(ctx);
         if (Build.VERSION.SDK_INT >= 30) {
             win.setDecorFitsSystemWindows(false);
             if (Build.VERSION.SDK_INT >= 29) {

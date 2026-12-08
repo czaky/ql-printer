@@ -160,10 +160,9 @@ public final class QlNet {
         }
     }
 
-    /** Queries loaded media and printer model from the Brother web interface (default port 80). */
-    public static BrotherRaster.DetectedMedia queryHttpStatus(String ip, int httpPort,
-                                                              int connectMs, int readMs) {
-        long t0 = System.currentTimeMillis();
+    /** Fetches the HTTP status page HTML (returns null on error or non-200). */
+    private static String fetchHttpStatusHtml(String ip, int httpPort,
+                                              int connectMs, int readMs) {
         HttpURLConnection conn = null;
         try {
             URL url = new URL("http", ip, httpPort, "/");
@@ -173,14 +172,22 @@ public final class QlNet {
             conn.setReadTimeout(readMs);
             if (conn.getResponseCode() != 200) return null;
             byte[] resp = readAllLimited(conn.getInputStream(), MAX_HTTP_BYTES);
-            BrotherRaster.DetectedMedia d =
-                    BrotherRaster.parseHttpStatus(new String(resp, StandardCharsets.UTF_8));
-            return d != null ? d.withLatency(System.currentTimeMillis() - t0) : null;
+            return new String(resp, StandardCharsets.UTF_8);
         } catch (IOException e) {
             return null;
         } finally {
             if (conn != null) conn.disconnect();
         }
+    }
+
+    /** Queries loaded media and printer model from the Brother web interface (default port 80). */
+    public static BrotherRaster.DetectedMedia queryHttpStatus(String ip, int httpPort,
+                                                              int connectMs, int readMs) {
+        long t0 = System.currentTimeMillis();
+        String html = fetchHttpStatusHtml(ip, httpPort, connectMs, readMs);
+        if (html == null) return null;
+        BrotherRaster.DetectedMedia d = BrotherRaster.parseHttpStatus(html);
+        return d != null ? d.withLatency(System.currentTimeMillis() - t0) : null;
     }
 
     /**
@@ -223,7 +230,17 @@ public final class QlNet {
         }
     }
 
-    /** Detects loaded media with default timeouts: fused IPP+SNMP -> HTTP -> Raw TCP. */
+    /**
+     * Passive, 100% read-only Brother QL detection & telemetry (SNMP :161, IPP :631, HTTP :80).
+     * NEVER connects to or writes any bytes to Raw TCP :9100, so non-Brother printers (such as
+     * HP JetDirect LaserJets) on the same LAN can NEVER print blank/garbage pages during discovery.
+     */
+    public static BrotherRaster.DetectedMedia detectMediaPassive(String ip,
+                                                                 int connectMs, int readMs) {
+        return detectMediaInternal(ip, 0, null, connectMs, readMs, false);
+    }
+
+    /** Detects loaded media with default timeouts: fused IPP+SNMP -> HTTP -> verified Raw TCP. */
     public static BrotherRaster.DetectedMedia detectMedia(String ip, int rawPort, String model) {
         return detectMedia(ip, rawPort, model, 2000, 2000);
     }
@@ -232,14 +249,26 @@ public final class QlNet {
      * Detects loaded media and authoritative hardware error status across all Brother QL models:
      *   1. Fast UDP SNMP (:161) 32-byte hardware status + IPP (:631) rich telemetry, merged cleanly
      *   2. HTTP (:80) status page fallback / enrichment when SNMP is unavailable during an IPP error
-     *   3. Raw TCP ESC i S on {@code rawPort} fallback
+     *   3. Raw TCP ESC i S on {@code rawPort} fallback ONLY when {@code model} is an already-verified
+     *      Brother QL model AND neither HTTP nor IPP identified a non-Brother device at this IP.
      */
     public static BrotherRaster.DetectedMedia detectMedia(String ip, int rawPort, String model,
                                                           int connectMs, int readMs) {
+        return detectMediaInternal(ip, rawPort, model, connectMs, readMs, true);
+    }
+
+    private static BrotherRaster.DetectedMedia detectMediaInternal(String ip, int rawPort, String model,
+                                                                   int connectMs, int readMs,
+                                                                   boolean allowVerifiedRawFallback) {
         if (ip == null || ip.trim().isEmpty()) return null;
         String host = ip.trim();
         BrotherRaster.DetectedMedia snmp = querySnmpStatus(host, 161, Math.min(600, connectMs));
         BrotherRaster.DetectedMedia ipp = queryIppStatus(host, 631, connectMs, readMs);
+        boolean ippProvedNonBrother = false;
+        if (ipp != null && ipp.model == null && snmp == null) {
+            ippProvedNonBrother = true;
+            ipp = null;
+        }
         if (ipp != null && snmp != null) {
             return BrotherRaster.mergeDetectedMedia(ipp, snmp);
         }
@@ -255,8 +284,19 @@ public final class QlNet {
             }
             return snmp;
         }
-        BrotherRaster.DetectedMedia http = queryHttpStatus(host, 80, connectMs, readMs);
-        if (http != null) return http;
+        long httpT0 = System.currentTimeMillis();
+        String httpHtml = fetchHttpStatusHtml(host, 80, connectMs, readMs);
+        boolean httpProvedNonBrother = false;
+        if (httpHtml != null) {
+            BrotherRaster.DetectedMedia http = BrotherRaster.parseHttpStatus(httpHtml);
+            if (http != null) return http.withLatency(System.currentTimeMillis() - httpT0);
+            if (!httpHtml.trim().isEmpty()) httpProvedNonBrother = true;
+        }
+        if (!allowVerifiedRawFallback || rawPort <= 0
+                || httpProvedNonBrother || ippProvedNonBrother
+                || model == null || BrotherRaster.matchModel(model) == null) {
+            return null;
+        }
         long t0 = System.currentTimeMillis();
         BrotherRaster.DetectedMedia raw =
                 BrotherRaster.parseStatus(queryStatus(host, rawPort, model, connectMs, readMs));

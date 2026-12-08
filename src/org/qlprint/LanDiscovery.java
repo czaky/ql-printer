@@ -87,9 +87,9 @@ public final class LanDiscovery {
             }
             for (String ip : openIps) {
                 QlMdns.DiscoveredPrinter dp = QlMdns.queryUnicast(ip, 500);
-                BrotherRaster.DetectedMedia det = QlNet.detectMedia(
-                        ip, dp != null ? dp.rawPort : 9100,
-                        dp != null ? dp.model : null, 1200, 1200);
+                // Passive read-only verification ONLY (SNMP/IPP/HTTP) — NEVER write bytes to :9100
+                // during LAN discovery so non-Brother printers (e.g. HP JetDirect) never print blank pages!
+                BrotherRaster.DetectedMedia det = QlNet.detectMediaPassive(ip, 1200, 1200);
                 if (dp != null || (det != null && det.model != null)) {
                     results.add(new FoundPrinter(ip, dp, det));
                 }
@@ -182,6 +182,18 @@ public final class LanDiscovery {
         }
     }
 
+    private static boolean anyNwbMissingBluetooth(List<PrinterStore.PrinterEntry> list) {
+        if (list == null) return false;
+        for (PrinterStore.PrinterEntry e : list) {
+            if (e != null && e.model != null
+                    && e.model.toUpperCase(Locale.US).contains("NWB")
+                    && !e.hasBluetooth()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /**
      * Automatically discovers Brother QL printers and syncs live sensor telemetry into {@link PrinterStore}.
      * On cold start (no saved printers) or {@code forceSubnetSweep}, runs mDNS and the /24 subnet
@@ -210,7 +222,7 @@ public final class LanDiscovery {
                 Future<List<QlBluetooth.BtPrinterInfo>> btFut = pool.submit(new Callable<List<QlBluetooth.BtPrinterInfo>>() {
                     @Override
                     public List<QlBluetooth.BtPrinterInfo> call() {
-                        return QlBluetooth.discoverPrinters(c, 3200);
+                        return QlBluetooth.discoverPrinters(c, 5500);
                     }
                 });
                 collectMdns(c, mdnsFut, 1500L);
@@ -220,7 +232,7 @@ public final class LanDiscovery {
                 } catch (Exception ignored) {
                 }
                 try {
-                    List<QlBluetooth.BtPrinterInfo> btFound = btFut.get(4000L, TimeUnit.MILLISECONDS);
+                    List<QlBluetooth.BtPrinterInfo> btFound = btFut.get(6500L, TimeUnit.MILLISECONDS);
                     if (btFound != null) {
                         for (QlBluetooth.BtPrinterInfo bp : btFound) {
                             PrinterStore.upsertFromBluetooth(c, bp, null);
@@ -239,17 +251,38 @@ public final class LanDiscovery {
             }
 
             syncBluetoothPrinters(c, 0);
+            Future<List<QlBluetooth.BtPrinterInfo>> bgBtFut = null;
+            if (anyNwbMissingBluetooth(initial) && QlBluetooth.hasAllPermissions(c)
+                    && QlBluetooth.isBluetoothEnabled(c)) {
+                bgBtFut = pool.submit(new Callable<List<QlBluetooth.BtPrinterInfo>>() {
+                    @Override
+                    public List<QlBluetooth.BtPrinterInfo> call() {
+                        return QlBluetooth.discoverPrinters(c, 5000);
+                    }
+                });
+            }
             Future<List<QlMdns.DiscoveredPrinter>> mdnsFut = startMdnsTask(pool, c, 500, knownIps);
             int onlineCount = 0;
             for (PrinterStore.PrinterEntry e : PrinterStore.loadAll(c)) {
                 if (refreshPrinterSensor(c, e)) onlineCount++;
             }
             collectMdns(c, mdnsFut, 1000L);
+            if (bgBtFut != null) {
+                try {
+                    List<QlBluetooth.BtPrinterInfo> btFound = bgBtFut.get(6000L, TimeUnit.MILLISECONDS);
+                    if (btFound != null) {
+                        for (QlBluetooth.BtPrinterInfo bp : btFound) {
+                            PrinterStore.upsertFromBluetooth(c, bp, null);
+                        }
+                    }
+                } catch (Exception ignored) {
+                }
+            }
             if (onlineCount == 0) {
                 for (String prefix : localSubnets()) {
                     saveFoundPrinters(c, scanSubnet(prefix, 280));
                 }
-                syncBluetoothPrinters(c, 2200);
+                syncBluetoothPrinters(c, 3500);
                 for (PrinterStore.PrinterEntry e : PrinterStore.loadAll(c)) {
                     if (!e.online) refreshPrinterSensor(c, e);
                 }
@@ -266,8 +299,9 @@ public final class LanDiscovery {
         if (host.isEmpty()) return null;
         int p = port > 0 ? port : 9100;
         QlMdns.DiscoveredPrinter dp = QlMdns.queryUnicast(host, 1200);
-        BrotherRaster.DetectedMedia det = QlNet.detectMedia(
-                host, p, dp != null ? dp.model : null);
+        BrotherRaster.DetectedMedia det = (dp != null && dp.model != null)
+                ? QlNet.detectMedia(host, p, dp.model)
+                : QlNet.detectMediaPassive(host, 1800, 1800);
         boolean reachable = dp != null || det != null || QlNet.probe(host, p, 900);
         PrinterStore.PrinterEntry saved;
         if (dp != null) {

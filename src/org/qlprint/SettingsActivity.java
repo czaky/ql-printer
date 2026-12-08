@@ -174,6 +174,7 @@ public class SettingsActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        UiHelper.syncSplitNearbyPermissionIfNeeded(this);
         refreshPermissionUi();
         refreshAllUi();
         PrinterStore.PrinterEntry cur = activePrinter();
@@ -184,13 +185,12 @@ public class SettingsActivity extends Activity {
         pollHandler.postDelayed(pollRunnable, PrinterStore.readPollIntervalMs(prefs));
     }
 
-    private static final int REQ_BT_CONNECT = 202;
-
     @Override
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        UiHelper.handleRuntimePermissionResult(this, requestCode, permissions, grantResults);
         refreshPermissionUi();
-        if (requestCode == REQ_BT_CONNECT && QlBluetooth.hasConnectPermission(this)) {
+        if (requestCode == UiHelper.REQ_RUNTIME_NEARBY && QlBluetooth.hasConnectPermission(this)) {
             runMdnsAndRefreshStatus(true);
         }
     }
@@ -206,10 +206,9 @@ public class SettingsActivity extends Activity {
         }
         if (permStatusBtn != null) {
             int granted = UiHelper.countGrantedSetupItems(this);
-            boolean svcOk = isServiceEnabled();
-            permStatusBtn.setText((svcOk && granted >= 3)
-                    ? getString(R.string.btn_perm_all_ok, granted, 3)
-                    : getString(R.string.btn_perm_progress_fmt, granted, 3));
+            permStatusBtn.setText(granted >= 4
+                    ? getString(R.string.btn_perm_all_ok, granted, 4)
+                    : getString(R.string.btn_perm_progress_fmt, granted, 4));
         }
         if (permDialogRefreshHolder[0] != null) {
             permDialogRefreshHolder[0].run();
@@ -431,13 +430,13 @@ public class SettingsActivity extends Activity {
         TextView btnDiscover = UiHelper.chipButton(this, getString(R.string.btn_auto_discover), new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                if (android.os.Build.VERSION.SDK_INT >= 31 && !QlBluetooth.hasAllPermissions(SettingsActivity.this)
-                        && !prefs.getBoolean("asked_bt_perm", false)) {
-                    prefs.edit().putBoolean("asked_bt_perm", true).apply();
-                    requestPermissions(new String[]{
-                            "android.permission.BLUETOOTH_CONNECT",
-                            "android.permission.BLUETOOTH_SCAN"
-                    }, REQ_BT_CONNECT);
+                if (android.os.Build.VERSION.SDK_INT >= 31 && !QlBluetooth.hasAllPermissions(SettingsActivity.this)) {
+                    if (QlBluetooth.hasConnectPermission(SettingsActivity.this)) {
+                        UiHelper.syncSplitNearbyPermissionIfNeeded(SettingsActivity.this);
+                    } else if (!prefs.getBoolean("auto_scan_bt_prompted", false)) {
+                        prefs.edit().putBoolean("auto_scan_bt_prompted", true).apply();
+                        UiHelper.requestBluetoothPermissions(SettingsActivity.this);
+                    }
                 }
                 runMdnsAndRefreshStatus(true);
             }
@@ -1361,9 +1360,37 @@ public class SettingsActivity extends Activity {
                 getString(R.string.lbl_manual_diecut), dcIds, dcSel);
 
         box.addView(manualBox);
+
+        final AlertDialog[] dlgRef = new AlertDialog[1];
+        TextView btnSetDef = UiHelper.chipButton(this, getString(R.string.btn_set_default),
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        PrinterStore.setDefaultPrinterId(SettingsActivity.this, entry.id);
+                        selectedPrinterId = entry.id;
+                        refreshAllUi();
+                        if (dlgRef[0] != null) dlgRef[0].dismiss();
+                    }
+                });
+        TextView btnRem = UiHelper.chipButton(this, getString(R.string.btn_remove),
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        PrinterStore.remove(SettingsActivity.this, entry.id);
+                        if (entry.id.equals(selectedPrinterId))
+                            selectedPrinterId = null;
+                        refreshAllUi();
+                        if (dlgRef[0] != null) dlgRef[0].dismiss();
+                    }
+                });
+        btnRem.setTextColor(UiHelper.color(this, R.color.status_err_fg));
+        LinearLayout extraRow = UiHelper.buttonRow(this, btnSetDef, btnRem);
+        extraRow.setPadding(0, UiHelper.dp(this, 12), 0, UiHelper.dp(this, 4));
+        box.addView(extraRow);
+
         sv.addView(box);
 
-        new AlertDialog.Builder(this)
+        dlgRef[0] = new AlertDialog.Builder(this)
                 .setTitle(getString(R.string.configure_title, entry.endpointSummary()))
                 .setView(sv)
                 .setPositiveButton(getString(R.string.btn_save), new DialogInterface.OnClickListener() {
@@ -1381,23 +1408,7 @@ public class SettingsActivity extends Activity {
                         refreshAllUi();
                     }
                 })
-                .setNeutralButton(getString(R.string.btn_set_default), new DialogInterface.OnClickListener() {
-                    @Override
-                    public void onClick(DialogInterface d, int w) {
-                        PrinterStore.setDefaultPrinterId(SettingsActivity.this, entry.id);
-                        selectedPrinterId = entry.id;
-                        refreshAllUi();
-                    }
-                })
-                .setNegativeButton(getString(R.string.btn_remove), new DialogInterface.OnClickListener() {
-                    @Override
-                    public void onClick(DialogInterface d, int w) {
-                        PrinterStore.remove(SettingsActivity.this, entry.id);
-                        if (entry.id.equals(selectedPrinterId))
-                            selectedPrinterId = null;
-                        refreshAllUi();
-                    }
-                })
+                .setNegativeButton(getString(R.string.btn_cancel), null)
                 .show();
     }
 

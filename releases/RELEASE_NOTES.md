@@ -5,6 +5,16 @@ Archived APKs are stored under `releases/QL-Printer_v<Version>_code<Build>.apk`.
 
 ---
 
+## v3.7.2 (Build 59) — 2026-12-07
+- **Stop Raw TCP `:9100` Probes on Non-Brother Printers (`QlNet` / `LanDiscovery`):**
+  - Added read-only `QlNet.detectMediaPassive` (SNMP `:161`, IPP `:631`, HTTP `:80` only — zero bytes ever written to TCP `:9100`) for `LanDiscovery.scanSubnet` and manual IP discovery, and guarded `detectMedia`'s raw `:9100` fallback so non-Brother JetDirect printers (e.g. HP LaserJet P2055dn) on the same LAN can never print blank pages during scanning
+- **Android UI & Dialog Navigation Conventions (`UiHelper` / `SettingsActivity` / `AddPrinterActivity` / `PrintOptionsActivity`):**
+  - Converted `Permissions` into a full-screen Android Settings sub-screen with an edge-to-edge top-left `←` Back arrow (`UiHelper.subScreenHeaderBar`, no bottom `"Done"` button) and always-visible `1. Android Print Service` entry (`1..4` across all 5 locales) linking directly to Android Print Service settings
+  - Added top-left `←` Back arrows to `AddPrinterActivity` and `PrintOptionsActivity`, and fixed `Configure Printer` dialog to use standard `Save` / `Cancel` buttons (moving `Set Default` and `Remove` out of `NegativeButton`)
+- **Native In-App System Permission Pop-Ups & Full Classic/BLE Bluetooth Discovery (`UiHelper` / `QlBluetooth` / `LanDiscovery`):**
+  - Trigger Android's native `Activity.requestPermissions` pop-ups directly for **Nearby Devices** and **Notifications** (plus `BluetoothAdapter.ACTION_REQUEST_ENABLE` when Bluetooth is off), auto-syncing `BLUETOOTH_SCAN` when `BLUETOOTH_CONNECT` is already granted under Android's *Nearby devices* group
+  - Added `BluetoothDevice.ACTION_NAME_CHANGED` (Classic Remote Name Request), `SCAN_MODE_LOW_LATENCY` BLE scanning, `5.5–6.5 s` full inquiry window, and automatic background Bluetooth discovery for `*NWB*` printers missing a Bluetooth endpoint
+
 ## v3.7.1 (Build 58) — 2026-12-07
 - **Continuous Sliders (`SeekBar`) & Full-Range Live Preview for Darkness, Photo Gamma, and Photo Crispness (`QlHalftone` / `Rasterizer` / `UiHelper` / `SharePrintActivity` / `SettingsActivity` / `PrintOptionsActivity`):**
   - Replaced the `[-16, +16]` clamped darkness offset in `QlHalftone.enhancePhotoTone` with a full-range continuous highlight-safe exposure LUT across `10%–95%` (eliminating the `10%–45%` dead zone while staying bit-identical at default `70%`), widened `Photo gamma` to `0.55–2.60` (centered at `1.55`), and applied custom gamma curves to intermediate gray tones in `HALFTONE_AUTO` sharp mode

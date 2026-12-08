@@ -133,6 +133,7 @@ public class PrintOptionsActivity extends Activity {
     @Override
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        UiHelper.handleRuntimePermissionResult(this, requestCode, permissions, grantResults);
         if (previewPermBanner != null) {
             SharedPreferences p = getSharedPreferences("ql", MODE_PRIVATE);
             UiHelper.refreshPreviewPermBanner(this, previewPermBanner, p, null);
@@ -147,7 +148,13 @@ public class PrintOptionsActivity extends Activity {
         root.setPadding(pad, pad, pad, pad);
 
         String sub = pInfo != null ? pInfo.getName() : getString(R.string.print_options_subtitle);
-        root.addView(UiHelper.headerBar(this, getString(R.string.print_options_title), sub));
+        root.addView(UiHelper.subScreenHeaderBar(this, getString(R.string.print_options_title), sub,
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        finish();
+                    }
+                }));
 
         // Live media info summary if printer is known
         boolean isDieCut = false;

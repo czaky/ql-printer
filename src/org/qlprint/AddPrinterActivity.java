@@ -41,8 +41,13 @@ public class AddPrinterActivity extends Activity {
         int pad = UiHelper.dp(this, 16);
         root.setPadding(pad, pad, pad, pad);
 
-        root.addView(UiHelper.headerBar(this, getString(R.string.add_printer_title),
-                getString(R.string.add_printer_subtitle)));
+        root.addView(UiHelper.subScreenHeaderBar(this, getString(R.string.add_printer_title),
+                getString(R.string.add_printer_subtitle), new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        finish();
+                    }
+                }));
 
         // Card 1: Wi-Fi Auto-Discovery
         LinearLayout discCard = UiHelper.card(this);

@@ -78,6 +78,16 @@ public final class QlBluetooth {
         return hasConnectPermission(ctx) && hasScanPermission(ctx);
     }
 
+    public static boolean isBluetoothEnabled(Context ctx) {
+        BluetoothAdapter adapter = getAdapter(ctx);
+        if (adapter == null) return false;
+        try {
+            return adapter.isEnabled();
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
     private static BluetoothAdapter getAdapter(Context ctx) {
         if (ctx == null || !hasConnectPermission(ctx)) return null;
         try {
@@ -142,14 +152,15 @@ public final class QlBluetooth {
         final Context appCtx = ctx.getApplicationContext();
         final CountDownLatch finishLatch = new CountDownLatch(1);
         final long startMs = System.currentTimeMillis();
-        final int boundedMs = Math.min(4500, Math.max(800, activeScanMs));
+        final int boundedMs = Math.min(6500, Math.max(1000, activeScanMs));
 
         BroadcastReceiver receiver = new BroadcastReceiver() {
             @Override
             public void onReceive(Context context, Intent intent) {
                 if (intent == null) return;
                 String action = intent.getAction();
-                if (BluetoothDevice.ACTION_FOUND.equals(action)) {
+                if (BluetoothDevice.ACTION_FOUND.equals(action)
+                        || BluetoothDevice.ACTION_NAME_CHANGED.equals(action)) {
                     try {
                         BluetoothDevice dev = intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE);
                         String extraName = intent.getStringExtra(BluetoothDevice.EXTRA_NAME);
@@ -170,7 +181,7 @@ public final class QlBluetooth {
                     } catch (Throwable ignored) {
                     }
                 } else if (BluetoothAdapter.ACTION_DISCOVERY_FINISHED.equals(action)) {
-                    if (System.currentTimeMillis() - startMs >= 1800L) {
+                    if (System.currentTimeMillis() - startMs >= 3500L) {
                         finishLatch.countDown();
                     }
                 }
@@ -185,6 +196,7 @@ public final class QlBluetooth {
         try {
             IntentFilter filter = new IntentFilter();
             filter.addAction(BluetoothDevice.ACTION_FOUND);
+            filter.addAction(BluetoothDevice.ACTION_NAME_CHANGED);
             filter.addAction(BluetoothAdapter.ACTION_DISCOVERY_FINISHED);
             if (Build.VERSION.SDK_INT >= 33) {
                 appCtx.registerReceiver(receiver, filter, Context.RECEIVER_EXPORTED);
@@ -221,7 +233,11 @@ public final class QlBluetooth {
                             }
                         }
                     };
-                    leScanner.startScan(leCallback);
+                    android.bluetooth.le.ScanSettings leSettings =
+                            new android.bluetooth.le.ScanSettings.Builder()
+                                    .setScanMode(android.bluetooth.le.ScanSettings.SCAN_MODE_LOW_LATENCY)
+                                    .build();
+                    leScanner.startScan(null, leSettings, leCallback);
                     startedLe = true;
                 }
             } catch (Throwable ignored) {
