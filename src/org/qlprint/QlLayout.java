@@ -1374,18 +1374,47 @@ public final class QlLayout {
     }
 
     /**
-     * Computes an adaptive "halfway" (geometric-mean) context zoom factor [1.0 .. 3.4] for a
-     * rotated normalized crop [u0, v0, u1, v1] so small QR/barcode crops on large pages stay
-     * ~38-50% of the preview canvas with surrounding page context rather than shrinking tiny.
+     * Computes an adaptive context zoom factor [1.0 .. 6.0] for a rotated normalized crop
+     * [u0, v0, u1, v1] so small QR codes or fine details (5%-12% of a large page) fill
+     * ~38-55% of the preview canvas with surrounding page context rather than shrinking tiny.
      */
     public static float computeAdaptiveCropZoom(float[] rotNorm) {
         if (rotNorm == null || rotNorm.length < 4) return 1.0f;
-        float cw = Math.max(0.03f, Math.min(1.0f, rotNorm[2] - rotNorm[0]));
-        float ch = Math.max(0.03f, Math.min(1.0f, rotNorm[3] - rotNorm[1]));
+        float cw = Math.max(0.02f, Math.min(1.0f, rotNorm[2] - rotNorm[0]));
+        float ch = Math.max(0.02f, Math.min(1.0f, rotNorm[3] - rotNorm[1]));
         float maxSpan = Math.max(cw, ch);
-        float winSpan = Math.min(1.0f, Math.max((float) Math.sqrt(maxSpan), maxSpan * 1.65f));
-        float zoom = 1.0f / Math.max(0.28f, winSpan);
-        return Math.max(1.0f, Math.min(3.4f, zoom));
+        float winSpan = Math.min(1.0f, Math.max((float) Math.pow(maxSpan, 0.62), maxSpan * 1.80f));
+        float zoom = 1.0f / Math.max(0.165f, winSpan);
+        return Math.max(1.0f, Math.min(6.0f, zoom));
+    }
+
+    /**
+     * Computes a preview-preserving isotropic crop zoom factor [1.0 .. 32.0] so that:
+     *  1) Clicking a crop handle makes the cropped QR/detail only slightly smaller (~82% of its
+     *     resting preview size restW x restH) to reveal a comfortable 4-side page-context halo.
+     *  2) Moving any handle outward immediately and smoothly zooms out proportionally toward 1.0x
+     *     across all 4 directions, even for tiny 3%-5% QR codes on full pages.
+     */
+    public static float computePreviewPreservingCropZoom(
+            float[] rotNorm, float baseW, float baseH,
+            float restW, float restH, float maxBoxW, float maxBoxH) {
+        if (rotNorm == null || rotNorm.length < 4 || baseW <= 1f || baseH <= 1f) return 1.0f;
+        float cw = Math.max(0.02f, Math.min(1.0f, rotNorm[2] - rotNorm[0]));
+        float ch = Math.max(0.02f, Math.min(1.0f, rotNorm[3] - rotNorm[1]));
+        float unzoomedW = Math.max(1f, cw * baseW);
+        float unzoomedH = Math.max(1f, ch * baseH);
+
+        float boxW = Math.max(1f, maxBoxW);
+        float boxH = Math.max(1f, maxBoxH);
+        float targetFrac = 0.82f;
+        if (restW > 1f && restH > 1f) {
+            float restRatio = Math.max(restW / boxW, restH / boxH);
+            targetFrac = Math.max(0.72f, Math.min(0.90f, 0.82f * restRatio));
+        }
+        float targetBoxW = boxW * targetFrac;
+        float targetBoxH = boxH * targetFrac;
+        float zoom = Math.min(targetBoxW / unzoomedW, targetBoxH / unzoomedH);
+        return Math.max(1.0f, Math.min(32.0f, zoom));
     }
 
     /**

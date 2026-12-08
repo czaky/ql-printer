@@ -440,7 +440,35 @@ public class TestRotate {
         float zFull = QlLayout.computeAdaptiveCropZoom(new float[]{0.05f, 0.05f, 0.90f, 0.90f});
         check("v3.7.6 computeAdaptiveCropZoom meets small QR halfway (" + String.format("%.2f", zQr)
                         + "x > " + String.format("%.2f", zHalf) + "x > " + String.format("%.2f", zFull) + "x)",
-                zQr >= 2.2f && zQr <= 3.4f && zHalf > 1.05f && zHalf < 1.8f && Math.abs(zFull - 1.0f) < 1e-4f);
+                zQr >= 2.2f && zQr <= 4.0f && zHalf > 1.05f && zHalf < 1.8f && Math.abs(zFull - 1.0f) < 1e-4f);
+
+        // v3.7.7: Preview-preserving isotropic crop zoom (~82% resting size on click, smooth zoom-out on expand)
+        float z05 = QlLayout.computePreviewPreservingCropZoom(
+                new float[]{0.45f, 0.45f, 0.50f, 0.50f}, 600f, 850f, 340f, 480f, 440f, 490f);
+        float drawW05 = 0.05f * 600f * z05;
+        float drawH05 = 0.05f * 850f * z05;
+        check("v3.7.7 5% QR stays ~82% of resting preview on click ("
+                        + String.format("%.1f%% x %.1f%%", 100f * drawW05 / 340f, 100f * drawH05 / 480f) + ")",
+                drawW05 >= 0.76f * 340f && drawW05 <= 0.88f * 340f
+                && drawH05 >= 0.76f * 480f && drawH05 <= 0.88f * 480f);
+
+        float z03 = QlLayout.computePreviewPreservingCropZoom(
+                new float[]{0.47f, 0.47f, 0.50f, 0.50f}, 600f, 850f, 340f, 480f, 440f, 490f);
+        float drawW03 = 0.03f * 600f * z03;
+        float drawH03 = 0.03f * 850f * z03;
+        check("v3.7.7 tiny 3% QR stays >= 75% of resting preview on click ("
+                        + String.format("%.1f%% x %.1f%%", 100f * drawW03 / 340f, 100f * drawH03 / 480f) + ")",
+                drawW03 >= 0.75f * 340f && drawH03 >= 0.75f * 480f);
+
+        float z15 = QlLayout.computePreviewPreservingCropZoom(
+                new float[]{0.40f, 0.40f, 0.55f, 0.55f}, 600f, 850f, 340f, 480f, 440f, 490f);
+        float z40 = QlLayout.computePreviewPreservingCropZoom(
+                new float[]{0.30f, 0.30f, 0.70f, 0.70f}, 600f, 850f, 340f, 480f, 440f, 490f);
+        float z100 = QlLayout.computePreviewPreservingCropZoom(
+                new float[]{0.0f, 0.0f, 1.0f, 1.0f}, 600f, 850f, 340f, 480f, 440f, 490f);
+        check("v3.7.7 outward expansion monotonically zooms out to 1.0x ("
+                        + String.format("%.2fx > %.2fx > %.2fx > %.2fx", z05, z15, z40, z100) + ")",
+                z05 > z15 && z15 > z40 && z40 > z100 && Math.abs(z100 - 1.0f) < 1e-4f);
 
         boolean moveOk = true;
         float[] box0 = new float[]{0.20f, 0.30f, 0.40f, 0.60f};

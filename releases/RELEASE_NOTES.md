@@ -5,6 +5,13 @@ Archived APKs are stored under `releases/QL-Printer_v<Version>_code<Build>.apk`.
 
 ---
 
+## v3.7.7 (Build 64) — 2026-12-07
+- **Preview-Preserving Isotropic 4-Way Crop Drag (`QlLayout` / `LabelPreviewView`):**
+  - Added `QlLayout.computePreviewPreservingCropZoom` (`1.0×–32.0×`) so clicking any crop handle makes a small QR code or detail only slightly smaller (~82% of its resting preview size) with a comfortable 4-side page-context halo, rather than dramatically shrinking it
+  - Replaced directional clamping with symmetric `24 dp` outer margins, adaptive `48 dp` 4-side comfort framing, and `52%` 4-way overscroll so corner and edge QR codes center cleanly and feel identical in all 4 directions (Left, Right, Up, Down)
+  - Added 60-fps isotropic 4-edge continuous auto-expand (`46 dp` edge zone, `95–375 dp/s` physical speed) and damped exponential camera catch-up (`tau = 0.20 s` zooming out; `tau = 1.15 s` during fast inward sweeps, `0.34 s` when slowing) so outward drags smoothly zoom the page out behind your finger without repeated lift-and-drag clutching
+  - Added a `150 ms` zero-jump cubic ease-out enter glide starting from `handleRect` and an automatic unobstructed opposite-corner zoomed detail callout (`138 dp`) when sweeping onto tiny crops or thin strips
+
 ## v3.7.6 (Build 63) — 2026-12-07
 - **Adaptive "Halfway" Crop Zoom, Outward L-Brackets & Whole-Box Pan (`QlLayout` / `LabelPreviewView`):**
   - Added `QlLayout.computeAdaptiveCropZoom` (geometric-mean context zoom `1.0×–3.4×`) and finger-anchored framing in `LabelPreviewView` so dragging a handle on a small QR code inside a large page keeps the QR ~40–50% of the preview card with 2.5×–3.4× finer drag precision, and smoothly auto-zooms out / edge-pans as you expand outward toward the full page
