@@ -176,23 +176,23 @@
     <string name="lbl_crop_mode">Wykrywanie etykiet</string>
     <string name="lbl_photo_gamma_short">Gamma foto</string>
     <string name="lbl_darkness_short">Czerń</string>
-    <string name="lbl_fit_mode">Skalowanie</string>
+    <string name="lbl_fit_mode">Dopasowanie</string>
     <string name="lbl_cutter_mode">Odcinanie</string>
     <string name="lbl_orientation">Orientacja</string>
 
     <!-- Zaawansowane i diagnostyka -->
     <string name="advanced_section">Zaawans.</string>
-    <string name="lbl_threshold">Czerń % (10–95, dom. 70)</string>
-    <string name="lbl_photo_gamma">Gamma foto (0.80–2.40, dom. 1.55)</string>
-    <string name="lbl_photo_sharpen">Ostrość foto % (0–100, dom. 25)</string>
+    <string name="lbl_threshold">Czerń</string>
+    <string name="lbl_photo_gamma">Gamma foto</string>
+    <string name="lbl_photo_sharpen">Ostrość foto</string>
     <string name="sw_photo_contrast">Auto-kontrast (foto)</string>
     <string name="sw_photo_contrast_sub">Pełny zakres tonalny</string>
-    <string name="lbl_crop_margin">Margines kadru (mm, 0–10, dom. 2)</string>
-    <string name="lbl_max_len">Maks. dł. (mm, dom. 250)</string>
+    <string name="lbl_crop_margin">Margines kadru</string>
+    <string name="lbl_max_len">Maks. długość (mm)</string>
     <string name="sw_allow_long">Długie etykiety (do 3 m)</string>
     <string name="sw_allow_long_sub">Pomiń limit długości</string>
-    <string name="lbl_poll_interval">Odświeżanie (s, 2–60, dom. 5)</string>
-    <string name="lbl_net_timeout">Limit czasu sieci (ms, dom. 1500)</string>
+    <string name="lbl_poll_interval">Odświeżanie</string>
+    <string name="lbl_net_timeout">Limit czasu sieci (ms)</string>
     <string name="btn_reset_adv">Domyślne</string>
     <string name="fb_defaults_reset">Przywrócono ustawienia domyślne.</string>
     <string name="no_log_entries">Brak logów.</string>
@@ -301,7 +301,7 @@
     </string-array>
 
     <string-array name="fit_modes">
-        <item>Dopasuj</item>
+        <item>Całość wewnątrz</item>
         <item>Wypełnij szer.</item>
         <item>Wypełnij wys.</item>
         <item>Rozciągnij</item>
@@ -364,4 +364,5 @@
     <string name="guide_card2_hdr">Wyświetlanie nad aplik.</string>
     <string name="guide_card2_toggle">Zezwól na wyświetlanie nad aplik.</string>
     <string name="guide_overlay_caption">Zezwól tej aplikacji na wyświetlanie nad innymi</string>
+    <string name="lbl_needs_overlay_perm">Wymaga uprawnienia nakładki</string>
 </resources>

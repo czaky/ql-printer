@@ -24,6 +24,7 @@ import android.widget.CompoundButton;
 import android.widget.EditText;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.Spinner;
 import android.widget.Switch;
 import android.widget.TextView;
@@ -928,57 +929,209 @@ public final class UiHelper {
                 && !QlPrintService.canPostNotifications(c);
     }
 
-    /** Compact status panel under "Preview before printing" that updates dynamically for all 3 permission states. */
+    /** Borderless container below "Preview before printing" for the clickable orange overlay link. */
     public static LinearLayout buildPreviewPermBanner(Activity act) {
-        LinearLayout panel = subPanel(act);
+        LinearLayout panel = new LinearLayout(act);
+        panel.setOrientation(LinearLayout.VERTICAL);
         refreshPreviewPermBanner(act, panel, act.getSharedPreferences("ql", Context.MODE_PRIVATE), null);
         return panel;
     }
 
-    /** Refreshes the inline preview permission banner with live overlay/notification status and checklist launcher. */
+    /**
+     * Hides completely when overlay permission is active (or preview-before-printing is off).
+     * When inactive, shows a single clickable orange "Needs overlay permission" line that opens
+     * the Permissions dialog.
+     */
     public static void refreshPreviewPermBanner(final Activity act, LinearLayout panel,
                                                 SharedPreferences p, final Runnable openChecklist) {
         if (act == null || panel == null) return;
-        if (Build.VERSION.SDK_INT < 23 || !PrinterStore.readPreviewPrintService(p)) {
+        panel.removeAllViews();
+        if (Build.VERSION.SDK_INT < 23
+                || !PrinterStore.readPreviewPrintService(p)
+                || QlPrintService.canOverlayPopup(act)) {
             panel.setVisibility(View.GONE);
             return;
         }
         panel.setVisibility(View.VISIBLE);
-        panel.removeAllViews();
-
-        boolean overlayOk = QlPrintService.canOverlayPopup(act);
-        boolean notifOk = QlPrintService.canPostNotifications(act);
-        View.OnClickListener openClick = new View.OnClickListener() {
+        TextView tv = new TextView(act);
+        tv.setText(act.getString(R.string.lbl_needs_overlay_perm));
+        tv.setTextSize(13);
+        tv.setTypeface(null, Typeface.BOLD);
+        tv.setTextColor(color(act, R.color.status_warn_fg));
+        tv.setPadding(dp(act, 2), dp(act, 2), dp(act, 8), dp(act, 8));
+        TypedValue outVal = new TypedValue();
+        if (act.getTheme().resolveAttribute(android.R.attr.selectableItemBackground, outVal, true)) {
+            tv.setBackgroundResource(outVal.resourceId);
+        }
+        tv.setClickable(true);
+        tv.setFocusable(true);
+        tv.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 if (openChecklist != null) openChecklist.run();
-                else openPreviewPermissionSetup(act);
+                else showPermissionsDialog(act, null);
+            }
+        });
+        panel.addView(tv, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+    }
+
+    /**
+     * Interactive, live-refreshing Permissions dialog shared by SettingsActivity and PrintOptionsActivity:
+     *   1. Display Over Other Apps (Step 1 FIRST: App permissions → red-highlighted "All permissions",
+     *      Step 2 SECOND: Display over other apps toggle)
+     *   2. Preview Notifications fallback
+     */
+    public static void showPermissionsDialog(final Activity act, final Runnable[] activeRefreshHolder) {
+        if (act == null) return;
+        ScrollView sv = new ScrollView(act);
+        LinearLayout root = new LinearLayout(act);
+        root.setOrientation(LinearLayout.VERTICAL);
+        int pad = dp(act, 16);
+        root.setPadding(pad, dp(act, 10), pad, dp(act, 6));
+
+        final TextView summaryPill = pill(act, "", R.drawable.bg_pill_info, R.color.status_info_fg);
+        LinearLayout.LayoutParams sumLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        sumLp.bottomMargin = dp(act, 10);
+        root.addView(summaryPill, sumLp);
+
+        // ---- 1. Display Over Other Apps (+ 2-Step Visual Mini-Screen Walkthrough) ----
+        LinearLayout p2 = subPanel(act);
+        TextView t2 = bodyText(act, act.getString(R.string.perm_overlay_title), false);
+        t2.setTypeface(null, Typeface.BOLD);
+        final TextView pill2 = pill(act, "", R.drawable.bg_pill_info, R.color.status_info_fg);
+        p2.addView(headerWithAction(act, t2, pill2));
+        TextView d2 = bodyText(act, act.getString(R.string.perm_overlay_desc), true);
+        d2.setTextSize(12);
+        d2.setPadding(0, dp(act, 4), 0, dp(act, 8));
+        p2.addView(d2);
+
+        // Step 1 FIRST: App permissions → top-right "All permissions" (highlighted in RED)
+        final TextView restrictedTip = bodyText(act, act.getString(R.string.perm_restricted_tip), true);
+        restrictedTip.setTextSize(11.5f);
+        restrictedTip.setPadding(0, 0, 0, dp(act, 6));
+        p2.addView(restrictedTip);
+
+        final PermissionGuideView guideAllPerms =
+                new PermissionGuideView(act, PermissionGuideView.MODE_ALL_PERMS);
+        LinearLayout.LayoutParams g1Lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        g1Lp.bottomMargin = dp(act, 8);
+        p2.addView(guideAllPerms, g1Lp);
+
+        final TextView btnAppPerms = chipButton(act, act.getString(R.string.btn_perm_step1_appinfo),
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        openAppPermissionsSettings(act);
+                    }
+                });
+        LinearLayout.LayoutParams s1Lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        s1Lp.bottomMargin = dp(act, 10);
+        p2.addView(btnAppPerms, s1Lp);
+
+        // Step 2 SECOND: Display over other apps toggle
+        final PermissionGuideView guideOverlay =
+                new PermissionGuideView(act, PermissionGuideView.MODE_OVERLAY);
+        LinearLayout.LayoutParams g2Lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        g2Lp.bottomMargin = dp(act, 8);
+        p2.addView(guideOverlay, g2Lp);
+
+        final TextView btnOverlay = primaryButton(act, act.getString(R.string.btn_perm_step2_overlay),
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        openOverlayPermissionSettings(act);
+                    }
+                });
+        p2.addView(btnOverlay, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        root.addView(p2);
+
+        // ---- 2. Preview Notifications ----
+        LinearLayout p3 = subPanel(act);
+        TextView t3 = bodyText(act, act.getString(R.string.perm_notif_title), false);
+        t3.setTypeface(null, Typeface.BOLD);
+        final TextView pill3 = pill(act, "", R.drawable.bg_pill_info, R.color.status_info_fg);
+        p3.addView(headerWithAction(act, t3, pill3));
+        TextView d3 = bodyText(act, act.getString(R.string.perm_notif_desc), true);
+        d3.setTextSize(12);
+        d3.setPadding(0, dp(act, 4), 0, dp(act, 8));
+        p3.addView(d3);
+        final TextView btn3 = chipButton(act, act.getString(R.string.btn_perm_allow_notif),
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        openPreviewPermissionSetup(act);
+                    }
+                });
+        p3.addView(btn3, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        root.addView(p3);
+
+        sv.addView(root);
+
+        final Runnable refreshDialog = new Runnable() {
+            @Override
+            public void run() {
+                boolean ovlOk = QlPrintService.canOverlayPopup(act);
+                boolean ntfOk = QlPrintService.canPostNotifications(act);
+                int count = (ovlOk ? 1 : 0) + (ntfOk ? 1 : 0);
+
+                summaryPill.setText(act.getString(R.string.perm_summary_fmt, count, 2));
+                summaryPill.setBackgroundResource(count == 2 ? R.drawable.bg_pill_ok : R.drawable.bg_pill_info);
+                summaryPill.setTextColor(color(act, count == 2 ? R.color.status_ok_fg : R.color.status_info_fg));
+
+                applyPermPill(act, pill2, ovlOk, false);
+                applyPermPill(act, pill3, ntfOk, false);
+
+                boolean showStep1 = Build.VERSION.SDK_INT >= 33 && !ovlOk;
+                guideAllPerms.setVisibility(showStep1 ? View.VISIBLE : View.GONE);
+                restrictedTip.setVisibility(showStep1 ? View.VISIBLE : View.GONE);
+                btnAppPerms.setVisibility(showStep1 ? View.VISIBLE : View.GONE);
+                guideOverlay.setState(ovlOk);
+                btnOverlay.setText(act.getString(showStep1
+                        ? R.string.btn_perm_step2_overlay : R.string.btn_perm_open_overlay));
             }
         };
-
-        if (overlayOk) {
-            TextView okTv = bodyText(act, act.getString(R.string.banner_overlay_active), false);
-            okTv.setTextSize(12);
-            okTv.setTypeface(null, Typeface.BOLD);
-            okTv.setTextColor(color(act, R.color.status_ok_fg));
-            TextView chkBtn = chipButton(act, act.getString(R.string.btn_permissions_short), openClick);
-            chkBtn.setTextSize(11);
-            chkBtn.setMinHeight(dp(act, 32));
-            chkBtn.setPadding(dp(act, 10), dp(act, 4), dp(act, 10), dp(act, 4));
-            panel.addView(headerWithAction(act, okTv, chkBtn));
-            return;
+        refreshDialog.run();
+        if (activeRefreshHolder != null && activeRefreshHolder.length > 0) {
+            activeRefreshHolder[0] = refreshDialog;
         }
 
-        TextView msg = bodyText(act,
-                act.getString(notifOk ? R.string.banner_overlay_recommended : R.string.banner_popup_perm),
-                true);
-        msg.setTextSize(12);
-        msg.setPadding(0, 0, 0, dp(act, 8));
-        panel.addView(msg);
-        TextView btn = chipButton(act,
-                act.getString(notifOk ? R.string.btn_setup_overlay : R.string.btn_setup_permissions),
-                openClick);
-        panel.addView(btn, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        AlertDialog dlg = new AlertDialog.Builder(act)
+                .setTitle(act.getString(R.string.perm_dialog_title))
+                .setView(sv)
+                .setPositiveButton(act.getString(R.string.btn_done), null)
+                .create();
+        dlg.setOnDismissListener(new DialogInterface.OnDismissListener() {
+            @Override
+            public void onDismiss(DialogInterface dialog) {
+                if (activeRefreshHolder != null && activeRefreshHolder.length > 0
+                        && activeRefreshHolder[0] == refreshDialog) {
+                    activeRefreshHolder[0] = null;
+                }
+            }
+        });
+        dlg.show();
+    }
+
+    private static void applyPermPill(Context c, TextView pill, boolean granted, boolean required) {
+        if (granted) {
+            pill.setText("\u2714 " + c.getString(R.string.perm_pill_ok));
+            pill.setBackgroundResource(R.drawable.bg_pill_ok);
+            pill.setTextColor(color(c, R.color.status_ok_fg));
+        } else if (required) {
+            pill.setText(c.getString(R.string.perm_pill_req));
+            pill.setBackgroundResource(R.drawable.bg_pill_warn);
+            pill.setTextColor(color(c, R.color.status_warn_fg));
+        } else {
+            pill.setText(c.getString(R.string.perm_pill_opt));
+            pill.setBackgroundResource(R.drawable.bg_pill_info);
+            pill.setTextColor(color(c, R.color.status_info_fg));
+        }
     }
 }

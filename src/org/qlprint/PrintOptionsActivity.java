@@ -192,10 +192,28 @@ public class PrintOptionsActivity extends Activity {
         UiHelper.refreshPreviewPermBanner(this, previewPermBanner, p, null);
         optCard.addView(previewPermBanner);
 
+        // 1. Scope & Layout
         printScopeSpin = UiHelper.addLabeledSpinner(this, optCard,
                 getString(R.string.lbl_print_scope),
                 getResources().getStringArray(R.array.print_scope_modes), printScope);
 
+        if (isDieCut) {
+            fitSpin = UiHelper.addLabeledSpinner(this, optCard,
+                    getString(R.string.lbl_fit_mode),
+                    getResources().getStringArray(R.array.fit_modes), fitMode);
+        }
+        rotSpin = UiHelper.addLabeledSpinner(this, optCard,
+                getString(R.string.lbl_orientation),
+                getResources().getStringArray(R.array.orientation_modes), rotMode);
+        cutSpin = UiHelper.addLabeledSpinner(this, optCard,
+                getString(R.string.lbl_cutter_mode),
+                getResources().getStringArray(R.array.cut_modes), cutMode);
+        halftoneSpin = UiHelper.addLabeledSpinner(this, optCard,
+                getString(R.string.lbl_graphics_mode),
+                getResources().getStringArray(R.array.halftone_modes), halftoneMode);
+
+        // 2. Detection, Roll & Thermal Overrides
+        optCard.addView(UiHelper.divider(this));
         cropSwitchesBox = new LinearLayout(this);
         cropSwitchesBox.setOrientation(LinearLayout.VERTICAL);
         cropSwitchesBox.addView(UiHelper.switchRow(this, getString(R.string.sw_auto_crop),
@@ -235,15 +253,32 @@ public class PrintOptionsActivity extends Activity {
                     }
                 }));
 
-        optCard.addView(UiHelper.divider(this));
-
         cropSpin = UiHelper.addLabeledSpinner(this, optCard,
                 getString(R.string.lbl_crop_mode),
                 getResources().getStringArray(R.array.crop_modes), cropMode);
 
-        halftoneSpin = UiHelper.addLabeledSpinner(this, optCard,
-                getString(R.string.lbl_graphics_mode),
-                getResources().getStringArray(R.array.halftone_modes), halftoneMode);
+        TextView[] darkOut = new TextView[1];
+        optCard.addView(UiHelper.stepperRow(this, getString(R.string.lbl_darkness_short),
+                optThresholdPct + "%",
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        if (optThresholdPct > 10) {
+                            optThresholdPct = Math.max(10, optThresholdPct - 5);
+                            darknessValText.setText(optThresholdPct + "%");
+                        }
+                    }
+                },
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        if (optThresholdPct < 95) {
+                            optThresholdPct = Math.min(95, optThresholdPct + 5);
+                            darknessValText.setText(optThresholdPct + "%");
+                        }
+                    }
+                }, darkOut));
+        darknessValText = darkOut[0];
 
         gammaBox = new LinearLayout(this);
         gammaBox.setOrientation(LinearLayout.VERTICAL);
@@ -279,43 +314,6 @@ public class PrintOptionsActivity extends Activity {
             }
             @Override public void onNothingSelected(AdapterView<?> parent) {}
         });
-
-        TextView[] darkOut = new TextView[1];
-        optCard.addView(UiHelper.stepperRow(this, getString(R.string.lbl_darkness_short),
-                optThresholdPct + "%",
-                new View.OnClickListener() {
-                    @Override
-                    public void onClick(View v) {
-                        if (optThresholdPct > 10) {
-                            optThresholdPct = Math.max(10, optThresholdPct - 5);
-                            darknessValText.setText(optThresholdPct + "%");
-                        }
-                    }
-                },
-                new View.OnClickListener() {
-                    @Override
-                    public void onClick(View v) {
-                        if (optThresholdPct < 95) {
-                            optThresholdPct = Math.min(95, optThresholdPct + 5);
-                            darknessValText.setText(optThresholdPct + "%");
-                        }
-                    }
-                }, darkOut));
-        darknessValText = darkOut[0];
-
-        optCard.addView(UiHelper.divider(this));
-
-        if (isDieCut) {
-            fitSpin = UiHelper.addLabeledSpinner(this, optCard,
-                    getString(R.string.lbl_fit_mode),
-                    getResources().getStringArray(R.array.fit_modes), fitMode);
-        }
-        cutSpin = UiHelper.addLabeledSpinner(this, optCard,
-                getString(R.string.lbl_cutter_mode),
-                getResources().getStringArray(R.array.cut_modes), cutMode);
-        rotSpin = UiHelper.addLabeledSpinner(this, optCard,
-                getString(R.string.lbl_orientation),
-                getResources().getStringArray(R.array.orientation_modes), rotMode);
 
         root.addView(optCard);
 

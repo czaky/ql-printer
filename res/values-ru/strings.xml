@@ -176,23 +176,23 @@
     <string name="lbl_crop_mode">Поиск этикетки</string>
     <string name="lbl_photo_gamma_short">Гамма фото</string>
     <string name="lbl_darkness_short">Плотность</string>
-    <string name="lbl_fit_mode">Масштаб</string>
+    <string name="lbl_fit_mode">Размещение</string>
     <string name="lbl_cutter_mode">Отрезка</string>
     <string name="lbl_orientation">Ориентация</string>
 
     <!-- Дополнительно -->
     <string name="advanced_section">Ещё</string>
-    <string name="lbl_threshold">Плотность % (10–95, умолч. 70)</string>
-    <string name="lbl_photo_gamma">Гамма фото (0.80–2.40, умолч. 1.55)</string>
-    <string name="lbl_photo_sharpen">Резкость фото % (0–100, умолч. 25)</string>
+    <string name="lbl_threshold">Плотность</string>
+    <string name="lbl_photo_gamma">Гамма фото</string>
+    <string name="lbl_photo_sharpen">Резкость фото</string>
     <string name="sw_photo_contrast">Автоконтраст (фото)</string>
     <string name="sw_photo_contrast_sub">Полный динамический диапазон</string>
-    <string name="lbl_crop_margin">Поле обрезки (мм, 0–10, умолч. 2)</string>
-    <string name="lbl_max_len">Макс. длина (мм, 250)</string>
+    <string name="lbl_crop_margin">Поле обрезки</string>
+    <string name="lbl_max_len">Макс. длина (мм)</string>
     <string name="sw_allow_long">Длинные (до 3 м)</string>
     <string name="sw_allow_long_sub">Снять лимит длины</string>
-    <string name="lbl_poll_interval">Опрос статуса (сек, 2–60, умолч. 5)</string>
-    <string name="lbl_net_timeout">Таймаут сети (мс, умолч. 1500)</string>
+    <string name="lbl_poll_interval">Опрос статуса</string>
+    <string name="lbl_net_timeout">Таймаут сети (мс)</string>
     <string name="btn_reset_adv">Сбросить</string>
     <string name="fb_defaults_reset">Настройки по умолчанию восстановлены.</string>
     <string name="no_log_entries">Журнал пуст.</string>
@@ -301,7 +301,7 @@
     </string-array>
 
     <string-array name="fit_modes">
-        <item>Вписать</item>
+        <item>Вписать целиком</item>
         <item>По ширине</item>
         <item>По высоте</item>
         <item>Растянуть</item>
@@ -364,4 +364,5 @@
     <string name="guide_card2_hdr">Поверх других прилож.</string>
     <string name="guide_card2_toggle">Разрешить поверх других прилож.</string>
     <string name="guide_overlay_caption">Разрешить показ поверх других приложений</string>
+    <string name="lbl_needs_overlay_perm">Требуется разрешение поверх окон</string>
 </resources>

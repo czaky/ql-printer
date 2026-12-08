@@ -176,23 +176,23 @@
     <string name="lbl_crop_mode">Label detection</string>
     <string name="lbl_photo_gamma_short">Photo gamma</string>
     <string name="lbl_darkness_short">Darkness</string>
-    <string name="lbl_fit_mode">Scaling</string>
+    <string name="lbl_fit_mode">Label fit</string>
     <string name="lbl_cutter_mode">Cutter</string>
     <string name="lbl_orientation">Orientation</string>
 
     <!-- Advanced & Diagnostics -->
     <string name="advanced_section">Advanced</string>
-    <string name="lbl_threshold">Darkness % (10–95, def. 70)</string>
-    <string name="lbl_photo_gamma">Photo gamma (0.80–2.40, def. 1.55)</string>
-    <string name="lbl_photo_sharpen">Photo crispness % (0–100, def. 25)</string>
+    <string name="lbl_threshold">Darkness</string>
+    <string name="lbl_photo_gamma">Photo gamma</string>
+    <string name="lbl_photo_sharpen">Photo crispness</string>
     <string name="sw_photo_contrast">Auto-contrast photos</string>
     <string name="sw_photo_contrast_sub">Stretch full dynamic range</string>
-    <string name="lbl_crop_margin">Crop margin (mm, 0–10, def. 2)</string>
-    <string name="lbl_max_len">Max roll length (mm, def. 250)</string>
+    <string name="lbl_crop_margin">Crop margin</string>
+    <string name="lbl_max_len">Max roll length (mm)</string>
     <string name="sw_allow_long">Long labels (up to 3 m)</string>
     <string name="sw_allow_long_sub">Ignore max length guard</string>
-    <string name="lbl_poll_interval">Status refresh (sec, 2–60, def. 5)</string>
-    <string name="lbl_net_timeout">Network timeout (ms, def. 1500)</string>
+    <string name="lbl_poll_interval">Status refresh</string>
+    <string name="lbl_net_timeout">Network timeout (ms)</string>
     <string name="btn_reset_adv">Reset defaults</string>
     <string name="fb_defaults_reset">Advanced defaults restored.</string>
     <string name="no_log_entries">No logs.</string>
@@ -301,10 +301,10 @@
     </string-array>
 
     <string-array name="fit_modes">
-        <item>Fit</item>
+        <item>Fit inside</item>
         <item>Fill width</item>
         <item>Fill height</item>
-        <item>Stretch</item>
+        <item>Stretch to fill</item>
     </string-array>
 
     <string-array name="crop_modes">
@@ -364,4 +364,5 @@
     <string name="guide_card2_hdr">Display over other apps</string>
     <string name="guide_card2_toggle">Allow display over other apps</string>
     <string name="guide_overlay_caption">Allow this app to display on top of other apps</string>
+    <string name="lbl_needs_overlay_perm">Needs overlay permission</string>
 </resources>

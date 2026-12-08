@@ -132,7 +132,7 @@ public class SettingsActivity extends Activity {
     private TextView diagLogOut;
     private LinearLayout previewPermBanner;
     private TextView permStatusBtn;
-    private Runnable activePermDialogRefresh = null;
+    private final Runnable[] permDialogRefreshHolder = new Runnable[1];
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -200,8 +200,8 @@ public class SettingsActivity extends Activity {
                     ? getString(R.string.btn_perm_all_ok, granted, 2)
                     : getString(R.string.btn_perm_progress_fmt, granted, 2));
         }
-        if (activePermDialogRefresh != null) {
-            activePermDialogRefresh.run();
+        if (permDialogRefreshHolder[0] != null) {
+            permDialogRefreshHolder[0].run();
         }
     }
 
@@ -412,7 +412,7 @@ public class SettingsActivity extends Activity {
         printersCard.addView(UiHelper.buttonRow(this, btnDiscover, btnAddIp));
         root.addView(printersCard);
 
-        // ---- 4. Print Defaults Card (instant-save toggles) ----
+        // ---- 4. Print Defaults Card (4 everyday controls in pipeline order) ----
         LinearLayout defCard = UiHelper.card(this);
         defCard.addView(UiHelper.sectionTitle(this, getString(R.string.print_defaults_section)));
 
@@ -439,46 +439,6 @@ public class SettingsActivity extends Activity {
         });
         defCard.addView(previewPermBanner);
 
-        defCard.addView(UiHelper.switchRow(this, getString(R.string.sw_auto_crop),
-                getString(R.string.sw_auto_crop_sub),
-                prefs.getBoolean("auto_crop", true),
-                new CompoundButton.OnCheckedChangeListener() {
-                    @Override
-                    public void onCheckedChanged(CompoundButton b, boolean checked) {
-                        prefs.edit().putBoolean("auto_crop", checked).apply();
-                    }
-                }));
-
-        defCard.addView(UiHelper.switchRow(this, getString(R.string.sw_auto_length),
-                getString(R.string.sw_auto_length_sub),
-                prefs.getBoolean("auto_doc_length", true),
-                new CompoundButton.OnCheckedChangeListener() {
-                    @Override
-                    public void onCheckedChanged(CompoundButton b, boolean checked) {
-                        prefs.edit().putBoolean("auto_doc_length", checked).apply();
-                    }
-                }));
-
-        defCard.addView(UiHelper.switchRow(this, getString(R.string.sw_split_multi),
-                getString(R.string.sw_split_multi_sub),
-                prefs.getBoolean("split_multi", true),
-                new CompoundButton.OnCheckedChangeListener() {
-                    @Override
-                    public void onCheckedChanged(CompoundButton b, boolean checked) {
-                        prefs.edit().putBoolean("split_multi", checked).apply();
-                    }
-                }));
-
-        defCard.addView(UiHelper.switchRow(this, getString(R.string.sw_hq),
-                getString(R.string.sw_hq_sub),
-                prefs.getBoolean("hq", true),
-                new CompoundButton.OnCheckedChangeListener() {
-                    @Override
-                    public void onCheckedChanged(CompoundButton b, boolean checked) {
-                        prefs.edit().putBoolean("hq", checked).apply();
-                    }
-                }));
-
         defCard.addView(UiHelper.divider(this));
         Spinner scopeSpin = UiHelper.addLabeledSpinner(this, defCard,
                 getString(R.string.lbl_print_scope),
@@ -488,37 +448,6 @@ public class SettingsActivity extends Activity {
             @Override
             public void onItemSelected(AdapterView<?> parent, View view, int pos, long id) {
                 prefs.edit().putInt("print_scope", pos).apply();
-            }
-
-            @Override
-            public void onNothingSelected(AdapterView<?> parent) {
-            }
-        });
-
-        Spinner cropSpin = UiHelper.addLabeledSpinner(this, defCard,
-                getString(R.string.lbl_crop_mode),
-                getResources().getStringArray(R.array.crop_modes),
-                PrinterStore.readCropMode(prefs));
-        cropSpin.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
-            @Override
-            public void onItemSelected(AdapterView<?> parent, View view, int pos, long id) {
-                prefs.edit().putInt("crop_mode", pos).apply();
-            }
-
-            @Override
-            public void onNothingSelected(AdapterView<?> parent) {
-            }
-        });
-
-        Spinner halftoneSpin = UiHelper.addLabeledSpinner(this, defCard,
-                getString(R.string.lbl_graphics_mode),
-                getResources().getStringArray(R.array.halftone_modes),
-                PrinterStore.readDefaultHalftoneMode(prefs));
-        halftoneSpin.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
-            @Override
-            public void onItemSelected(AdapterView<?> parent, View view, int pos, long id) {
-                prefs.edit().putInt("halftone_mode", pos)
-                        .putBoolean("dither", pos == BrotherRaster.HALFTONE_DITHER).apply();
             }
 
             @Override
@@ -541,9 +470,25 @@ public class SettingsActivity extends Activity {
             public void onNothingSelected(AdapterView<?> parent) {
             }
         });
+
+        Spinner halftoneSpin = UiHelper.addLabeledSpinner(this, defCard,
+                getString(R.string.lbl_graphics_mode),
+                getResources().getStringArray(R.array.halftone_modes),
+                PrinterStore.readDefaultHalftoneMode(prefs));
+        halftoneSpin.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            @Override
+            public void onItemSelected(AdapterView<?> parent, View view, int pos, long id) {
+                prefs.edit().putInt("halftone_mode", pos)
+                        .putBoolean("dither", pos == BrotherRaster.HALFTONE_DITHER).apply();
+            }
+
+            @Override
+            public void onNothingSelected(AdapterView<?> parent) {
+            }
+        });
         root.addView(defCard);
 
-        // ---- 5. Collapsible Advanced & Diagnostics Card ----
+        // ---- 5. Collapsible Advanced & Diagnostics Card (4 sorted blocks) ----
         LinearLayout advCard = UiHelper.card(this);
         TextView advTitle = UiHelper.sectionTitle(this, getString(R.string.advanced_section));
         advTitle.setPadding(0, 0, 0, 0);
@@ -570,6 +515,117 @@ public class SettingsActivity extends Activity {
         advancedContent.setPadding(0, UiHelper.dp(this, 8), 0, 0);
         advancedContent.setVisibility(View.GONE);
 
+        // Block 1: Detection & Cropping
+        advancedContent.addView(UiHelper.switchRow(this, getString(R.string.sw_auto_crop),
+                getString(R.string.sw_auto_crop_sub),
+                prefs.getBoolean("auto_crop", true),
+                new CompoundButton.OnCheckedChangeListener() {
+                    @Override
+                    public void onCheckedChanged(CompoundButton b, boolean checked) {
+                        prefs.edit().putBoolean("auto_crop", checked).apply();
+                    }
+                }));
+
+        advancedContent.addView(UiHelper.switchRow(this, getString(R.string.sw_split_multi),
+                getString(R.string.sw_split_multi_sub),
+                prefs.getBoolean("split_multi", true),
+                new CompoundButton.OnCheckedChangeListener() {
+                    @Override
+                    public void onCheckedChanged(CompoundButton b, boolean checked) {
+                        prefs.edit().putBoolean("split_multi", checked).apply();
+                    }
+                }));
+
+        Spinner cropSpin = UiHelper.addLabeledSpinner(this, advancedContent,
+                getString(R.string.lbl_crop_mode),
+                getResources().getStringArray(R.array.crop_modes),
+                PrinterStore.readCropMode(prefs));
+        cropSpin.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            @Override
+            public void onItemSelected(AdapterView<?> parent, View view, int pos, long id) {
+                prefs.edit().putInt("crop_mode", pos).apply();
+            }
+
+            @Override
+            public void onNothingSelected(AdapterView<?> parent) {
+            }
+        });
+
+        TextView[] cropOut = new TextView[1];
+        advancedContent.addView(UiHelper.stepperRow(this, getString(R.string.lbl_crop_margin),
+                PrinterStore.readCropMarginMm(prefs) + " mm",
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        int nv = Math.max(0, PrinterStore.readCropMarginMm(prefs) - 1);
+                        prefs.edit().putInt("crop_margin_mm", nv).apply();
+                        advCropVal.setText(nv + " mm");
+                    }
+                },
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        int nv = Math.min(10, PrinterStore.readCropMarginMm(prefs) + 1);
+                        prefs.edit().putInt("crop_margin_mm", nv).apply();
+                        advCropVal.setText(nv + " mm");
+                    }
+                }, cropOut));
+        advCropVal = cropOut[0];
+
+        // Block 2: Roll & Length Guard
+        advancedContent.addView(UiHelper.divider(this));
+        advancedContent.addView(UiHelper.switchRow(this, getString(R.string.sw_auto_length),
+                getString(R.string.sw_auto_length_sub),
+                prefs.getBoolean("auto_doc_length", true),
+                new CompoundButton.OnCheckedChangeListener() {
+                    @Override
+                    public void onCheckedChanged(CompoundButton b, boolean checked) {
+                        prefs.edit().putBoolean("auto_doc_length", checked).apply();
+                    }
+                }));
+
+        TextView maxLenLbl = UiHelper.bodyText(this, getString(R.string.lbl_max_len), true);
+        maxLenLbl.setPadding(0, UiHelper.dp(this, 4), 0, UiHelper.dp(this, 4));
+        advancedContent.addView(maxLenLbl);
+        maxLenEdit = UiHelper.styledInput(this, "250", InputType.TYPE_CLASS_NUMBER);
+        maxLenEdit.setText(String.valueOf(PrinterStore.readMaxLenMm(prefs)));
+        maxLenEdit.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
+            @Override public void onTextChanged(CharSequence s, int a, int b, int c) {}
+            @Override public void afterTextChanged(Editable s) {
+                if (suppressAdvWatchers) return;
+                int v = parseInt(maxLenEdit, PrinterStore.DEFAULT_MAX_LEN_MM);
+                if (v >= 30 && v <= 3000) prefs.edit().putInt("max_len_mm", v).apply();
+            }
+        });
+        advancedContent.addView(maxLenEdit);
+
+        LinearLayout longRow = UiHelper.switchRow(this, getString(R.string.sw_allow_long),
+                getString(R.string.sw_allow_long_sub),
+                prefs.getBoolean("allow_long", false),
+                new CompoundButton.OnCheckedChangeListener() {
+                    @Override
+                    public void onCheckedChanged(CompoundButton b, boolean checked) {
+                        if (!suppressAdvWatchers) {
+                            prefs.edit().putBoolean("allow_long", checked).apply();
+                        }
+                    }
+                });
+        allowLongSw = findSwitch(longRow);
+        advancedContent.addView(longRow);
+
+        // Block 3: Thermal & Photo Engine (includes Darkness)
+        advancedContent.addView(UiHelper.divider(this));
+        advancedContent.addView(UiHelper.switchRow(this, getString(R.string.sw_hq),
+                getString(R.string.sw_hq_sub),
+                prefs.getBoolean("hq", true),
+                new CompoundButton.OnCheckedChangeListener() {
+                    @Override
+                    public void onCheckedChanged(CompoundButton b, boolean checked) {
+                        prefs.edit().putBoolean("hq", checked).apply();
+                    }
+                }));
+
         TextView[] darkOut = new TextView[1];
         advancedContent.addView(UiHelper.stepperRow(this, getString(R.string.lbl_darkness_short),
                 PrinterStore.readThresholdPct(prefs) + "%",
@@ -590,6 +646,20 @@ public class SettingsActivity extends Activity {
                     }
                 }, darkOut));
         advDarkVal = darkOut[0];
+
+        LinearLayout contrastRow = UiHelper.switchRow(this, getString(R.string.sw_photo_contrast),
+                getString(R.string.sw_photo_contrast_sub),
+                PrinterStore.readPhotoAutoContrast(prefs),
+                new CompoundButton.OnCheckedChangeListener() {
+                    @Override
+                    public void onCheckedChanged(CompoundButton b, boolean checked) {
+                        if (!suppressAdvWatchers) {
+                            prefs.edit().putBoolean("photo_auto_contrast", checked).apply();
+                        }
+                    }
+                });
+        autoContrastSw = findSwitch(contrastRow);
+        advancedContent.addView(contrastRow);
 
         TextView[] gammaOut = new TextView[1];
         advancedContent.addView(UiHelper.stepperRow(this, getString(R.string.lbl_photo_gamma_short),
@@ -633,43 +703,8 @@ public class SettingsActivity extends Activity {
                 }, sharpOut));
         advSharpVal = sharpOut[0];
 
-        LinearLayout contrastRow = UiHelper.switchRow(this, getString(R.string.sw_photo_contrast),
-                getString(R.string.sw_photo_contrast_sub),
-                PrinterStore.readPhotoAutoContrast(prefs),
-                new CompoundButton.OnCheckedChangeListener() {
-                    @Override
-                    public void onCheckedChanged(CompoundButton b, boolean checked) {
-                        if (!suppressAdvWatchers) {
-                            prefs.edit().putBoolean("photo_auto_contrast", checked).apply();
-                        }
-                    }
-                });
-        autoContrastSw = findSwitch(contrastRow);
-        advancedContent.addView(contrastRow);
-
+        // Block 4: Connection & Diagnostics
         advancedContent.addView(UiHelper.divider(this));
-
-        TextView[] cropOut = new TextView[1];
-        advancedContent.addView(UiHelper.stepperRow(this, getString(R.string.lbl_crop_margin),
-                PrinterStore.readCropMarginMm(prefs) + " mm",
-                new View.OnClickListener() {
-                    @Override
-                    public void onClick(View v) {
-                        int nv = Math.max(0, PrinterStore.readCropMarginMm(prefs) - 1);
-                        prefs.edit().putInt("crop_margin_mm", nv).apply();
-                        advCropVal.setText(nv + " mm");
-                    }
-                },
-                new View.OnClickListener() {
-                    @Override
-                    public void onClick(View v) {
-                        int nv = Math.min(10, PrinterStore.readCropMarginMm(prefs) + 1);
-                        prefs.edit().putInt("crop_margin_mm", nv).apply();
-                        advCropVal.setText(nv + " mm");
-                    }
-                }, cropOut));
-        advCropVal = cropOut[0];
-
         TextView[] pollOut = new TextView[1];
         advancedContent.addView(UiHelper.stepperRow(this, getString(R.string.lbl_poll_interval),
                 PrinterStore.readPollIntervalSec(prefs) + " s",
@@ -696,38 +731,6 @@ public class SettingsActivity extends Activity {
                     }
                 }, pollOut));
         advPollVal = pollOut[0];
-
-        advancedContent.addView(UiHelper.divider(this));
-
-        TextView maxLenLbl = UiHelper.bodyText(this, getString(R.string.lbl_max_len), true);
-        maxLenLbl.setPadding(0, UiHelper.dp(this, 4), 0, UiHelper.dp(this, 4));
-        advancedContent.addView(maxLenLbl);
-        maxLenEdit = UiHelper.styledInput(this, "250", InputType.TYPE_CLASS_NUMBER);
-        maxLenEdit.setText(String.valueOf(PrinterStore.readMaxLenMm(prefs)));
-        maxLenEdit.addTextChangedListener(new TextWatcher() {
-            @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
-            @Override public void onTextChanged(CharSequence s, int a, int b, int c) {}
-            @Override public void afterTextChanged(Editable s) {
-                if (suppressAdvWatchers) return;
-                int v = parseInt(maxLenEdit, PrinterStore.DEFAULT_MAX_LEN_MM);
-                if (v >= 30 && v <= 3000) prefs.edit().putInt("max_len_mm", v).apply();
-            }
-        });
-        advancedContent.addView(maxLenEdit);
-
-        LinearLayout longRow = UiHelper.switchRow(this, getString(R.string.sw_allow_long),
-                getString(R.string.sw_allow_long_sub),
-                prefs.getBoolean("allow_long", false),
-                new CompoundButton.OnCheckedChangeListener() {
-                    @Override
-                    public void onCheckedChanged(CompoundButton b, boolean checked) {
-                        if (!suppressAdvWatchers) {
-                            prefs.edit().putBoolean("allow_long", checked).apply();
-                        }
-                    }
-                });
-        allowLongSw = findSwitch(longRow);
-        advancedContent.addView(longRow);
 
         TextView netToLbl = UiHelper.bodyText(this, getString(R.string.lbl_net_timeout), true);
         netToLbl.setPadding(0, UiHelper.dp(this, 4), 0, UiHelper.dp(this, 4));
@@ -1358,161 +1361,8 @@ public class SettingsActivity extends Activity {
         }
     }
 
-    /**
-     * Interactive, live-refreshing Permissions dialog covering:
-     *   1. Display Over Other Apps (2 ordered visual walkthrough steps matching Android 17 / GrapheneOS:
-     *      Step 1 FIRST: App permissions → top-right "All permissions" highlighted in RED + direct button,
-     *      Step 2 SECOND: Display over other apps toggle + direct button)
-     *   2. Preview Notifications fallback
-     */
     private void showPermissionsDialog() {
-        ScrollView sv = new ScrollView(this);
-        LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
-        int pad = UiHelper.dp(this, 16);
-        root.setPadding(pad, UiHelper.dp(this, 10), pad, UiHelper.dp(this, 6));
-
-        final TextView summaryPill = UiHelper.pill(this, "", R.drawable.bg_pill_info, R.color.status_info_fg);
-        LinearLayout.LayoutParams sumLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        sumLp.bottomMargin = UiHelper.dp(this, 10);
-        root.addView(summaryPill, sumLp);
-
-        // ---- 1. Display Over Other Apps (+ 2-Step Visual Mini-Screen Walkthrough) ----
-        LinearLayout p2 = UiHelper.subPanel(this);
-        TextView t2 = UiHelper.bodyText(this, getString(R.string.perm_overlay_title), false);
-        t2.setTypeface(null, Typeface.BOLD);
-        final TextView pill2 = UiHelper.pill(this, "", R.drawable.bg_pill_info, R.color.status_info_fg);
-        p2.addView(UiHelper.headerWithAction(this, t2, pill2));
-        TextView d2 = UiHelper.bodyText(this, getString(R.string.perm_overlay_desc), true);
-        d2.setTextSize(12);
-        d2.setPadding(0, UiHelper.dp(this, 4), 0, UiHelper.dp(this, 8));
-        p2.addView(d2);
-
-        // Step 1 FIRST: App permissions → top-right "All permissions" (highlighted in RED)
-        final TextView restrictedTip = UiHelper.bodyText(this, getString(R.string.perm_restricted_tip), true);
-        restrictedTip.setTextSize(11.5f);
-        restrictedTip.setPadding(0, 0, 0, UiHelper.dp(this, 6));
-        p2.addView(restrictedTip);
-
-        final PermissionGuideView guideAllPerms =
-                new PermissionGuideView(this, PermissionGuideView.MODE_ALL_PERMS);
-        LinearLayout.LayoutParams g1Lp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        g1Lp.bottomMargin = UiHelper.dp(this, 8);
-        p2.addView(guideAllPerms, g1Lp);
-
-        final TextView btnAppPerms = UiHelper.chipButton(this, getString(R.string.btn_perm_step1_appinfo),
-                new View.OnClickListener() {
-                    @Override
-                    public void onClick(View v) {
-                        UiHelper.openAppPermissionsSettings(SettingsActivity.this);
-                    }
-                });
-        LinearLayout.LayoutParams s1Lp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        s1Lp.bottomMargin = UiHelper.dp(this, 10);
-        p2.addView(btnAppPerms, s1Lp);
-
-        // Step 2 SECOND: Display over other apps toggle
-        final PermissionGuideView guideOverlay =
-                new PermissionGuideView(this, PermissionGuideView.MODE_OVERLAY);
-        LinearLayout.LayoutParams g2Lp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        g2Lp.bottomMargin = UiHelper.dp(this, 8);
-        p2.addView(guideOverlay, g2Lp);
-
-        final TextView btnOverlay = UiHelper.primaryButton(this, getString(R.string.btn_perm_step2_overlay),
-                new View.OnClickListener() {
-                    @Override
-                    public void onClick(View v) {
-                        UiHelper.openOverlayPermissionSettings(SettingsActivity.this);
-                    }
-                });
-        p2.addView(btnOverlay, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        root.addView(p2);
-
-        // ---- 2. Preview Notifications ----
-        LinearLayout p3 = UiHelper.subPanel(this);
-        TextView t3 = UiHelper.bodyText(this, getString(R.string.perm_notif_title), false);
-        t3.setTypeface(null, Typeface.BOLD);
-        final TextView pill3 = UiHelper.pill(this, "", R.drawable.bg_pill_info, R.color.status_info_fg);
-        p3.addView(UiHelper.headerWithAction(this, t3, pill3));
-        TextView d3 = UiHelper.bodyText(this, getString(R.string.perm_notif_desc), true);
-        d3.setTextSize(12);
-        d3.setPadding(0, UiHelper.dp(this, 4), 0, UiHelper.dp(this, 8));
-        p3.addView(d3);
-        final TextView btn3 = UiHelper.chipButton(this, getString(R.string.btn_perm_allow_notif),
-                new View.OnClickListener() {
-                    @Override
-                    public void onClick(View v) {
-                        UiHelper.openPreviewPermissionSetup(SettingsActivity.this);
-                    }
-                });
-        p3.addView(btn3, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        root.addView(p3);
-
-        sv.addView(root);
-
-        final Runnable refreshDialog = new Runnable() {
-            @Override
-            public void run() {
-                boolean ovlOk = QlPrintService.canOverlayPopup(SettingsActivity.this);
-                boolean ntfOk = QlPrintService.canPostNotifications(SettingsActivity.this);
-                int count = (ovlOk ? 1 : 0) + (ntfOk ? 1 : 0);
-
-                summaryPill.setText(getString(R.string.perm_summary_fmt, count, 2));
-                summaryPill.setBackgroundResource(count == 2 ? R.drawable.bg_pill_ok : R.drawable.bg_pill_info);
-                summaryPill.setTextColor(UiHelper.color(SettingsActivity.this,
-                        count == 2 ? R.color.status_ok_fg : R.color.status_info_fg));
-
-                applyPermPill(pill2, ovlOk, false);
-                applyPermPill(pill3, ntfOk, false);
-
-                boolean showStep1 = Build.VERSION.SDK_INT >= 33 && !ovlOk;
-                guideAllPerms.setVisibility(showStep1 ? View.VISIBLE : View.GONE);
-                restrictedTip.setVisibility(showStep1 ? View.VISIBLE : View.GONE);
-                btnAppPerms.setVisibility(showStep1 ? View.VISIBLE : View.GONE);
-                guideOverlay.setState(ovlOk);
-                btnOverlay.setText(getString(showStep1
-                        ? R.string.btn_perm_step2_overlay : R.string.btn_perm_open_overlay));
-            }
-        };
-        refreshDialog.run();
-        activePermDialogRefresh = refreshDialog;
-
-        AlertDialog dlg = new AlertDialog.Builder(this)
-                .setTitle(getString(R.string.perm_dialog_title))
-                .setView(sv)
-                .setPositiveButton(getString(R.string.btn_done), null)
-                .create();
-        dlg.setOnDismissListener(new DialogInterface.OnDismissListener() {
-            @Override
-            public void onDismiss(DialogInterface dialog) {
-                if (activePermDialogRefresh == refreshDialog) {
-                    activePermDialogRefresh = null;
-                }
-            }
-        });
-        dlg.show();
-    }
-
-    private void applyPermPill(TextView pill, boolean granted, boolean required) {
-        if (granted) {
-            pill.setText("\u2714 " + getString(R.string.perm_pill_ok));
-            pill.setBackgroundResource(R.drawable.bg_pill_ok);
-            pill.setTextColor(UiHelper.color(this, R.color.status_ok_fg));
-        } else if (required) {
-            pill.setText(getString(R.string.perm_pill_req));
-            pill.setBackgroundResource(R.drawable.bg_pill_warn);
-            pill.setTextColor(UiHelper.color(this, R.color.status_warn_fg));
-        } else {
-            pill.setText(getString(R.string.perm_pill_opt));
-            pill.setBackgroundResource(R.drawable.bg_pill_info);
-            pill.setTextColor(UiHelper.color(this, R.color.status_info_fg));
-        }
+        UiHelper.showPermissionsDialog(this, permDialogRefreshHolder);
     }
 
     private void reprintLastJob() {

@@ -5,6 +5,12 @@ Archived APKs are stored under `releases/QL-Printer_v<Version>_code<Build>.apk`.
 
 ---
 
+## v3.3.7 (Build 51) — 2026-12-07
+- **Streamlined Overlay Permission Prompt & Sorted Options (`UiHelper` / `SettingsActivity` / `SharePrintActivity` / `PrintOptionsActivity`):**
+  - Removed the redundant `"Permissions"` button next to `"Instant pop-up preview active"`; when overlay permission is active the extra row hides cleanly, and when inactive a single clickable orange `"Needs overlay permission"` link appears below `"Preview before printing"` and opens the Permissions dialog directly
+  - Reorganized **Defaults** to 4 everyday settings (`Preview before printing`, `What to print`, `Cutter`, `Graphics`) and moved technical detection/roll/thermal overrides (`Auto-crop`, `Split multi-labels`, `Label detection`, `Auto-length`, `High quality`, `Darkness`, photo tuning, network) into 4 sorted blocks inside collapsible **Advanced ▾**
+  - Sorted per-job options flat below the fold in `SharePrintActivity` (hiding the duplicate `What to print` dropdown when scope chips are active), renamed `Scaling: Fit` → `Label fit: Fit inside`, and removed duplicated units, ranges, and defaults from Advanced labels across all 5 locales
+
 ## v3.3.6 (Build 50) — 2026-12-07
 - **Default-Visible Per-Scope Crop Handles (`LabelPreviewView` / `SharePrintActivity` / `Rasterizer` / `BrotherRaster`):**
   - Corner L-brackets and mid-edge handles are now visible by default on the WYSIWYG label preview; dragging any corner or edge switches smoothly at 60 fps into a rotated source-context view with dimmed exterior scrim and rule-of-thirds guides

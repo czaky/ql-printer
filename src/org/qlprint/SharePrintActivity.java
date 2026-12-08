@@ -133,6 +133,7 @@ public class SharePrintActivity extends Activity {
     private TextView pageCycleChip;
     private TextView resetCropChip;
     private TextView rotateChip;
+    private LinearLayout scopeSpinBox;
     private Spinner scopeSpinRef;
     private TextView copiesText;
     private TextView printBtn;
@@ -685,36 +686,62 @@ public class SharePrintActivity extends Activity {
         prevCard.addView(smartHint);
         root.addView(prevCard);
 
-        // 5. Quick Options Card (below preview inside ScrollView)
+        // 5. Below-the-Fold Per-Job Options Card (flat, sorted top-to-bottom — no nested Advanced dropdown)
         LinearLayout optCard = compactCard();
-        optCard.addView(UiHelper.switchRow(this, getString(R.string.sw_auto_crop),
-                getString(R.string.sw_auto_crop_sub), optAutoCrop,
-                new CompoundButton.OnCheckedChangeListener() {
-                    @Override
-                    public void onCheckedChanged(CompoundButton b, boolean checked) {
-                        optAutoCrop = checked;
-                        previewLabelIndex = 0;
-                        rebuildPreviewAsync();
-                    }
-                }));
 
-        if (inputMode != MODE_TEXT) {
-            optCard.addView(UiHelper.switchRow(this, getString(R.string.sw_split_multi),
-                    getString(R.string.sw_split_multi_sub), optSplitMulti,
-                    new CompoundButton.OnCheckedChangeListener() {
-                        @Override
-                        public void onCheckedChanged(CompoundButton b, boolean checked) {
-                            optSplitMulti = checked;
-                            previewLabelIndex = 0;
-                            rebuildPreviewAsync();
-                        }
-                    }));
-        }
+        // Everyday per-job controls first: Label fit (die-cut), Cutter, Graphics
+        fitBox = new LinearLayout(this);
+        fitBox.setOrientation(LinearLayout.VERTICAL);
+        Spinner fitSpin = UiHelper.addLabeledSpinner(this, fitBox,
+                getString(R.string.lbl_fit_mode),
+                getResources().getStringArray(R.array.fit_modes), optFitMode);
+        fitSpin.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            @Override
+            public void onItemSelected(AdapterView<?> parent, View view, int pos, long id) {
+                if (optFitMode != pos) {
+                    optFitMode = pos;
+                    rebuildPreviewAsync();
+                }
+            }
+            @Override public void onNothingSelected(AdapterView<?> parent) {}
+        });
+        optCard.addView(fitBox);
 
+        Spinner cutSpin = UiHelper.addLabeledSpinner(this, optCard,
+                getString(R.string.lbl_cutter_mode),
+                getResources().getStringArray(R.array.cut_modes), optCutMode);
+        cutSpin.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            @Override
+            public void onItemSelected(AdapterView<?> parent, View view, int pos, long id) {
+                optCutMode = pos;
+            }
+            @Override public void onNothingSelected(AdapterView<?> parent) {}
+        });
+
+        halftoneSpin = UiHelper.addLabeledSpinner(this, optCard,
+                getString(R.string.lbl_graphics_mode),
+                getResources().getStringArray(R.array.halftone_modes), optHalftone);
+        halftoneSpin.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            @Override
+            public void onItemSelected(AdapterView<?> parent, View view, int pos, long id) {
+                if (suppressHalftoneCallback) return;
+                if (optHalftone != pos) {
+                    userChangedHalftone = true;
+                    optHalftone = pos;
+                    updateGammaVisibility();
+                    rebuildPreviewAsync();
+                }
+            }
+            @Override public void onNothingSelected(AdapterView<?> parent) {}
+        });
+
+        // Lower section: Detection, Darkness & Photo tuning overrides
         optCard.addView(UiHelper.divider(this));
 
         if (inputMode != MODE_TEXT) {
-            scopeSpinRef = UiHelper.addLabeledSpinner(this, optCard,
+            scopeSpinBox = new LinearLayout(this);
+            scopeSpinBox.setOrientation(LinearLayout.VERTICAL);
+            scopeSpinRef = UiHelper.addLabeledSpinner(this, scopeSpinBox,
                     getString(R.string.lbl_print_scope),
                     getResources().getStringArray(R.array.print_scope_modes), optPrintScope);
             scopeSpinRef.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
@@ -734,6 +761,29 @@ public class SharePrintActivity extends Activity {
                 }
                 @Override public void onNothingSelected(AdapterView<?> parent) {}
             });
+            optCard.addView(scopeSpinBox);
+
+            optCard.addView(UiHelper.switchRow(this, getString(R.string.sw_auto_crop),
+                    getString(R.string.sw_auto_crop_sub), optAutoCrop,
+                    new CompoundButton.OnCheckedChangeListener() {
+                        @Override
+                        public void onCheckedChanged(CompoundButton b, boolean checked) {
+                            optAutoCrop = checked;
+                            previewLabelIndex = 0;
+                            rebuildPreviewAsync();
+                        }
+                    }));
+
+            optCard.addView(UiHelper.switchRow(this, getString(R.string.sw_split_multi),
+                    getString(R.string.sw_split_multi_sub), optSplitMulti,
+                    new CompoundButton.OnCheckedChangeListener() {
+                        @Override
+                        public void onCheckedChanged(CompoundButton b, boolean checked) {
+                            optSplitMulti = checked;
+                            previewLabelIndex = 0;
+                            rebuildPreviewAsync();
+                        }
+                    }));
 
             Spinner cropSpin = UiHelper.addLabeledSpinner(this, optCard,
                     getString(R.string.lbl_crop_mode),
@@ -750,22 +800,30 @@ public class SharePrintActivity extends Activity {
             });
         }
 
-        halftoneSpin = UiHelper.addLabeledSpinner(this, optCard,
-                getString(R.string.lbl_graphics_mode),
-                getResources().getStringArray(R.array.halftone_modes), optHalftone);
-        halftoneSpin.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
-            @Override
-            public void onItemSelected(AdapterView<?> parent, View view, int pos, long id) {
-                if (suppressHalftoneCallback) return;
-                if (optHalftone != pos) {
-                    userChangedHalftone = true;
-                    optHalftone = pos;
-                    updateGammaVisibility();
-                    rebuildPreviewAsync();
-                }
-            }
-            @Override public void onNothingSelected(AdapterView<?> parent) {}
-        });
+        TextView[] darkOut = new TextView[1];
+        optCard.addView(UiHelper.stepperRow(this, getString(R.string.lbl_darkness_short),
+                optThresholdPct + "%",
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        if (optThresholdPct > 10) {
+                            optThresholdPct = Math.max(10, optThresholdPct - 5);
+                            darknessValText.setText(optThresholdPct + "%");
+                            rebuildPreviewAsync();
+                        }
+                    }
+                },
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        if (optThresholdPct < 95) {
+                            optThresholdPct = Math.min(95, optThresholdPct + 5);
+                            darknessValText.setText(optThresholdPct + "%");
+                            rebuildPreviewAsync();
+                        }
+                    }
+                }, darkOut));
+        darknessValText = darkOut[0];
 
         gammaBox = new LinearLayout(this);
         gammaBox.setOrientation(LinearLayout.VERTICAL);
@@ -795,62 +853,6 @@ public class SharePrintActivity extends Activity {
         gammaValText = gammaOut[0];
         optCard.addView(gammaBox);
         updateGammaVisibility();
-
-        TextView[] darkOut = new TextView[1];
-        optCard.addView(UiHelper.stepperRow(this, getString(R.string.lbl_darkness_short),
-                optThresholdPct + "%",
-                new View.OnClickListener() {
-                    @Override
-                    public void onClick(View v) {
-                        if (optThresholdPct > 10) {
-                            optThresholdPct = Math.max(10, optThresholdPct - 5);
-                            darknessValText.setText(optThresholdPct + "%");
-                            rebuildPreviewAsync();
-                        }
-                    }
-                },
-                new View.OnClickListener() {
-                    @Override
-                    public void onClick(View v) {
-                        if (optThresholdPct < 95) {
-                            optThresholdPct = Math.min(95, optThresholdPct + 5);
-                            darknessValText.setText(optThresholdPct + "%");
-                            rebuildPreviewAsync();
-                        }
-                    }
-                }, darkOut));
-        darknessValText = darkOut[0];
-
-        fitBox = new LinearLayout(this);
-        fitBox.setOrientation(LinearLayout.VERTICAL);
-        fitBox.addView(UiHelper.divider(this));
-        Spinner fitSpin = UiHelper.addLabeledSpinner(this, fitBox,
-                getString(R.string.lbl_fit_mode),
-                getResources().getStringArray(R.array.fit_modes), optFitMode);
-        fitSpin.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
-            @Override
-            public void onItemSelected(AdapterView<?> parent, View view, int pos, long id) {
-                if (optFitMode != pos) {
-                    optFitMode = pos;
-                    rebuildPreviewAsync();
-                }
-            }
-            @Override public void onNothingSelected(AdapterView<?> parent) {}
-        });
-        optCard.addView(fitBox);
-
-        optCard.addView(UiHelper.divider(this));
-
-        Spinner cutSpin = UiHelper.addLabeledSpinner(this, optCard,
-                getString(R.string.lbl_cutter_mode),
-                getResources().getStringArray(R.array.cut_modes), optCutMode);
-        cutSpin.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
-            @Override
-            public void onItemSelected(AdapterView<?> parent, View view, int pos, long id) {
-                optCutMode = pos;
-            }
-            @Override public void onNothingSelected(AdapterView<?> parent) {}
-        });
         root.addView(optCard);
 
         scroll.addView(root);
@@ -1612,7 +1614,11 @@ public class SharePrintActivity extends Activity {
             else if (info.hasBarcode) addScopeChip(getString(R.string.chip_scope_barcode), BrotherRaster.SCOPE_BARCODE_QR_ONLY, info);
             addScopeChip(getString(fullLabelRes), BrotherRaster.SCOPE_FULL_PAGE, info);
         }
-        scopeChipRow.setVisibility(scopeChipRow.getChildCount() >= 2 ? View.VISIBLE : View.GONE);
+        boolean showChips = scopeChipRow.getChildCount() >= 2;
+        scopeChipRow.setVisibility(showChips ? View.VISIBLE : View.GONE);
+        if (scopeSpinBox != null) {
+            scopeSpinBox.setVisibility(showChips ? View.GONE : View.VISIBLE);
+        }
         refreshScopeChipHighlights();
     }
 

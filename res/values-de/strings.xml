@@ -176,23 +176,23 @@
     <string name="lbl_crop_mode">Etikett-Erkennung</string>
     <string name="lbl_photo_gamma_short">Foto-Gamma</string>
     <string name="lbl_darkness_short">Schwärzung</string>
-    <string name="lbl_fit_mode">Skalierung</string>
+    <string name="lbl_fit_mode">Etikett-Passung</string>
     <string name="lbl_cutter_mode">Schnitt</string>
     <string name="lbl_orientation">Ausrichtung</string>
 
     <!-- Erweitert & Diagnose -->
     <string name="advanced_section">Erweitert</string>
-    <string name="lbl_threshold">Schwärzung % (10–95, Std. 70)</string>
-    <string name="lbl_photo_gamma">Foto-Gamma (0.80–2.40, Std. 1.55)</string>
-    <string name="lbl_photo_sharpen">Foto-Schärfe % (0–100, Std. 25)</string>
+    <string name="lbl_threshold">Schwärzung</string>
+    <string name="lbl_photo_gamma">Foto-Gamma</string>
+    <string name="lbl_photo_sharpen">Foto-Schärfe</string>
     <string name="sw_photo_contrast">Auto-Kontrast (Fotos)</string>
     <string name="sw_photo_contrast_sub">Vollen Dynamikumfang nutzen</string>
-    <string name="lbl_crop_margin">Zuschnitt-Rand (mm, 0–10, Std. 2)</string>
-    <string name="lbl_max_len">Max. Länge (mm, Std. 250)</string>
+    <string name="lbl_crop_margin">Zuschnitt-Rand</string>
+    <string name="lbl_max_len">Max. Länge (mm)</string>
     <string name="sw_allow_long">Lange Etiketten (bis 3 m)</string>
     <string name="sw_allow_long_sub">Längenlimit aufheben</string>
-    <string name="lbl_poll_interval">Status-Intervall (Sek., 2–60, Std. 5)</string>
-    <string name="lbl_net_timeout">Netzwerk-Timeout (ms, Std. 1500)</string>
+    <string name="lbl_poll_interval">Status-Intervall</string>
+    <string name="lbl_net_timeout">Netzwerk-Timeout (ms)</string>
     <string name="btn_reset_adv">Standardwerte</string>
     <string name="fb_defaults_reset">Standardwerte wiederhergestellt.</string>
     <string name="no_log_entries">Keine Einträge.</string>
@@ -301,10 +301,10 @@
     </string-array>
 
     <string-array name="fit_modes">
-        <item>Einpassen</item>
+        <item>Ganz einpassen</item>
         <item>Breite füllen</item>
         <item>Höhe füllen</item>
-        <item>Strecken</item>
+        <item>Voll strecken</item>
     </string-array>
 
     <string-array name="crop_modes">
@@ -364,4 +364,5 @@
     <string name="guide_card2_hdr">Über anderen Apps</string>
     <string name="guide_card2_toggle">Über anderen Apps zulassen</string>
     <string name="guide_overlay_caption">Anzeige dieser App über anderen Apps zulassen</string>
+    <string name="lbl_needs_overlay_perm">Overlay-Berechtigung erforderlich</string>
 </resources>
