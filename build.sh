@@ -39,12 +39,27 @@ mkdir -p build/dex
 "$BT/d8" --release --lib "$AJ" --min-api 21 --output build/dex \
     $(find build/classes -name '*.class')
 
-echo "[5/6] Packaging & aligning APK ..."
-if command -v zip >/dev/null 2>&1; then
-    (cd build/dex && zip -q ../base.apk classes.dex)
-else
-    python3 -c 'import zipfile; z=zipfile.ZipFile("build/base.apk","a",zipfile.ZIP_DEFLATED); z.write("build/dex/classes.dex","classes.dex"); z.close()'
-fi
+echo "[5/6] Packaging & aligning APK (deterministic timestamps) ..."
+python3 - <<'PY'
+import os, zipfile
+FIXED_DT = (1981, 1, 1, 1, 1, 2)
+src_apk = "build/base.apk"
+tmp_apk = "build/base_det.apk"
+entries = []
+with zipfile.ZipFile(src_apk, "r") as zin:
+    for info in zin.infolist():
+        entries.append((info.filename, info.compress_type, zin.read(info.filename)))
+with open("build/dex/classes.dex", "rb") as f:
+    entries.append(("classes.dex", zipfile.ZIP_DEFLATED, f.read()))
+entries.sort(key=lambda x: x[0])
+with zipfile.ZipFile(tmp_apk, "w") as zout:
+    for name, ctype, data in entries:
+        zi = zipfile.ZipInfo(name, date_time=FIXED_DT)
+        zi.compress_type = ctype
+        zi.external_attr = 0o644 << 16
+        zout.writestr(zi, data)
+os.replace(tmp_apk, src_apk)
+PY
 "$BT/zipalign" -f 4 build/base.apk build/aligned.apk
 
 echo "[6/6] Signing APK ..."

@@ -1,0 +1,53 @@
+name: Release APK
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Build, Verify & Publish APK
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Run JVM unit tests
+        run: bash tools/run_tests.sh --jvm-only
+
+      - name: Install Android SDK components
+        run: |
+          ANDROID_HOME=/usr/local/lib/android/sdk
+          SDKMANAGER=$(ls "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager | head -1)
+          yes | "$SDKMANAGER" --licenses >/dev/null || true
+          "$SDKMANAGER" --install "platforms;android-35" "build-tools;34.0.0" >/dev/null
+
+      - name: Build & verify release APK
+        run: |
+          BT=/usr/local/lib/android/sdk/build-tools/34.0.0
+          AJ=/usr/local/lib/android/sdk/platforms/android-35/android.jar
+          BT="$BT" AJ="$AJ" KS_PASS="${KS_PASS:-qlprint}" ./build.sh
+          "$BT/apksigner" verify --verbose QL-Printer.apk
+          SIZE=$(stat -c%s QL-Printer.apk)
+          DEX_SIZE=$(python3 -c 'import zipfile; z=zipfile.ZipFile("QL-Printer.apk"); print(z.getinfo("classes.dex").file_size)')
+          test "$SIZE" -lt 4194304
+          test "$DEX_SIZE" -lt 655360
+          sha256sum QL-Printer.apk > QL-Printer.apk.sha256
+
+      - name: Attach APK to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${GITHUB_REF#refs/tags/}"
+          gh release create "$TAG" QL-Printer.apk QL-Printer.apk.sha256 \
+            --title "QL-Printer $TAG" \
+            --generate-notes || \
+          gh release upload "$TAG" QL-Printer.apk QL-Printer.apk.sha256 --clobber

@@ -31,8 +31,9 @@ jobs:
             echo "| Suite | Coverage |"
             echo "|---|---|"
             echo "| \`TestEncode\` | Byte-for-byte parity vs. \`brother_ql\` (continuous + die-cut) |"
-            echo "| \`TestRotate\` & \`TestBlocks\` | Best-fill orientation & A4 auto-crop block detection |"
-            echo "| \`TestStatus\` & \`TestMdns\` | IPP / HTTP / TCP-9100 telemetry & mDNS packet parser |"
+            echo "| \`TestRotate\` & \`TestBlocks\` | Best-fill orientation, crop handles & A4 auto-crop block detection |"
+            echo "| \`TestLabelNet\` | Pure-Java INT8 \`QLN8\` detector, rectification & smart scope |"
+            echo "| \`TestStatus\` & \`TestMdns\` | IPP / HTTP / SNMP / TCP-9100 telemetry & mDNS packet parser |"
             echo "| \`TestDitherAndCut\` & \`TestAdaptiveAndRed\` | 3-way symmetric halftone, HDR photo dither, 2-color DK-22251 |"
             echo "| \`TestTranslationsAndFit\` | 5-language parity (\`en/de/es/pl/ru\`), button budgets, scaling & rounding |"
           } >> "$GITHUB_STEP_SUMMARY"
@@ -56,15 +57,18 @@ jobs:
         run: |
           BT=/usr/local/lib/android/sdk/build-tools/34.0.0
           AJ=/usr/local/lib/android/sdk/platforms/android-35/android.jar
-          BT="$BT" AJ="$AJ" ./build.sh
+          BT="$BT" AJ="$AJ" KS_PASS=qlprint ./build.sh
           "$BT/apksigner" verify --verbose QL-Printer.apk
           SIZE=$(stat -c%s QL-Printer.apk)
+          DEX_SIZE=$(python3 -c 'import zipfile; z=zipfile.ZipFile("QL-Printer.apk"); print(z.getinfo("classes.dex").file_size)')
           SHA=$(sha256sum QL-Printer.apk | awk '{print $1}')
-          echo "APK size: ${SIZE} bytes"
-          test "$SIZE" -lt 262144
+          echo "APK size: ${SIZE} bytes | classes.dex: ${DEX_SIZE} bytes"
+          test "$SIZE" -lt 4194304
+          test "$DEX_SIZE" -lt 655360
           {
             echo "### APK Build & Signature Verify: PASSED"
-            echo "- **Size:** \`${SIZE}\` bytes (zero-bloat guard: < 256 KB)"
+            echo "- **APK Size:** \`${SIZE}\` bytes (budget: < 4 MiB including embedded 2.86 MB QLN8 weights)"
+            echo "- **classes.dex:** \`${DEX_SIZE}\` bytes (budget: < 640 KiB)"
             echo "- **SHA-256:** \`${SHA}\`"
           } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4

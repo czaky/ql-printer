@@ -17,13 +17,14 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - name: Gate 1 — Pure-Java core boundary (zero android.* imports)
+      - name: Gate 1 — Pure-Java core boundary (zero android.* or java.awt.* imports)
         run: |
-          if grep -nE '^\s*import\s+android\.' src/org/qlprint/BrotherRaster.java src/org/qlprint/QlMdns.java; then
-            echo "ERROR: Pure-Java core files must not import android.*"
+          PURE_CORE="src/org/qlprint/BrotherRaster.java src/org/qlprint/QlMdns.java src/org/qlprint/QlLabelNet.java"
+          if grep -nE '^\s*import\s+(android\.|java\.awt\.)' $PURE_CORE; then
+            echo "ERROR: Pure-Java core files must not import android.* or java.awt.*"
             exit 1
           fi
-          echo "OK: BrotherRaster.java and QlMdns.java are 100% pure Java."
+          echo "OK: Pure-Java core files have 0 android.* and 0 java.awt.* imports."
 
       - name: Gate 2 — Keystore & secret leak guard
         run: |
@@ -33,14 +34,17 @@ jobs:
           fi
           echo "OK: Zero signing keys or secret files tracked."
 
-      - name: Gate 3 — XML, SVG & 5-language localization integrity
+      - name: Gate 3 — XML, SVG, Python tools & 5-language localization integrity
         run: |
           python3 - <<'PY'
-          import glob, xml.etree.ElementTree as ET
-          files = ['AndroidManifest.xml', 'docs/architecture.svg'] + sorted(glob.glob('res/**/*.xml', recursive=True))
-          for f in files:
+          import glob, py_compile, xml.etree.ElementTree as ET
+          xml_files = ['AndroidManifest.xml'] + sorted(glob.glob('docs/*.svg')) + sorted(glob.glob('res/**/*.xml', recursive=True))
+          for f in xml_files:
               ET.parse(f)
-          print(f'OK: Parsed {len(files)} XML/SVG files cleanly.')
+          py_files = sorted(glob.glob('tools/*.py'))
+          for f in py_files:
+              py_compile.compile(f, doraise=True)
+          print(f'OK: Parsed {len(xml_files)} XML/SVG files and compiled {len(py_files)} Python scripts cleanly.')
           PY
           mkdir -p build/i18n
           javac -encoding UTF-8 -d build/i18n src/org/qlprint/BrotherRaster.java tests/TestTranslationsAndFit.java
@@ -73,8 +77,8 @@ jobs:
         run: |
           {
             echo "### Code Quality Gates: ALL PASSED"
-            echo "- Pure-Java core boundary (\`BrotherRaster\`, \`QlMdns\`): **OK**"
+            echo "- Pure-Java core boundary (\`BrotherRaster\`, \`QlMdns\`, \`QlLabelNet\`): **OK**"
             echo "- Secret / keystore leak guard: **OK**"
-            echo "- XML, SVG & 5-language i18n integrity: **OK**"
+            echo "- XML, SVG, Python tools & 5-language i18n integrity: **OK**"
             echo "- Strict \`javac -Xlint:all,-deprecation,-options -Werror\`: **0 warnings**"
           } >> "$GITHUB_STEP_SUMMARY"
