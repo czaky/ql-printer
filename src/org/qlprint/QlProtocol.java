@@ -620,4 +620,23 @@ final class QlProtocol {
         if (transport == TRANSPORT_BT) return "Bluetooth";
         return "Offline";
     }
+
+    /**
+     * Evaluates the live state of a print job that was already delivered into the printer's
+     * hardware buffer and paused on a recoverable fault (e.g. Feed error, Cover open, End of media).
+     */
+    public static int evaluateBufferedPrintRecovery(boolean reachable, boolean hasFault,
+                                                    boolean isPrinting, long printingElapsedMs,
+                                                    int idleClearPolls) {
+        if (!reachable) return BrotherRaster.RECOVERY_CANCELLED_OR_LOST;
+        if (hasFault) return BrotherRaster.RECOVERY_KEEP_WAITING;
+        if (isPrinting) {
+            return printingElapsedMs >= 2000L
+                    ? BrotherRaster.RECOVERY_PRINT_COMPLETED_OK
+                    : BrotherRaster.RECOVERY_PRINT_COMMENCED;
+        }
+        if (printingElapsedMs >= 0L) return BrotherRaster.RECOVERY_PRINT_COMPLETED_OK;
+        if (idleClearPolls >= 4) return BrotherRaster.RECOVERY_CANCELLED_OR_LOST;
+        return BrotherRaster.RECOVERY_KEEP_WAITING;
+    }
 }

@@ -465,10 +465,10 @@ public class TestAdaptiveAndRed {
                         + bcContrast + ") & preserves red (" + redDelta + ")",
                 stdDev < 6.0 && mean > 100.0 && mean < 210.0 && bcContrast > 140 && redDelta > 100);
 
-        // 11. v3.7.4 Calibrated direct-thermal forward S-curve preview LUT & inverse + causal-neighbor photo dithering
+        // 11. v3.7.4/v3.7.5 Calibrated direct-thermal forward S-curve (f0=0.27 dead-zone) & inverse + causal-neighbor photo dithering
         boolean lutMono = BrotherRaster.thermalPreviewTone(0) == 0
                 && BrotherRaster.thermalPreviewTone(255) == 255
-                && BrotherRaster.thermalPreviewTone(64) <= 28
+                && BrotherRaster.thermalPreviewTone(64) == 0
                 && BrotherRaster.thermalPreviewTone(211) >= 236;
         for (int i = 1; i < 256; i++) {
             if (BrotherRaster.thermalPreviewTone(i) < BrotherRaster.thermalPreviewTone(i - 1)) {

@@ -763,17 +763,33 @@ public final class BrotherRaster {
             this.autoContrast = autoContrast;
             this.gammaLut = new int[256];
             double inv = 1.0 / this.gamma;
-            double relExp = Math.pow(DEFAULT_GAMMA / this.gamma, 1.18) * 0.64;
+            double relExp = Math.pow(DEFAULT_GAMMA / this.gamma, 1.35) * 0.78;
+            final double f0 = 0.27;
+            final double p = 1.70;
+            final double k = 0.60;
             this.gammaLut[0] = 0;
             this.gammaLut[255] = 255;
             for (int i = 1; i < 255; i++) {
                 double x = i / 255.0;
                 double yTgt = Math.pow(x, relExp);
-                double sy = Math.sqrt(yTgt);
-                double s1 = Math.sqrt(Math.max(0.0, 1.0 - yTgt));
-                double fwInv = (1.10 * sy) / (1.10 * sy + s1);
+                double fwInv;
+                if (yTgt <= 0.0) {
+                    fwInv = 0.0;
+                } else if (yTgt >= 1.0) {
+                    fwInv = 1.0;
+                } else {
+                    double r = Math.pow(yTgt / (1.0 - yTgt), 1.0 / p);
+                    double u = (k * r) / (1.0 + k * r);
+                    fwInv = f0 + (1.0 - f0) * u;
+                    if (yTgt < 0.025) fwInv *= (yTgt / 0.025);
+                }
                 double fwPow = Math.pow(x, inv);
-                double fw = 0.62 * fwInv + 0.38 * fwPow;
+                double hiW = 0.22 + 0.38 * (x * x);
+                if (this.gamma < DEFAULT_GAMMA) {
+                    double dp = Math.min(1.0, (DEFAULT_GAMMA - this.gamma) / 1.00);
+                    hiW = Math.max(hiW, 0.45 * dp);
+                }
+                double fw = (1.0 - hiW) * fwInv + hiW * fwPow;
                 this.gammaLut[i] = Math.min(254, Math.max(1, (int) Math.round(255.0 * fw)));
             }
         }
@@ -963,5 +979,17 @@ public final class BrotherRaster {
 
     public static String transportLabel(int transport) {
         return QlProtocol.transportLabel(transport);
+    }
+
+    public static final int RECOVERY_KEEP_WAITING = 0;
+    public static final int RECOVERY_PRINT_COMMENCED = 1;
+    public static final int RECOVERY_PRINT_COMPLETED_OK = 2;
+    public static final int RECOVERY_CANCELLED_OR_LOST = 3;
+
+    public static int evaluateBufferedPrintRecovery(boolean reachable, boolean hasFault,
+                                                    boolean isPrinting, long printingElapsedMs,
+                                                    int idleClearPolls) {
+        return QlProtocol.evaluateBufferedPrintRecovery(
+                reachable, hasFault, isPrinting, printingElapsedMs, idleClearPolls);
     }
 }

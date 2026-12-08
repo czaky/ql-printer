@@ -1129,13 +1129,20 @@ final class QlHalftone {
         int[] lut = new int[256];
         lut[0] = 0;
         lut[255] = 255;
+        final double f0 = 0.27;
+        final double p = 1.70;
+        final double k = 0.60;
         for (int i = 1; i < 255; i++) {
             double fw = i / 255.0;
-            double a = fw * fw;
-            double om = (1.0 - fw) * 1.10;
-            double b = om * om;
-            int v = (int) Math.round(255.0 * (a / (a + b)));
-            lut[i] = v < 0 ? 0 : (v > 255 ? 255 : v);
+            if (fw <= f0) {
+                lut[i] = 0;
+            } else {
+                double u = (fw - f0) / (1.0 - f0);
+                double a = Math.pow(u, p);
+                double b = Math.pow((1.0 - u) * k, p);
+                int v = (int) Math.round(255.0 * (a / (a + b)));
+                lut[i] = v < 0 ? 0 : (v > 255 ? 255 : v);
+            }
         }
         return lut;
     }

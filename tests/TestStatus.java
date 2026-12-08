@@ -530,6 +530,26 @@ public class TestStatus {
                         && "Bluetooth".equals(BrotherRaster.transportLabel(BrotherRaster.TRANSPORT_BT))
                         && "Offline".equals(BrotherRaster.transportLabel(BrotherRaster.TRANSPORT_NONE)));
 
+        // 18. v3.7.5 Buffered-print fault recovery state evaluator
+        boolean recOk = BrotherRaster.evaluateBufferedPrintRecovery(true, true, false, -1L, 0)
+                    == BrotherRaster.RECOVERY_KEEP_WAITING
+                && BrotherRaster.evaluateBufferedPrintRecovery(true, false, true, 0L, 0)
+                    == BrotherRaster.RECOVERY_PRINT_COMMENCED
+                && BrotherRaster.evaluateBufferedPrintRecovery(true, false, true, 1200L, 0)
+                    == BrotherRaster.RECOVERY_PRINT_COMMENCED
+                && BrotherRaster.evaluateBufferedPrintRecovery(true, false, true, 2100L, 0)
+                    == BrotherRaster.RECOVERY_PRINT_COMPLETED_OK
+                && BrotherRaster.evaluateBufferedPrintRecovery(true, false, false, 900L, 0)
+                    == BrotherRaster.RECOVERY_PRINT_COMPLETED_OK
+                && BrotherRaster.evaluateBufferedPrintRecovery(true, false, false, -1L, 2)
+                    == BrotherRaster.RECOVERY_KEEP_WAITING
+                && BrotherRaster.evaluateBufferedPrintRecovery(true, false, false, -1L, 4)
+                    == BrotherRaster.RECOVERY_CANCELLED_OR_LOST
+                && BrotherRaster.evaluateBufferedPrintRecovery(false, false, false, -1L, 0)
+                    == BrotherRaster.RECOVERY_CANCELLED_OR_LOST;
+        check("v3.7.5 evaluateBufferedPrintRecovery detects print commencement, clean completion, and cancel/offline",
+                recOk);
+
         System.out.println(fails == 0 ? "TestStatus: ALL PASSED" : fails + " FAILURES");
         if (fails > 0) System.exit(1);
     }

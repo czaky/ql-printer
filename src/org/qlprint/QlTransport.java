@@ -60,7 +60,42 @@ public final class QlTransport {
         return new ProbeResult(BrotherRaster.TRANSPORT_NONE, null, false);
     }
 
-    private static String describeDetectedFault(BrotherRaster.DetectedMedia det) {
+    /**
+     * Passive live probe (SNMP :161 + IPP :631 + HTTP :80 on Wi-Fi, NEVER writing ESC @ / ESC i S
+     * to raw TCP :9100) so polling a printer with a buffered job never resets its RAM spooler.
+     */
+    public static ProbeResult probePassiveLive(Context ctx, PrinterStore.PrinterEntry entry, int timeoutMs) {
+        if (entry == null) return new ProbeResult(BrotherRaster.TRANSPORT_NONE, null, false);
+        int tMs = Math.max(400, timeoutMs);
+
+        if (entry.hasWifi()) {
+            BrotherRaster.DetectedMedia wifiDet = QlNet.detectMediaPassive(entry.ip, tMs, tMs);
+            boolean wifiOk = wifiDet != null || QlNet.probe(entry.ip, entry.port, Math.min(700, tMs));
+            if (wifiOk) {
+                entry.activeTransport = BrotherRaster.pickBestVerifiedTransport(true, false);
+                return new ProbeResult(BrotherRaster.TRANSPORT_WIFI, wifiDet, true);
+            }
+        }
+
+        if (entry.hasBluetooth()) {
+            BrotherRaster.DetectedMedia btDet =
+                    QlBluetooth.queryStatus(ctx, entry.btAddress, entry.model, Math.max(1200, tMs));
+            if (btDet != null) {
+                entry.activeTransport = BrotherRaster.pickBestVerifiedTransport(false, true);
+                return new ProbeResult(BrotherRaster.TRANSPORT_BT, btDet, true);
+            }
+        }
+
+        entry.activeTransport = BrotherRaster.TRANSPORT_NONE;
+        return new ProbeResult(BrotherRaster.TRANSPORT_NONE, null, false);
+    }
+
+    /** True when an error string indicates the job was delivered and paused on a printer hardware fault. */
+    public static boolean isPrinterHardwareFaultError(String err) {
+        return err != null && err.startsWith("Printer reports:");
+    }
+
+    static String describeDetectedFault(BrotherRaster.DetectedMedia det) {
         if (det == null) return "Printer error";
         if (det.error != null && !det.error.trim().isEmpty()) return det.error.trim();
         switch (det.issueCode) {
@@ -84,7 +119,7 @@ public final class QlTransport {
         }
     }
 
-    private static boolean hasDetectedFault(BrotherRaster.DetectedMedia det) {
+    static boolean hasDetectedFault(BrotherRaster.DetectedMedia det) {
         if (det == null) return false;
         return det.error != null
                 || det.printerState == 5

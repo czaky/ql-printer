@@ -1173,12 +1173,23 @@ public class QlPrintService extends PrintService {
             Log.i(TAG, "Sending " + totalLabels + " label(s), " + rendered.get(0).rows + " rows, "
                     + (stream.length / 1024) + " kB to " + entry.endpointSummary());
             String err = QlTransport.sendWithFailover(this, entry, stream, timeoutMs);
-            if (err != null) throw new IOException(err);
-
-            PrinterStore.saveLastJob(this, entry, totalLabels, stream);
-            CrashLog.writeInfo(this, "Print job sent to " + model + " ("
-                    + totalLabels + " label(s), " + (stream.length / 1024) + " kB)");
-            finishOnMain(job, null);
+            if (err == null) {
+                PrinterStore.saveLastJob(this, entry, totalLabels, stream);
+                CrashLog.writeInfo(this, "Print job sent to " + model + " ("
+                        + totalLabels + " label(s), " + (stream.length / 1024) + " kB)");
+                finishOnMain(job, null);
+            } else if (QlTransport.isPrinterHardwareFaultError(err)) {
+                PrinterStore.saveLastJob(this, entry, totalLabels, stream);
+                String recErr = awaitBufferedServiceJobRecovery(job, entry, err);
+                if (recErr == null) {
+                    CrashLog.writeInfo(this, "Print job resumed and commenced after fault cleared on " + model);
+                    finishOnMain(job, null);
+                } else {
+                    finishOnMain(job, recErr);
+                }
+            } else {
+                throw new IOException(err);
+            }
         } catch (final Exception e) {
             Log.e(TAG, "Print failed", e);
             CrashLog.write(this, "Print job", e);
@@ -1187,6 +1198,145 @@ public class QlPrintService extends PrintService {
         } finally {
             if (pdf != null) pdf.delete();
         }
+    }
+
+    /**
+     * Blocks a PrintService job while a buffered raster stream is paused on a recoverable hardware
+     * fault, passively polling SNMP/IPP/HTTP until the user clears the fault and the print
+     * commences cleanly (then unblocking & completing the Android PrintJob automatically).
+     */
+    private String awaitBufferedServiceJobRecovery(final PrintJob job,
+                                                   PrinterStore.PrinterEntry entry,
+                                                   String initialErr) {
+        String lastFaultErr = initialErr;
+        blockOnMain(job, UiHelper.localizeError(this, initialErr, false));
+        final AtomicBoolean cancelled = new AtomicBoolean(false);
+        final long startMs = System.currentTimeMillis();
+        long printingSeenAtMs = -1L;
+        int idleClearPolls = 0;
+        int offlinePolls = 0;
+        boolean unblockedForPrinting = false;
+
+        while (System.currentTimeMillis() - startMs < 90_000L) {
+            if (mainHandler != null) {
+                mainHandler.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        try {
+                            if (job.isCancelled()) cancelled.set(true);
+                        } catch (Throwable ignored) {
+                        }
+                    }
+                });
+            }
+            if (cancelled.get()) return "Cancelled";
+
+            try {
+                Thread.sleep(550);
+            } catch (InterruptedException ie) {
+                Thread.currentThread().interrupt();
+                return lastFaultErr;
+            }
+            if (cancelled.get()) return "Cancelled";
+
+            QlTransport.ProbeResult pr = QlTransport.probePassiveLive(this, entry, 800);
+            PrinterStore.PrinterEntry updated = PrinterStore.updateSensor(
+                    this, entry.id, pr.media, pr.reachable, pr.verifiedTransport);
+            if (!pr.reachable) offlinePolls++;
+            else offlinePolls = 0;
+            boolean effReachable = pr.reachable || offlinePolls < 4;
+
+            BrotherRaster.DetectedMedia det = pr.media;
+            boolean hasFault = pr.reachable && (QlTransport.hasDetectedFault(det)
+                    || (updated != null && updated.classifyIssue().isErrorOrWarning()));
+            boolean isPrinting = pr.reachable && !hasFault
+                    && ((updated != null && (updated.lastIssueCode == BrotherRaster.ISSUE_PRINTING
+                    || updated.printerState == 4))
+                    || (det != null && (det.issueCode == BrotherRaster.ISSUE_PRINTING
+                    || det.printerState == 4 || det.queuedJobs > 0)));
+            if (pr.reachable && !hasFault && !isPrinting && printingSeenAtMs < 0L) {
+                idleClearPolls++;
+            } else if (hasFault || isPrinting) {
+                idleClearPolls = 0;
+            }
+            long now = System.currentTimeMillis();
+            long elapsedMs = printingSeenAtMs >= 0L ? (now - printingSeenAtMs) : -1L;
+            int action = BrotherRaster.evaluateBufferedPrintRecovery(
+                    effReachable, hasFault, isPrinting, elapsedMs, idleClearPolls);
+
+            if (action == BrotherRaster.RECOVERY_PRINT_COMMENCED) {
+                if (printingSeenAtMs < 0L) {
+                    printingSeenAtMs = now;
+                    unblockedForPrinting = true;
+                    unblockPrintingOnMain(job, getString(R.string.state_printing));
+                }
+            } else if (action == BrotherRaster.RECOVERY_PRINT_COMPLETED_OK) {
+                if (isPrinting) {
+                    return null;
+                }
+                try {
+                    Thread.sleep(280);
+                } catch (InterruptedException ie) {
+                    Thread.currentThread().interrupt();
+                    return null;
+                }
+                QlTransport.ProbeResult finalPr = QlTransport.probePassiveLive(this, entry, 800);
+                PrinterStore.updateSensor(this, entry.id, finalPr.media,
+                        finalPr.reachable, finalPr.verifiedTransport);
+                if (QlTransport.hasDetectedFault(finalPr.media)) {
+                    lastFaultErr = "Printer reports: " + QlTransport.describeDetectedFault(finalPr.media);
+                    printingSeenAtMs = -1L;
+                    idleClearPolls = 0;
+                    unblockedForPrinting = false;
+                    blockOnMain(job, UiHelper.localizeError(this, lastFaultErr, false));
+                } else {
+                    return null;
+                }
+            } else if (action == BrotherRaster.RECOVERY_CANCELLED_OR_LOST) {
+                return !effReachable ? "Offline / unreachable" : lastFaultErr;
+            } else if (hasFault) {
+                if (det != null) {
+                    lastFaultErr = "Printer reports: " + QlTransport.describeDetectedFault(det);
+                }
+                if (printingSeenAtMs >= 0L || unblockedForPrinting) {
+                    printingSeenAtMs = -1L;
+                    unblockedForPrinting = false;
+                    blockOnMain(job, UiHelper.localizeError(this, lastFaultErr, false));
+                }
+            }
+        }
+        return lastFaultErr;
+    }
+
+    private void blockOnMain(final PrintJob job, final String reason) {
+        if (mainHandler == null) return;
+        mainHandler.post(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    if (!job.isCancelled() && job.isStarted()) {
+                        job.block(reason);
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+        });
+    }
+
+    private void unblockPrintingOnMain(final PrintJob job, final String status) {
+        if (mainHandler == null) return;
+        mainHandler.post(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    if (!job.isCancelled()) {
+                        if (job.isBlocked()) job.start();
+                        if (status != null) job.setStatus(status);
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+        });
     }
 
     private void updateProgressOnMain(final PrintJob job, final float progress, final String status) {
@@ -1210,6 +1360,10 @@ public class QlPrintService extends PrintService {
             @Override
             public void run() {
                 try {
+                    if (job.isCancelled()) return;
+                    if (job.isBlocked()) {
+                        job.start();
+                    }
                     if (error == null) {
                         job.complete();
                     } else {

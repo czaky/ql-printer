@@ -5,6 +5,15 @@ Archived APKs are stored under `releases/QL-Printer_v<Version>_code<Build>.apk`.
 
 ---
 
+## v3.7.5 (Build 62) — 2026-12-07
+- **Dead-Zone-Calibrated Thermal Preview & Photo Print Curve (`QlHalftone` / `BrotherRaster`):**
+  - Updated `QlHalftone.thermalPreviewTone` with the empirically measured `f0 = 0.27` 300-dpi pinhole-fusion dead-zone (`fw <= 0.27 -> 0`, `p = 1.70, k = 0.60`, `1.5%` RMSE across all 3 physical QL-1110NWB prints) so extreme dark settings like `0.55` gamma accurately crush to solid black in the preview instead of showing false OLED gray detail
+  - Updated `HalftoneTuning` with the closed-form dead-zone-aware inverse so default `1.55` gamma keeps dark shadows safely above the `27%` pinhole-fusion cliff (`42%` breathable white pores) for clear, lifelike printed photos
+- **Auto-Detect Buffered Print Commencement After Clearing a Printer Fault (`QlProtocol` / `QlTransport` / `SharePrintActivity` / `QlPrintService`):**
+  - Added pure-Java `QlProtocol.evaluateBufferedPrintRecovery` (exposed on `BrotherRaster`) and passive `QlTransport.probePassiveLive` (SNMP/IPP/HTTP only, never writing `ESC @` to `:9100` while a job is buffered in printer RAM)
+  - When a print job is already buffered in the printer and pauses on a recoverable fault (e.g. `Feed error`, `Cover open`, `End of media`), `SharePrintActivity` now polls live status every `500 ms`; as soon as you clear the fault on the printer and the buffered print commences cleanly (`PRINTING` for `>= 2.0 s` or `PRINTING -> clean IDLE`), it marks the pending `PrintService` job complete and automatically closes the Share Print dialog
+  - Upgraded direct `QlPrintService` background jobs to use Android's native `PrintJob.block(reason)` during recoverable printer faults and automatically unblock + `job.complete()` once the fault clears and printing commences
+
 ## v3.7.4 (Build 61) — 2026-12-07
 - **Empirically Calibrated Thermal Photo Engine & WYSIWYG Preview (`BrotherRaster` / `QlHalftone` / `LabelPreviewView`):**
   - Calibrated the forward physical direct-thermal S-curve `T(fw) = fw^2 / (fw^2 + (1.10 * (1 - fw))^2)` from real QL-1110NWB DK-paper prints at `0.55` and `2.60` gamma (`2.8%` RMSE across all 14 measured tone percentiles) and applied it in `QlHalftone.downsamplePreviewArgb` across all label sizes (preserving exact `0xFFD32F2F` on 2-color DK-22251 red regions) so the preview matches real printed paper tone

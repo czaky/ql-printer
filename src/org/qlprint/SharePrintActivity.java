@@ -162,6 +162,34 @@ public class SharePrintActivity extends Activity {
     private LinearLayout webModeRow;
     private TextView webChip, textChip;
     private Bitmap currentPreviewBmp;
+    private volatile boolean bufferedJobAwaitingStart = false;
+    private String bufferedJobPrinterId = null;
+    private long bufferedPrintingStartedAtMs = -1L;
+    private int bufferedIdleClearPolls = 0;
+    private int bufferedOfflinePolls = 0;
+
+    private void resetBufferedJobWatch() {
+        bufferedJobAwaitingStart = false;
+        bufferedJobPrinterId = null;
+        bufferedPrintingStartedAtMs = -1L;
+        bufferedIdleClearPolls = 0;
+        bufferedOfflinePolls = 0;
+    }
+
+    private void finishPrintSuccess(String targetName) {
+        resetBufferedJobWatch();
+        printJobInFlight = false;
+        uiHandler.removeCallbacks(liveSensorPoll);
+        if (psJobToken != null) {
+            psJobCompleted = true;
+            QlPrintService.completePendingJob(psJobToken, null);
+        }
+        Toast.makeText(SharePrintActivity.this,
+                getString(R.string.sent_to_printer, targetName),
+                Toast.LENGTH_SHORT).show();
+        setResult(Activity.RESULT_OK);
+        finish();
+    }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -332,8 +360,10 @@ public class SharePrintActivity extends Activity {
 
     private void scheduleNextSensorPoll() {
         uiHandler.removeCallbacks(liveSensorPoll);
-        long intervalMs = (selectedPrinter != null && selectedPrinter.classifyIssue().isErrorOrWarning())
-                ? 3500L : PrinterStore.readPollIntervalMs(prefs);
+        long intervalMs = bufferedJobAwaitingStart
+                ? 500L
+                : ((selectedPrinter != null && selectedPrinter.classifyIssue().isErrorOrWarning())
+                        ? 3500L : PrinterStore.readPollIntervalMs(prefs));
         uiHandler.postDelayed(liveSensorPoll, intervalMs);
     }
 
@@ -1336,6 +1366,7 @@ public class SharePrintActivity extends Activity {
                 if (pos >= 0 && pos < printers.size()) {
                     PrinterStore.PrinterEntry picked = printers.get(pos);
                     if (selectedPrinter != null && picked.id.equals(selectedPrinter.id)) return;
+                    resetBufferedJobWatch();
                     selectedPrinter = picked;
                     updateFitVisibility();
                     updatePrinterStatusUi();
@@ -1419,13 +1450,17 @@ public class SharePrintActivity extends Activity {
         final boolean prevTwoColor = cur.effectiveTwoColor();
         final String prevModel = cur.model;
         final int timeoutMs = Math.min(1200, PrinterStore.readNetTimeoutMs(prefs));
+        final boolean passiveOnly = bufferedJobAwaitingStart;
 
         new Thread(new Runnable() {
             @Override
             public void run() {
                 try {
-                    final QlTransport.ProbeResult pr = QlTransport.probeBestLive(
-                            SharePrintActivity.this, cur, timeoutMs);
+                    final QlTransport.ProbeResult pr = passiveOnly
+                            ? QlTransport.probePassiveLive(
+                                    SharePrintActivity.this, cur, Math.min(800, timeoutMs))
+                            : QlTransport.probeBestLive(
+                                    SharePrintActivity.this, cur, timeoutMs);
                     final boolean reachable = pr.reachable;
                     PrinterStore.PrinterEntry updated = PrinterStore.updateSensor(
                             SharePrintActivity.this, cur.id, pr.media, pr.reachable, pr.verifiedTransport);
@@ -1442,6 +1477,52 @@ public class SharePrintActivity extends Activity {
                             updatePrinterStatusUi();
                             updateFitVisibility();
                             PrinterStore.PrinterEntry now = selectedPrinter;
+                            if (bufferedJobAwaitingStart && now != null && now.id.equals(bufferedJobPrinterId)) {
+                                if (!reachable) bufferedOfflinePolls++;
+                                else bufferedOfflinePolls = 0;
+                                boolean effReachable = reachable || bufferedOfflinePolls < 3;
+                                BrotherRaster.DetectedMedia det = pr.media;
+                                boolean hasFault = reachable && (QlTransport.hasDetectedFault(det)
+                                        || now.classifyIssue().isErrorOrWarning());
+                                boolean isPrinting = reachable && !hasFault
+                                        && (now.lastIssueCode == BrotherRaster.ISSUE_PRINTING
+                                        || now.printerState == 4
+                                        || (det != null && (det.issueCode == BrotherRaster.ISSUE_PRINTING
+                                        || det.printerState == 4 || det.queuedJobs > 0)));
+                                if (reachable && !hasFault && !isPrinting && bufferedPrintingStartedAtMs < 0L) {
+                                    bufferedIdleClearPolls++;
+                                } else if (hasFault || isPrinting) {
+                                    bufferedIdleClearPolls = 0;
+                                }
+                                long elapsedPrintingMs = (bufferedPrintingStartedAtMs >= 0L)
+                                        ? (SystemClock.uptimeMillis() - bufferedPrintingStartedAtMs) : -1L;
+                                int action = BrotherRaster.evaluateBufferedPrintRecovery(
+                                        effReachable, hasFault, isPrinting,
+                                        elapsedPrintingMs, bufferedIdleClearPolls);
+                                if (action == BrotherRaster.RECOVERY_PRINT_COMMENCED) {
+                                    if (bufferedPrintingStartedAtMs < 0L) {
+                                        bufferedPrintingStartedAtMs = SystemClock.uptimeMillis();
+                                    }
+                                    setPrintButtonEnabled(false);
+                                    printBtn.setText(getString(R.string.btn_printing));
+                                    if (printerIssueBanner != null) {
+                                        printerIssueBanner.setVisibility(View.GONE);
+                                    }
+                                    scheduleNextSensorPoll();
+                                    return;
+                                } else if (action == BrotherRaster.RECOVERY_PRINT_COMPLETED_OK) {
+                                    finishPrintSuccess(now.displayTitle());
+                                    return;
+                                } else if (action == BrotherRaster.RECOVERY_CANCELLED_OR_LOST) {
+                                    resetBufferedJobWatch();
+                                    setPrintButtonEnabled(!mediaTransitionHold);
+                                    printBtn.setText(getString(R.string.btn_print_label));
+                                } else if (hasFault && bufferedPrintingStartedAtMs >= 0L) {
+                                    bufferedPrintingStartedAtMs = -1L;
+                                    setPrintButtonEnabled(!mediaTransitionHold);
+                                    printBtn.setText(getString(R.string.btn_print_label));
+                                }
+                            }
                             BrotherRaster.TargetGeometry nowGeom =
                                     now != null ? resolveEntryGeometry(now) : null;
                             boolean geometryChanged = nowGeom != null
@@ -2299,6 +2380,7 @@ public class SharePrintActivity extends Activity {
             return;
         }
         printJobInFlight = true;
+        resetBufferedJobWatch();
         uiHandler.removeCallbacks(liveSensorPoll);
         uiHandler.removeCallbacks(deferredMediaScopeUpdate);
         uiHandler.removeCallbacks(releaseMediaHoldRunnable);
@@ -2327,6 +2409,7 @@ public class SharePrintActivity extends Activity {
             @Override
             public void run() {
                 String errMsg = null;
+                boolean streamBuffered = false;
                 PrinterStore.PrinterEntry cur = initial;
                 try {
                     String model = cur.model;
@@ -2473,15 +2556,19 @@ public class SharePrintActivity extends Activity {
                             rollMm, twoColor, optCutMode, hq, maxLenMm, allowLong);
                     String netErr = QlTransport.sendWithFailover(
                             SharePrintActivity.this, cur, stream, PrinterStore.readNetTimeoutMs(prefs));
+                    streamBuffered = (netErr == null)
+                            || QlTransport.isPrinterHardwareFaultError(netErr);
+                    if (streamBuffered) {
+                        PrinterStore.saveLastJob(SharePrintActivity.this, cur,
+                                rendered.size() * copies, stream);
+                    }
                     if (netErr != null) throw new IOException(netErr);
-
-                    PrinterStore.saveLastJob(SharePrintActivity.this, cur,
-                            rendered.size() * copies, stream);
                 } catch (Exception e) {
                     errMsg = e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
                 }
 
                 final String fErr = errMsg;
+                final boolean fBuffered = streamBuffered;
                 final PrinterStore.PrinterEntry fCur = cur;
                 final String targetName = cur.displayTitle();
                 runOnUiThread(new Runnable() {
@@ -2491,17 +2578,16 @@ public class SharePrintActivity extends Activity {
                         setPrintButtonEnabled(!mediaTransitionHold);
                         printBtn.setText(getString(R.string.btn_print_label));
                         if (fErr == null) {
-                            if (psJobToken != null) {
-                                psJobCompleted = true;
-                                QlPrintService.completePendingJob(psJobToken, null);
-                            }
-                            Toast.makeText(SharePrintActivity.this,
-                                    getString(R.string.sent_to_printer, targetName),
-                                    Toast.LENGTH_SHORT).show();
-                            setResult(Activity.RESULT_OK);
-                            finish();
+                            finishPrintSuccess(targetName);
                         } else {
                             printJobInFlight = false;
+                            if (fBuffered && QlTransport.isPrinterHardwareFaultError(fErr)) {
+                                bufferedJobAwaitingStart = true;
+                                bufferedJobPrinterId = fCur.id;
+                                bufferedPrintingStartedAtMs = -1L;
+                                bufferedIdleClearPolls = 0;
+                                bufferedOfflinePolls = 0;
+                            }
                             PrinterStore.PrinterEntry refreshed = PrinterStore.getById(SharePrintActivity.this, fCur.id);
                             if (refreshed != null) selectedPrinter = refreshed;
                             updatePrinterStatusUi();
