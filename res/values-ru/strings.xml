@@ -176,7 +176,7 @@
     <string name="lbl_crop_mode">Поиск этикетки</string>
     <string name="lbl_photo_gamma_short">Гамма фото</string>
     <string name="lbl_darkness_short">Плотность</string>
-    <string name="lbl_fit_mode">Размещение</string>
+    <string name="lbl_fit_mode">Масштаб</string>
     <string name="lbl_cutter_mode">Отрезка</string>
     <string name="lbl_orientation">Ориентация</string>
 
@@ -301,7 +301,7 @@
     </string-array>
 
     <string-array name="fit_modes">
-        <item>Вписать целиком</item>
+        <item>Вместить</item>
         <item>По ширине</item>
         <item>По высоте</item>
         <item>Растянуть</item>

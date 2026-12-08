@@ -5,6 +5,11 @@ Archived APKs are stored under `releases/QL-Printer_v<Version>_code<Build>.apk`.
 
 ---
 
+## v3.3.8 (Build 52) — 2026-12-07
+- **Modularized Pure-Java Core (`BrotherRaster` Split into 5 Focused Modules):**
+  - Extracted `QlProtocol.java` (hardware specs, media geometry, formatting, `ESC/P` raster framing), `QlTelemetry.java` (32-byte status, SNMP/ASN.1, IPP, HTTP EWS, LED/issue classification), `QlSymbology.java` (1D/2D barcode/QR/PDF417/MaxiCode detection & aspect estimation), `QlHalftone.java` (Sauvola shadow recovery, adaptive tile halftoning, Atkinson dithering, 2-color packing), and `QlLayout.java` (orientation, multi-label splitting, smart scope, crop-handle math, perspective/mesh rectification) behind `BrotherRaster.java` as a 100% backward-compatible pure-Java facade (`0` `android.*` / `0` `java.awt.*` imports)
+- **Scaling Terminology Polish:** Kept `Scaling` and `Stretch` and updated `FIT_BOTH` to the standard single-word `Contain` across all 5 locales
+
 ## v3.3.7 (Build 51) — 2026-12-07
 - **Streamlined Overlay Permission Prompt & Sorted Options (`UiHelper` / `SettingsActivity` / `SharePrintActivity` / `PrintOptionsActivity`):**
   - Removed the redundant `"Permissions"` button next to `"Instant pop-up preview active"`; when overlay permission is active the extra row hides cleanly, and when inactive a single clickable orange `"Needs overlay permission"` link appears below `"Preview before printing"` and opens the Permissions dialog directly

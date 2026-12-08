@@ -56,6 +56,11 @@ mkdir -p build/test
 
 CORE_JAVA=(
     src/org/qlprint/BrotherRaster.java
+    src/org/qlprint/QlProtocol.java
+    src/org/qlprint/QlTelemetry.java
+    src/org/qlprint/QlSymbology.java
+    src/org/qlprint/QlHalftone.java
+    src/org/qlprint/QlLayout.java
     src/org/qlprint/QlMdns.java
     src/org/qlprint/QlLabelNet.java
 )

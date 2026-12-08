@@ -176,7 +176,7 @@
     <string name="lbl_crop_mode">Wykrywanie etykiet</string>
     <string name="lbl_photo_gamma_short">Gamma foto</string>
     <string name="lbl_darkness_short">Czerń</string>
-    <string name="lbl_fit_mode">Dopasowanie</string>
+    <string name="lbl_fit_mode">Skalowanie</string>
     <string name="lbl_cutter_mode">Odcinanie</string>
     <string name="lbl_orientation">Orientacja</string>
 
@@ -301,7 +301,7 @@
     </string-array>
 
     <string-array name="fit_modes">
-        <item>Całość wewnątrz</item>
+        <item>Dopasuj</item>
         <item>Wypełnij szer.</item>
         <item>Wypełnij wys.</item>
         <item>Rozciągnij</item>

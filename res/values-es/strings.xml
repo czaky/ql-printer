@@ -176,7 +176,7 @@
     <string name="lbl_crop_mode">Detección</string>
     <string name="lbl_photo_gamma_short">Gamma foto</string>
     <string name="lbl_darkness_short">Oscuridad</string>
-    <string name="lbl_fit_mode">Ajuste etiqueta</string>
+    <string name="lbl_fit_mode">Escala</string>
     <string name="lbl_cutter_mode">Cuchilla</string>
     <string name="lbl_orientation">Orientación</string>
 
@@ -301,10 +301,10 @@
     </string-array>
 
     <string-array name="fit_modes">
-        <item>Encajar todo</item>
+        <item>Contener</item>
         <item>Llenar ancho</item>
         <item>Llenar alto</item>
-        <item>Estirar al área</item>
+        <item>Estirar</item>
     </string-array>
 
     <string-array name="crop_modes">

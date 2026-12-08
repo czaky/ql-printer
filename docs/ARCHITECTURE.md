@@ -22,7 +22,12 @@
 
 | Class | Responsibility |
 |---|---|
-| `BrotherRaster` | Brother ESC/P raster & `DK-22251` 2-color encoder (`encode`, `encodeDieCut`, `encodeTwoColor`), 18-model hardware table, 16 DK die-cut specs, `16×16` region-adaptive halftone classifier, `7×7` ring-buffer glyph pinning, serpentine Floyd-Steinberg dithering, ring-buffer Sauvola shadow normalization, halo-free morphological unsharp mask, `3×3` homography & `16.16` fixed-point `9×9` scanline mesh dewarper, 1D/2D symbology detectors, digital modal card snapping, ASN.1 SNMPv1 / IPP / HTTP EWS status parsers, specificity-ranked telemetry fusion (`mergeDetectedMedia`), 22-state hardware LED classifier, and metric/imperial formatting. |
+| `BrotherRaster` | Public pure-Java facade & value types (`DieCutSpec`, `DetectedMedia`, `IssueInfo`, `TargetGeometry`, `AutoLayoutTransform`, `HalftoneTuning`) delegating to the 5 focused pure-Java modules below. |
+| `QlProtocol` | 18-model hardware table, 16 DK die-cut specs, media geometry/scaling math, metric/imperial formatting, and Brother ESC/P + `DK-22251` 2-color raster framing (`encode`, `encodeDieCut`, `encodeTwoColor`). |
+| `QlTelemetry` | 32-byte Brother status packet decoder, ASN.1 SNMPv1 / IPP / HTTP EWS parsers, specificity-ranked telemetry fusion (`mergeDetectedMedia`), and 22-state hardware LED/issue classifier. |
+| `QlSymbology` | 1D barcode and 2D QR/PDF417/MaxiCode symbology detectors, quiet-zone healing, and geometric aspect-ratio estimation. |
+| `QlHalftone` | Ring-buffer Sauvola shadow recovery, halo-free morphological unsharp mask, `16×16` adaptive tile halftoning, `7×7` ring-buffer glyph pinning, serpentine Floyd-Steinberg & Atkinson dithering, and 2-color packing. |
+| `QlLayout` | Best-fill orientation, multi-label splitting, digital modal snapping, Smart Scope selection, per-scope normalized crop-handle math, and `3×3` homography / `9×9` curved mesh rectification. |
 | `QlLabelNet` | Pure-Java flat-NHWC two-stage neural label & restoration engine (`QLN8`), native `byte[]` INT8 `1×1` pointwise weights with per-worker dynamic activation quantization for Android ART ARMv8.2 `SDOT` SIMD, and an idle-reclaiming `<= 4`-thread worker pool. See [QLNET.md](QLNET.md). |
 | `QlMdns` | Zero-dependency RFC 6762 / 6763 mDNS / DNS-SD query builder and compressed PTR/SRV/TXT/A response parser targeting `_ipp._tcp.local` and `_pdl-datastream._tcp.local` on UDP `:5353`, filtering out VPN and cellular interfaces. |
 

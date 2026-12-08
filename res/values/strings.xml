@@ -176,7 +176,7 @@
     <string name="lbl_crop_mode">Label detection</string>
     <string name="lbl_photo_gamma_short">Photo gamma</string>
     <string name="lbl_darkness_short">Darkness</string>
-    <string name="lbl_fit_mode">Label fit</string>
+    <string name="lbl_fit_mode">Scaling</string>
     <string name="lbl_cutter_mode">Cutter</string>
     <string name="lbl_orientation">Orientation</string>
 
@@ -301,10 +301,10 @@
     </string-array>
 
     <string-array name="fit_modes">
-        <item>Fit inside</item>
+        <item>Contain</item>
         <item>Fill width</item>
         <item>Fill height</item>
-        <item>Stretch to fill</item>
+        <item>Stretch</item>
     </string-array>
 
     <string-array name="crop_modes">

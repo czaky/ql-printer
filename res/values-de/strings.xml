@@ -176,7 +176,7 @@
     <string name="lbl_crop_mode">Etikett-Erkennung</string>
     <string name="lbl_photo_gamma_short">Foto-Gamma</string>
     <string name="lbl_darkness_short">Schwärzung</string>
-    <string name="lbl_fit_mode">Etikett-Passung</string>
+    <string name="lbl_fit_mode">Skalierung</string>
     <string name="lbl_cutter_mode">Schnitt</string>
     <string name="lbl_orientation">Ausrichtung</string>
 
@@ -301,10 +301,10 @@
     </string-array>
 
     <string-array name="fit_modes">
-        <item>Ganz einpassen</item>
+        <item>Einpassen</item>
         <item>Breite füllen</item>
         <item>Höhe füllen</item>
-        <item>Voll strecken</item>
+        <item>Strecken</item>
     </string-array>
 
     <string-array name="crop_modes">
