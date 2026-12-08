@@ -414,6 +414,57 @@ public class TestAdaptiveAndRed {
                         && lcBluePct > 20.0 && lcBluePct < 75.0
                         && lcGrayPct > 3.0 && lcGrayPct < 35.0);
 
+        // 10. v3.7.3 Anti-Moiré preview downsampling: eliminates Nyquist beat waves on dithered mid-tone
+        //     while keeping 1D barcode contrast sharp and preserving 2-color Red+Black channels
+        int mw = 696, mh = 320;
+        int[] uniformLum = new int[mw * mh];
+        Arrays.fill(uniformLum, 128);
+        byte[] uniformPacked = BrotherRaster.packPhotoDither(uniformLum, mw, mh, 76);
+        int[] uniformArgb = BrotherRaster.unpackPrintablePixels(uniformPacked, mw, mw, 0, mh);
+        int mdw = 575, mdh = 264;
+        int[] downGray = BrotherRaster.downsamplePreviewArgb(uniformArgb, mw, mh, mdw, mdh);
+        double sum = 0.0, sumSq = 0.0;
+        int cnt = 0;
+        for (int y = 16; y < mdh - 16; y++) {
+            for (int x = 16; x < mdw - 16; x++) {
+                int v = downGray[y * mdw + x] & 0xff;
+                sum += v;
+                sumSq += (double) v * v;
+                cnt++;
+            }
+        }
+        double mean = sum / Math.max(1, cnt);
+        double stdDev = Math.sqrt(Math.max(0.0, (sumSq / Math.max(1, cnt)) - mean * mean));
+
+        int bw = 696, bh = 120;
+        int[] bcArgb = new int[bw * bh];
+        Arrays.fill(bcArgb, 0xFFFFFFFF);
+        for (int y = 12; y < bh - 12; y++) {
+            for (int x = 48; x < bw - 48; x++) {
+                if (((x - 48) / 6) % 2 == 0) bcArgb[y * bw + x] = 0xFF000000;
+            }
+        }
+        int bdw = 575, bdh = 99;
+        int[] downBc = BrotherRaster.downsamplePreviewArgb(bcArgb, bw, bh, bdw, bdh);
+        int bcMin = 255, bcMax = 0;
+        for (int x = 50; x < bdw - 50; x++) {
+            int v = downBc[50 * bdw + x] & 0xff;
+            if (v < bcMin) bcMin = v;
+            if (v > bcMax) bcMax = v;
+        }
+        int bcContrast = bcMax - bcMin;
+
+        int[] twoColSrc = new int[120 * 120];
+        Arrays.fill(twoColSrc, 0xFFD32F2F);
+        int[] twoColDown = BrotherRaster.downsamplePreviewArgb(twoColSrc, 120, 120, 80, 80);
+        int midRed = twoColDown[40 * 80 + 40];
+        int redDelta = ((midRed >> 16) & 0xff) - ((midRed >> 8) & 0xff);
+
+        check("v3.7.3 downsamplePreviewArgb removes Moiré (stdDev=" + String.format("%.2f", stdDev)
+                        + ", mean=" + String.format("%.1f", mean) + "), keeps 1D barcode contrast ("
+                        + bcContrast + ") & preserves red (" + redDelta + ")",
+                stdDev < 6.0 && mean > 100.0 && mean < 210.0 && bcContrast > 140 && redDelta > 100);
+
         System.out.println(fails == 0 ? "TestAdaptiveAndRed: ALL PASSED" : fails + " FAILURES");
         if (fails > 0) System.exit(1);
     }

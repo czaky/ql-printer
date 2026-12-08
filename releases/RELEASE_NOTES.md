@@ -5,6 +5,14 @@ Archived APKs are stored under `releases/QL-Printer_v<Version>_code<Build>.apk`.
 
 ---
 
+## v3.7.3 (Build 60) — 2026-12-07
+- **Moiré-Free Dithered Preview Downsampling (`QlHalftone` / `BrotherRaster` / `LabelPreviewView`):**
+  - Added pure-Java `QlHalftone.downsamplePreviewArgb` (separable `[1, 2, 1] / 4` binomial pre-filter with exact Nyquist checkerboard null `H(π) = 0` followed by continuous box-area resampling) to eliminate GPU fractional-scale Moiré crosshatching on 1-bit Floyd-Steinberg dithered previews while keeping 1D barcodes and 2-color Red+Black previews crisp
+  - Wired an integer pixel-aligned display bitmap cache into `LabelPreviewView` so `onDraw` renders `1:1` with zero GPU resampling
+- **Remove Shrink Warning Banner & Favor QR Code in Smart Auto (`QlLayout` / `Rasterizer` / `SharePrintActivity`):**
+  - Removed the `"Scaled to XX% on … — small barcodes may be hard to scan"` warning banner (`warningPill`) from `SharePrintActivity`
+  - Added `QlLayout.isQrDominantPrint`, `QlLayout.wouldHeavilyShrinkLabel`, and 6-argument `QlLayout.recommendSmartScope` so shrink/small-medium and QR dominance solely guide the default Smart Auto selection among `Label`, `QR code`, and `Page` (favoring `QR code` on QR-dominant prints or wide labels containing a QR code on narrow media)
+
 ## v3.7.2 (Build 59) — 2026-12-07
 - **Stop Raw TCP `:9100` Probes on Non-Brother Printers (`QlNet` / `LanDiscovery`):**
   - Added read-only `QlNet.detectMediaPassive` (SNMP `:161`, IPP `:631`, HTTP `:80` only — zero bytes ever written to TCP `:9100`) for `LanDiscovery.scanSubnet` and manual IP discovery, and guarded `detectMedia`'s raw `:9100` fallback so non-Brother JetDirect printers (e.g. HP LaserJet P2055dn) on the same LAN can never print blank pages during scanning

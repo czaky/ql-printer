@@ -160,9 +160,27 @@ public final class BrotherRaster {
         return QlLayout.isSmallPrintMedium(printablePx, areaRows, dieCut, autoLength);
     }
 
+    public static boolean isQrDominantPrint(int[] lum, int w, int h, int[] candBox) {
+        return QlLayout.isQrDominantPrint(lum, w, h, candBox);
+    }
+
+    public static boolean wouldHeavilyShrinkLabel(int contentW300, int contentH300,
+                                                  int printablePx, int areaRows,
+                                                  boolean dieCut, boolean autoLength) {
+        return QlLayout.wouldHeavilyShrinkLabel(contentW300, contentH300,
+                printablePx, areaRows, dieCut, autoLength);
+    }
+
     public static int recommendSmartScope(boolean keepPhoto, boolean hasLabel,
                                           boolean hasQr, boolean smallMedium) {
         return QlLayout.recommendSmartScope(keepPhoto, hasLabel, hasQr, smallMedium);
+    }
+
+    public static int recommendSmartScope(boolean keepPhoto, boolean hasLabel,
+                                          boolean hasQr, boolean smallMedium,
+                                          boolean qrDominant, boolean heavyShrink) {
+        return QlLayout.recommendSmartScope(keepPhoto, hasLabel, hasQr, smallMedium,
+                qrDominant, heavyShrink);
     }
 
     /** Bitmask constants for interactive corner/edge crop handles. */
@@ -811,6 +829,11 @@ public final class BrotherRaster {
     public static int[] unpackPrintablePixels(byte[] packed, int devicePx,
                                               int printablePx, int rightMargin, int rows) {
         return QlHalftone.unpackPrintablePixels(packed, devicePx, printablePx, rightMargin, rows);
+    }
+
+    public static int[] downsamplePreviewArgb(int[] srcArgb, int srcW, int srcH,
+                                              int dstW, int dstH) {
+        return QlHalftone.downsamplePreviewArgb(srcArgb, srcW, srcH, dstW, dstH);
     }
 
     public static int computeShrinkPercent(float contentW, float contentH, float scale,

@@ -1,4 +1,5 @@
 import org.qlprint.BrotherRaster;
+import org.qlprint.QlBarcodeGen;
 import org.qlprint.QlLabelNet;
 
 import javax.imageio.ImageIO;
@@ -846,6 +847,77 @@ public class TestLabelNet {
                 && BrotherRaster.recommendSmartScope(true, false, true, small58) == BrotherRaster.SCOPE_FULL_PAGE;
         check("v3.3.5 recommendSmartScope prefers QR code on small media, Label on full media, Full Photo on photos",
                 scopeOk);
+
+        // v3.7.3: QR-dominant print detection, heavy-shrink detection, and 6-arg recommendSmartScope
+        int qpw = 400, qph = 600;
+        int[] qrDomLum = new int[qpw * qph];
+        Arrays.fill(qrDomLum, 255);
+        QlBarcodeGen.Matrix2D qrMat = QlBarcodeGen.encodeQr("https://example.com/pickup/98765");
+        int qMod = 6;
+        int qOffX = (qpw - qrMat.size * qMod) / 2;
+        int qOffY = (qph - qrMat.size * qMod) / 2;
+        for (int my = 0; my < qrMat.size; my++) {
+            for (int mx = 0; mx < qrMat.size; mx++) {
+                if (qrMat.get(mx, my)) {
+                    for (int dy = 0; dy < qMod; dy++) {
+                        for (int dx = 0; dx < qMod; dx++) {
+                            qrDomLum[(qOffY + my * qMod + dy) * qpw + (qOffX + mx * qMod + dx)] = 0;
+                        }
+                    }
+                }
+            }
+        }
+        boolean qrDomDetected = BrotherRaster.isQrDominantPrint(qrDomLum, qpw, qph, null);
+
+        int[] shipLblLum = new int[qpw * qph];
+        Arrays.fill(shipLblLum, 255);
+        int sMod = 2;
+        for (int my = 0; my < qrMat.size; my++) {
+            for (int mx = 0; mx < qrMat.size; mx++) {
+                if (qrMat.get(mx, my)) {
+                    for (int dy = 0; dy < sMod; dy++) {
+                        for (int dx = 0; dx < sMod; dx++) {
+                            shipLblLum[(20 + my * sMod + dy) * qpw + (20 + mx * sMod + dx)] = 0;
+                        }
+                    }
+                }
+            }
+        }
+        boolean[] bars1d = QlBarcodeGen.encodeCode128B("1Z999AA10123456784");
+        for (int i = 0; i < bars1d.length; i++) {
+            if (bars1d[i]) {
+                int bx0 = 30 + i * 2;
+                for (int y = 420; y < 520; y++) {
+                    for (int dx = 0; dx < 2 && bx0 + dx < qpw; dx++) {
+                        shipLblLum[y * qpw + bx0 + dx] = 0;
+                    }
+                }
+            }
+        }
+        boolean shipNotQrDom = !BrotherRaster.isQrDominantPrint(shipLblLum, qpw, qph, null);
+        check("v3.7.3 isQrDominantPrint favors QR-dominant prints and ignores small corner QRs on shipping labels",
+                qrDomDetected && shipNotQrDom);
+
+        int roll62Px = BrotherRaster.rollParams(62)[1];
+        int roll102Px = BrotherRaster.rollParams(102)[1];
+        boolean shrinkCheckOk = BrotherRaster.wouldHeavilyShrinkLabel(1200, 1800, roll62Px, 0, false, true)
+                && !BrotherRaster.wouldHeavilyShrinkLabel(1200, 1800, roll102Px, 0, false, true)
+                && !BrotherRaster.wouldHeavilyShrinkLabel(600, 900, roll62Px, 0, false, true);
+        check("v3.7.3 wouldHeavilyShrinkLabel triggers for 4x6 on 62mm but not on 102mm or compact labels",
+                shrinkCheckOk);
+
+        boolean smart6Ok = BrotherRaster.recommendSmartScope(false, true, true, false, true, false)
+                    == BrotherRaster.SCOPE_BARCODE_QR_ONLY
+                && BrotherRaster.recommendSmartScope(false, true, true, false, false, true)
+                    == BrotherRaster.SCOPE_BARCODE_QR_ONLY
+                && BrotherRaster.recommendSmartScope(false, false, true, false, false, false)
+                    == BrotherRaster.SCOPE_BARCODE_QR_ONLY
+                && BrotherRaster.recommendSmartScope(false, true, true, false, false, false)
+                    == BrotherRaster.SCOPE_LABELS_ONLY
+                && BrotherRaster.recommendSmartScope(true, true, true, true, true, true)
+                    == BrotherRaster.SCOPE_FULL_PAGE;
+        check("v3.7.3 6-arg recommendSmartScope favors QR for QR-dominant or heavily-shrunk labels, never overriding photos",
+                smart6Ok);
 
         System.out.println(fails == 0 ? "TestLabelNet: ALL PASSED" : fails + " FAILURES");
         if (fails > 0) System.exit(1);

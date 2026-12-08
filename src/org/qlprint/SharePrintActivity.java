@@ -137,7 +137,6 @@ public class SharePrintActivity extends Activity {
     private TextView mediaBadge;
     private TextView printerIssueBanner;
     private TextView smartHint;
-    private TextView warningPill;
     private LabelPreviewView previewView;
     private LinearLayout scopeChipRow;
     private LinearLayout itemTabBar;
@@ -746,20 +745,6 @@ public class SharePrintActivity extends Activity {
         prevHdr.setPadding(0, 0, 0, UiHelper.dp(this, 6));
         prevCard.addView(prevHdr);
 
-        warningPill = new TextView(this);
-        warningPill.setTextSize(12);
-        warningPill.setTypeface(null, Typeface.BOLD);
-        warningPill.setTextColor(UiHelper.color(this, R.color.status_warn_fg));
-        warningPill.setBackgroundResource(R.drawable.bg_banner_warn);
-        int wpH = UiHelper.dp(this, 10);
-        int wpV = UiHelper.dp(this, 7);
-        warningPill.setPadding(wpH, wpV, wpH, wpV);
-        warningPill.setVisibility(View.GONE);
-        LinearLayout.LayoutParams wLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        wLp.bottomMargin = UiHelper.dp(this, 6);
-        prevCard.addView(warningPill, wLp);
-
         scopeChipRow = new LinearLayout(this);
         scopeChipRow.setOrientation(LinearLayout.HORIZONTAL);
         scopeChipRow.setGravity(Gravity.CENTER_VERTICAL);
@@ -1145,7 +1130,7 @@ public class SharePrintActivity extends Activity {
         FrameLayout.LayoutParams slp = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
         int sm = UiHelper.dp(this, 8);
-        slp.setMargins(sm, UiHelper.dp(this, 20), sm, sm);
+        slp.setMargins(sm, UiHelper.dp(this, 8), sm, sm);
         backdrop.addView(screen, slp);
 
         updateModeUi();
@@ -1258,8 +1243,12 @@ public class SharePrintActivity extends Activity {
 
     private int resolveRecommendedScope(Rasterizer.ScopeInspection info) {
         if (info == null) return BrotherRaster.SCOPE_FULL_PAGE;
-        return BrotherRaster.recommendSmartScope(
-                info.keepPhoto, info.hasLabel, info.hasQr, isCurrentMediumSmall());
+        BrotherRaster.TargetGeometry geom = resolveEntryGeometry(selectedPrinter);
+        if (geom == null) return info.recommendedScope;
+        int effTargetRows = optTargetRows > 0
+                ? optTargetRows : QlPrintService.milsToDots(QlPrintService.mmToMils(100));
+        int areaRows = geom.dieCut ? geom.fixedRows : effTargetRows;
+        return info.recommendedScopeForMedia(geom.printablePx, areaRows, geom.dieCut, optAutoLength);
     }
 
     private void syncScopeSpinnerProgrammatic(int scopeVal) {
@@ -1825,7 +1814,8 @@ public class SharePrintActivity extends Activity {
             return;
         }
         int fullLabelRes = info.isPhoto ? R.string.chip_scope_photo : R.string.chip_scope_full_page;
-        boolean preferQrFirst = isCurrentMediumSmall() && !info.keepPhoto && info.hasQr;
+        boolean preferQrFirst = !info.keepPhoto && info.hasQr
+                && resolveRecommendedScope(info) == BrotherRaster.SCOPE_BARCODE_QR_ONLY;
         if (preferQrFirst) {
             addScopeChip(getString(R.string.chip_scope_qr), BrotherRaster.SCOPE_BARCODE_QR_ONLY, info);
             if (info.hasLabel) addScopeChip(getString(R.string.chip_scope_label), BrotherRaster.SCOPE_LABELS_ONLY, info);
@@ -2273,13 +2263,6 @@ public class SharePrintActivity extends Activity {
                                         : R.string.preview_page_of_fmt, pageCount);
                             }
                             previewMeta.setText(multi + sizeText);
-                            if (pr.shrinkPct > 0) {
-                                warningPill.setText(getString(R.string.warn_shrink_fmt,
-                                        pr.shrinkPct, BrotherRaster.formatMeasure(rollMm, imp, false)));
-                                warningPill.setVisibility(View.VISIBLE);
-                            } else {
-                                warningPill.setVisibility(View.GONE);
-                            }
                         }
                     });
                 } catch (final Exception e) {

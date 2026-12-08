@@ -1186,16 +1186,81 @@ final class QlLayout {
     }
 
     /**
+     * Returns true when the inspected page/crop is QR-dominant (a 2D QR/matrix code is the
+     * primary scannable subject rather than a small incidental corner QR on a full shipping label):
+     *   - At least one 2D matrix/QR code is detected, AND
+     *   - Either there is no 1D barcode and the largest QR covers >= 6% of the content box, OR
+     *     the largest QR covers >= 20% of the content box even when a 1D barcode is also present.
+     */
+    public static boolean isQrDominantPrint(int[] lum, int w, int h, int[] candBox) {
+        if (lum == null || w <= 0 || h <= 0 || lum.length < w * h) return false;
+        int x0 = 0;
+        int y0 = 0;
+        int x1 = w - 1;
+        int y1 = h - 1;
+        if (candBox != null && candBox.length >= 4) {
+            x0 = Math.max(0, Math.min(w - 1, candBox[0]));
+            y0 = Math.max(0, Math.min(h - 1, candBox[1]));
+            x1 = Math.max(x0, Math.min(w - 1, candBox[2]));
+            y1 = Math.max(y0, Math.min(h - 1, candBox[3]));
+        }
+        long boxArea = (long) Math.max(1, x1 - x0 + 1) * (long) Math.max(1, y1 - y0 + 1);
+        List<int[]> qrs = QlSymbology.findMatrixCodes2D(lum, w, h, x0, y0, x1, y1);
+        if (qrs.isEmpty()) return false;
+        long maxQrArea = 0L;
+        for (int[] q : qrs) {
+            long qa = (long) Math.max(1, q[2] - q[0] + 1) * (long) Math.max(1, q[3] - q[1] + 1);
+            if (qa > maxQrArea) maxQrArea = qa;
+        }
+        boolean has1D = QlSymbology.hasBarcode1D(lum, w, h, x0, y0, x1, y1);
+        return (!has1D && maxQrArea * 100L >= boxArea * 6L)
+                || (maxQrArea * 100L >= boxArea * 20L);
+    }
+
+    /**
+     * Returns true when a wide/large label (>= 900 dots / 3" on its shorter side at 300 dpi)
+     * would have to be scaled below 65% to fit onto the loaded medium even in its best orientation.
+     * Used solely to guide Smart Auto default scope selection (favoring QR Code over a heavily
+     * shrunken full label when a QR is present), never to display a warning banner.
+     */
+    public static boolean wouldHeavilyShrinkLabel(int contentW300, int contentH300,
+                                                  int printablePx, int areaRows,
+                                                  boolean dieCut, boolean autoLength) {
+        if (contentW300 <= 0 || contentH300 <= 0 || printablePx <= 0) return false;
+        int shortSide = Math.min(contentW300, contentH300);
+        if (shortSide < 900) return false;
+        float bestScale;
+        if (!dieCut && autoLength) {
+            bestScale = printablePx / (float) shortSide;
+        } else {
+            if (areaRows <= 0) return false;
+            float s0 = Math.min(printablePx / (float) contentW300, areaRows / (float) contentH300);
+            float s90 = Math.min(printablePx / (float) contentH300, areaRows / (float) contentW300);
+            bestScale = Math.max(s0, s90);
+        }
+        return bestScale < 0.65f;
+    }
+
+    /**
      * Recommends the default print scope for Smart (Auto) mode:
      * - Natural non-label photos (keepPhoto == true) -> SCOPE_FULL_PAGE
      * - Small tape / compact medium with a 2D QR/matrix code -> SCOPE_BARCODE_QR_ONLY
+     * - QR-dominant print or wide label that would heavily shrink onto narrow media -> SCOPE_BARCODE_QR_ONLY
      * - Detected shipping/return label -> SCOPE_LABELS_ONLY
      * - Otherwise -> SCOPE_FULL_PAGE
      */
     public static int recommendSmartScope(boolean keepPhoto, boolean hasLabel,
                                           boolean hasQr, boolean smallMedium) {
+        return recommendSmartScope(keepPhoto, hasLabel, hasQr, smallMedium, false, false);
+    }
+
+    public static int recommendSmartScope(boolean keepPhoto, boolean hasLabel,
+                                          boolean hasQr, boolean smallMedium,
+                                          boolean qrDominant, boolean heavyShrink) {
         if (keepPhoto) return SCOPE_FULL_PAGE;
-        if (smallMedium && hasQr) return SCOPE_BARCODE_QR_ONLY;
+        if (hasQr && (smallMedium || qrDominant || heavyShrink || !hasLabel)) {
+            return SCOPE_BARCODE_QR_ONLY;
+        }
         return hasLabel ? SCOPE_LABELS_ONLY : SCOPE_FULL_PAGE;
     }
 

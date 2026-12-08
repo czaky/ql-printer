@@ -32,6 +32,10 @@ public class LabelPreviewView extends View {
     }
 
     private Bitmap printableBmp;
+    private Bitmap displayCacheBmp;
+    private Bitmap displayCacheSrc;
+    private int displayCacheW = 0;
+    private int displayCacheH = 0;
     private float paperWidthMm = 62f;
     private float paperLengthMm = 100f;
     private float printableWidthMm = 58.9f;
@@ -225,11 +229,30 @@ public class LabelPreviewView extends View {
         }
     }
 
+    private void clearDisplayCache() {
+        if (displayCacheBmp != null && !displayCacheBmp.isRecycled()) {
+            displayCacheBmp.recycle();
+        }
+        displayCacheBmp = null;
+        displayCacheSrc = null;
+        displayCacheW = 0;
+        displayCacheH = 0;
+    }
+
+    @Override
+    protected void onDetachedFromWindow() {
+        super.onDetachedFromWindow();
+        clearDisplayCache();
+    }
+
     /** Updates the rendered label bitmap, physical paper dimensions, and ruler axis labels. */
     public void setLabel(Bitmap bmp, float paperWidthMm, float paperLengthMm,
                          float printableWidthMm, float printableHeightMm,
                          boolean dieCut, boolean roundDieCut,
                          String horizAxisText, String vertAxisText) {
+        if (this.printableBmp != bmp) {
+            clearDisplayCache();
+        }
         this.printableBmp = bmp;
         this.paperWidthMm = Math.max(10f, paperWidthMm);
         this.paperLengthMm = Math.max(10f, paperLengthMm);
@@ -361,8 +384,33 @@ public class LabelPreviewView extends View {
             float ch = printableHeightMm * scale;
             float cl = paperRect.left + (paperW - cw) / 2f;
             float ct = paperRect.top + (paperH - ch) / 2f;
-            contentRect.set(cl, ct, cl + cw, ct + ch);
-            canvas.drawBitmap(printableBmp, null, contentRect, bmpPaint);
+            int targetL = Math.round(cl);
+            int targetT = Math.round(ct);
+            int targetW = Math.max(1, Math.round(cw));
+            int targetH = Math.max(1, Math.round(ch));
+            contentRect.set(targetL, targetT, targetL + targetW, targetT + targetH);
+
+            int srcW = printableBmp.getWidth();
+            int srcH = printableBmp.getHeight();
+            if (targetW < srcW || targetH < srcH) {
+                if (displayCacheBmp == null || displayCacheBmp.isRecycled()
+                        || displayCacheSrc != printableBmp
+                        || displayCacheW != targetW || displayCacheH != targetH) {
+                    clearDisplayCache();
+                    int[] srcPx = new int[srcW * srcH];
+                    printableBmp.getPixels(srcPx, 0, srcW, 0, 0, srcW, srcH);
+                    int[] dstPx = BrotherRaster.downsamplePreviewArgb(
+                            srcPx, srcW, srcH, targetW, targetH);
+                    displayCacheBmp = Bitmap.createBitmap(
+                            dstPx, targetW, targetH, Bitmap.Config.ARGB_8888);
+                    displayCacheSrc = printableBmp;
+                    displayCacheW = targetW;
+                    displayCacheH = targetH;
+                }
+                canvas.drawBitmap(displayCacheBmp, targetL, targetT, null);
+            } else {
+                canvas.drawBitmap(printableBmp, null, contentRect, bmpPaint);
+            }
         }
 
         // Paper border (and subtle dashed cut-edge indicators for continuous roll)

@@ -1106,6 +1106,215 @@ final class QlHalftone {
     }
 
     /**
+     * Anti-aliased preview downsampler for 1-bit dithered / 2-color thermal bitmaps.
+     *
+     * <p>A 1-bit Floyd-Steinberg dithered bitmap concentrates quantization energy at the Nyquist
+     * checkerboard frequency (f = 0.5 cycles/px). Standard GPU bilinear or mipmap downsampling at
+     * fractional ratios (e.g. 696 px -> 575 px, scale ~0.83x) aliases that checkerboard into a
+     * strong Moiré beat pattern. Applying a separable [1, 2, 1] / 4 binomial pre-filter
+     * (whose frequency response H(w) = cos^2(w/2) has an exact zero at Nyquist H(pi) = 0 while
+     * preserving 100% of DC tone H(0) = 1) followed by continuous box-area resampling eliminates
+     * Moiré completely while keeping text and barcodes crisp.
+     */
+    public static int[] downsamplePreviewArgb(int[] srcArgb, int srcW, int srcH,
+                                              int dstW, int dstH) {
+        if (srcArgb == null || srcW <= 0 || srcH <= 0 || dstW <= 0 || dstH <= 0
+                || srcArgb.length < srcW * srcH) {
+            throw new IllegalArgumentException("Invalid preview downsample dimensions");
+        }
+        int srcLen = srcW * srcH;
+        if (dstW == srcW && dstH == srcH) {
+            int[] copy = new int[srcLen];
+            System.arraycopy(srcArgb, 0, copy, 0, srcLen);
+            return copy;
+        }
+
+        boolean hasColor = false;
+        for (int i = 0; i < srcLen; i++) {
+            int p = srcArgb[i];
+            int r = (p >> 16) & 0xff;
+            int g = (p >> 8) & 0xff;
+            int b = p & 0xff;
+            if (r != g || g != b) {
+                hasColor = true;
+                break;
+            }
+        }
+
+        float maxRatio = Math.max((float) srcW / (float) dstW, (float) srcH / (float) dstH);
+        int binomialPasses = (maxRatio <= 1.0f) ? 0 : (maxRatio <= 1.8f ? 2 : 1);
+
+        if (!hasColor) {
+            int[] gray = new int[srcLen];
+            for (int i = 0; i < srcLen; i++) {
+                gray[i] = srcArgb[i] & 0xff;
+            }
+            if (binomialPasses > 0) {
+                applyBinomialFilter(gray, srcW, srcH, binomialPasses);
+            }
+            int[] resampled = boxAreaResamplePlane(gray, srcW, srcH, dstW, dstH);
+            int[] out = new int[dstW * dstH];
+            for (int i = 0; i < out.length; i++) {
+                int v = resampled[i];
+                out[i] = 0xFF000000 | (v << 16) | (v << 8) | v;
+            }
+            return out;
+        }
+
+        int[] rPlane = new int[srcLen];
+        int[] gPlane = new int[srcLen];
+        int[] bPlane = new int[srcLen];
+        for (int i = 0; i < srcLen; i++) {
+            int p = srcArgb[i];
+            rPlane[i] = (p >> 16) & 0xff;
+            gPlane[i] = (p >> 8) & 0xff;
+            bPlane[i] = p & 0xff;
+        }
+        if (binomialPasses > 0) {
+            applyBinomialFilter(rPlane, srcW, srcH, binomialPasses);
+            applyBinomialFilter(gPlane, srcW, srcH, binomialPasses);
+            applyBinomialFilter(bPlane, srcW, srcH, binomialPasses);
+        }
+        int[] rOut = boxAreaResamplePlane(rPlane, srcW, srcH, dstW, dstH);
+        int[] gOut = boxAreaResamplePlane(gPlane, srcW, srcH, dstW, dstH);
+        int[] bOut = boxAreaResamplePlane(bPlane, srcW, srcH, dstW, dstH);
+        int[] out = new int[dstW * dstH];
+        for (int i = 0; i < out.length; i++) {
+            out[i] = 0xFF000000 | (rOut[i] << 16) | (gOut[i] << 8) | bOut[i];
+        }
+        return out;
+    }
+
+    /** Separable [1, 2, 1] / 4 binomial low-pass filter (exact Nyquist null, DC gain = 1). */
+    private static void applyBinomialFilter(int[] plane, int w, int h, int passes) {
+        int[] tmp = new int[w * h];
+        for (int pass = 0; pass < passes; pass++) {
+            // Horizontal pass: plane -> tmp
+            for (int y = 0; y < h; y++) {
+                int row = y * w;
+                if (w == 1) {
+                    tmp[row] = plane[row];
+                    continue;
+                }
+                tmp[row] = (plane[row] * 3 + plane[row + 1] + 2) >> 2;
+                for (int x = 1; x < w - 1; x++) {
+                    tmp[row + x] = (plane[row + x - 1] + (plane[row + x] << 1)
+                            + plane[row + x + 1] + 2) >> 2;
+                }
+                tmp[row + w - 1] = (plane[row + w - 2] + plane[row + w - 1] * 3 + 2) >> 2;
+            }
+            // Vertical pass: tmp -> plane
+            if (h == 1) {
+                System.arraycopy(tmp, 0, plane, 0, w);
+                continue;
+            }
+            for (int x = 0; x < w; x++) {
+                plane[x] = (tmp[x] * 3 + tmp[w + x] + 2) >> 2;
+            }
+            for (int y = 1; y < h - 1; y++) {
+                int rPrev = (y - 1) * w;
+                int rCur = y * w;
+                int rNext = (y + 1) * w;
+                for (int x = 0; x < w; x++) {
+                    plane[rCur + x] = (tmp[rPrev + x] + (tmp[rCur + x] << 1)
+                            + tmp[rNext + x] + 2) >> 2;
+                }
+            }
+            int last = (h - 1) * w;
+            int prevLast = (h - 2) * w;
+            for (int x = 0; x < w; x++) {
+                plane[last + x] = (tmp[prevLast + x] + tmp[last + x] * 3 + 2) >> 2;
+            }
+        }
+    }
+
+    /** Separable continuous box-area resampling of a single 0..255 channel plane. */
+    private static int[] boxAreaResamplePlane(int[] src, int srcW, int srcH, int dstW, int dstH) {
+        // Horizontal resample: srcW x srcH -> dstW x srcH (float intermediate preserves fractional tone)
+        float[] horiz = new float[dstW * srcH];
+        int[] xStart = new int[dstW];
+        int[] xEnd = new int[dstW];
+        float[] xFirstW = new float[dstW];
+        float[] xLastW = new float[dstW];
+        float[] xInvSpan = new float[dstW];
+        double scaleX = (double) srcW / (double) dstW;
+        for (int dx = 0; dx < dstW; dx++) {
+            double sx0 = dx * scaleX;
+            double sx1 = (dx + 1) * scaleX;
+            int ix0 = (int) Math.floor(sx0);
+            int ix1 = (int) Math.ceil(sx1) - 1;
+            if (ix0 < 0) ix0 = 0;
+            if (ix1 >= srcW) ix1 = srcW - 1;
+            if (ix1 < ix0) ix1 = ix0;
+            xStart[dx] = ix0;
+            xEnd[dx] = ix1;
+            if (ix0 == ix1) {
+                xFirstW[dx] = (float) (sx1 - sx0);
+                xLastW[dx] = 0f;
+            } else {
+                xFirstW[dx] = (float) ((ix0 + 1) - sx0);
+                xLastW[dx] = (float) (sx1 - ix1);
+            }
+            xInvSpan[dx] = (float) (1.0 / Math.max(1e-6, sx1 - sx0));
+        }
+
+        for (int y = 0; y < srcH; y++) {
+            int srcRow = y * srcW;
+            int hRow = y * dstW;
+            for (int dx = 0; dx < dstW; dx++) {
+                int ix0 = xStart[dx];
+                int ix1 = xEnd[dx];
+                if (ix0 == ix1) {
+                    horiz[hRow + dx] = src[srcRow + ix0];
+                } else {
+                    float sum = src[srcRow + ix0] * xFirstW[dx]
+                            + src[srcRow + ix1] * xLastW[dx];
+                    for (int ix = ix0 + 1; ix < ix1; ix++) {
+                        sum += src[srcRow + ix];
+                    }
+                    horiz[hRow + dx] = sum * xInvSpan[dx];
+                }
+            }
+        }
+
+        // Vertical resample: dstW x srcH -> dstW x dstH
+        int[] out = new int[dstW * dstH];
+        double scaleY = (double) srcH / (double) dstH;
+        for (int dy = 0; dy < dstH; dy++) {
+            double sy0 = dy * scaleY;
+            double sy1 = (dy + 1) * scaleY;
+            int iy0 = (int) Math.floor(sy0);
+            int iy1 = (int) Math.ceil(sy1) - 1;
+            if (iy0 < 0) iy0 = 0;
+            if (iy1 >= srcH) iy1 = srcH - 1;
+            if (iy1 < iy0) iy1 = iy0;
+            int outRow = dy * dstW;
+            if (iy0 == iy1) {
+                int hRow = iy0 * dstW;
+                for (int dx = 0; dx < dstW; dx++) {
+                    int v = Math.round(horiz[hRow + dx]);
+                    out[outRow + dx] = v < 0 ? 0 : (v > 255 ? 255 : v);
+                }
+            } else {
+                float wFirst = (float) ((iy0 + 1) - sy0);
+                float wLast = (float) (sy1 - iy1);
+                float invSpan = (float) (1.0 / Math.max(1e-6, sy1 - sy0));
+                int row0 = iy0 * dstW;
+                int row1 = iy1 * dstW;
+                for (int dx = 0; dx < dstW; dx++) {
+                    float sum = horiz[row0 + dx] * wFirst + horiz[row1 + dx] * wLast;
+                    for (int iy = iy0 + 1; iy < iy1; iy++) {
+                        sum += horiz[iy * dstW + dx];
+                    }
+                    int v = Math.round(sum * invSpan);
+                    out[outRow + dx] = v < 0 ? 0 : (v > 255 ? 255 : v);
+                }
+            }
+        }
+        return out;
+    }
+
+    /**
      * Heuristic photo vs. barcode/text detector: returns true when >= 18% of non-white
      * pixels fall in the mid-tone grayscale band (48..208), indicating a photo or shaded
      * graphic that benefits from Atkinson dithering rather than hard thresholding.

@@ -298,28 +298,46 @@ public final class Rasterizer {
         public final boolean hasQr;
         public final boolean hasBarcode;
         public final boolean keepPhoto;
+        public final boolean qrDominant;
+        public final int labelW300;
+        public final int labelH300;
         public final int recommendedScope;
 
         public ScopeInspection(boolean isPhoto, boolean hasLabel, boolean hasQr,
                                boolean hasBarcode, int recommendedScope) {
             this(isPhoto, hasLabel, hasQr, hasBarcode,
-                    isPhoto && recommendedScope == BrotherRaster.SCOPE_FULL_PAGE, recommendedScope);
+                    isPhoto && recommendedScope == BrotherRaster.SCOPE_FULL_PAGE,
+                    false, 0, 0, recommendedScope);
         }
 
         public ScopeInspection(boolean isPhoto, boolean hasLabel, boolean hasQr,
                                boolean hasBarcode, boolean keepPhoto, int recommendedScope) {
+            this(isPhoto, hasLabel, hasQr, hasBarcode, keepPhoto,
+                    false, 0, 0, recommendedScope);
+        }
+
+        public ScopeInspection(boolean isPhoto, boolean hasLabel, boolean hasQr,
+                               boolean hasBarcode, boolean keepPhoto,
+                               boolean qrDominant, int labelW300, int labelH300,
+                               int recommendedScope) {
             this.isPhoto = isPhoto;
             this.hasLabel = hasLabel;
             this.hasQr = hasQr;
             this.hasBarcode = hasBarcode;
             this.keepPhoto = keepPhoto;
+            this.qrDominant = qrDominant;
+            this.labelW300 = labelW300;
+            this.labelH300 = labelH300;
             this.recommendedScope = recommendedScope;
         }
 
         public int recommendedScopeForMedia(int printablePx, int areaRows,
                                             boolean dieCut, boolean autoLength) {
             boolean small = BrotherRaster.isSmallPrintMedium(printablePx, areaRows, dieCut, autoLength);
-            return BrotherRaster.recommendSmartScope(keepPhoto, hasLabel, hasQr, small);
+            boolean heavyShrink = hasLabel && BrotherRaster.wouldHeavilyShrinkLabel(
+                    labelW300, labelH300, printablePx, areaRows, dieCut, autoLength);
+            return BrotherRaster.recommendSmartScope(
+                    keepPhoto, hasLabel, hasQr, small, qrDominant, heavyShrink);
         }
     }
 
@@ -333,7 +351,8 @@ public final class Rasterizer {
                                                 int printablePx, int areaRows,
                                                 boolean dieCut, boolean autoLength) {
         if (src == null || src.isRecycled() || src.getWidth() < 64 || src.getHeight() < 64) {
-            return new ScopeInspection(false, false, false, false, false, BrotherRaster.SCOPE_FULL_PAGE);
+            return new ScopeInspection(false, false, false, false, false,
+                    false, 0, 0, BrotherRaster.SCOPE_FULL_PAGE);
         }
         PageLum pl = subsampleForLayout(src);
         boolean isPhoto = BrotherRaster.isPredominantlyPhoto(pl.lum, pl.w, pl.h);
@@ -346,10 +365,16 @@ public final class Rasterizer {
         int[] lbl = detectCrop(src, cropMarginPx, cropMode, hArr, cropMode == BrotherRaster.CROP_CLASSIC);
         long imgArea = (long) src.getWidth() * src.getHeight();
         boolean hasLabel = false;
+        int labelW300 = src.getWidth();
+        int labelH300 = src.getHeight();
         int[] subCand = null;
         if (lbl != null) {
-            long lArea = (long) (lbl[2] - lbl[0] + 1) * (lbl[3] - lbl[1] + 1);
+            int lw = lbl[2] - lbl[0] + 1;
+            int lh = lbl[3] - lbl[1] + 1;
+            long lArea = (long) lw * lh;
             hasLabel = lArea * 100L < imgArea * 92L;
+            labelW300 = lw;
+            labelH300 = lh;
             subCand = new int[]{
                     Math.max(0, lbl[0] / pl.step),
                     Math.max(0, lbl[1] / pl.step),
@@ -360,9 +385,14 @@ public final class Rasterizer {
         float neuralConf = (hArr[0] != null) ? hArr[0].confidence : -1f;
         boolean keepPhoto = BrotherRaster.shouldKeepFullPhotoInSmartAuto(
                 pl.lum, pl.w, pl.h, subCand, neuralConf);
+        boolean qrDom = hasQr && BrotherRaster.isQrDominantPrint(pl.lum, pl.w, pl.h, subCand);
         boolean smallMedium = BrotherRaster.isSmallPrintMedium(printablePx, areaRows, dieCut, autoLength);
-        int rec = BrotherRaster.recommendSmartScope(keepPhoto, hasLabel, hasQr, smallMedium);
-        return new ScopeInspection(isPhoto, hasLabel, hasQr, hasBarcode, keepPhoto, rec);
+        boolean heavyShrink = hasLabel && BrotherRaster.wouldHeavilyShrinkLabel(
+                labelW300, labelH300, printablePx, areaRows, dieCut, autoLength);
+        int rec = BrotherRaster.recommendSmartScope(
+                keepPhoto, hasLabel, hasQr, smallMedium, qrDom, heavyShrink);
+        return new ScopeInspection(isPhoto, hasLabel, hasQr, hasBarcode, keepPhoto,
+                qrDom, labelW300, labelH300, rec);
     }
 
     /** Detects a tight crop around only the primary 2D QR/Matrix code or 1D barcode (+ quiet zone). */
@@ -1013,8 +1043,16 @@ public final class Rasterizer {
                 return out;
             }
             int effAreaRows = dieCut ? fixedRows : targetRows;
-            if (BrotherRaster.isSmallPrintMedium(printablePx, effAreaRows, dieCut, autoLength)
-                    && BrotherRaster.hasMatrixCode2D(pl.lum, pl.w, pl.h, 0, 0, pl.w - 1, pl.h - 1)) {
+            boolean hasQr2d = BrotherRaster.hasMatrixCode2D(pl.lum, pl.w, pl.h, 0, 0, pl.w - 1, pl.h - 1);
+            boolean smallMed = BrotherRaster.isSmallPrintMedium(printablePx, effAreaRows, dieCut, autoLength);
+            boolean qrDom = hasQr2d && BrotherRaster.isQrDominantPrint(pl.lum, pl.w, pl.h, subCand);
+            int lblW = (!crops.isEmpty() && crops.get(0) != null)
+                    ? (crops.get(0)[2] - crops.get(0)[0] + 1) : src.getWidth();
+            int lblH = (!crops.isEmpty() && crops.get(0) != null)
+                    ? (crops.get(0)[3] - crops.get(0)[1] + 1) : src.getHeight();
+            boolean heavyShrink = !crops.isEmpty() && BrotherRaster.wouldHeavilyShrinkLabel(
+                    lblW, lblH, printablePx, effAreaRows, dieCut, autoLength);
+            if (hasQr2d && (smallMed || qrDom || heavyShrink)) {
                 int[] sym = BrotherRaster.detectSymbologyOnlyCrop(pl.lum, pl.w, pl.h, true);
                 if (sym != null) {
                     int[] symCrop = mapSubRect(sym, pl.step, src.getWidth(), src.getHeight(), Math.max(0, cropMarginPx));
@@ -1139,8 +1177,6 @@ public final class Rasterizer {
                         float[] sc = BrotherRaster.computeFixedFitScales(rcw, rch, printablePx, rRows, BrotherRaster.FIT_BOTH);
                         rScaleX = sc[0]; rScaleY = sc[1];
                     }
-                    int rShrink = BrotherRaster.computeShrinkPercent(rcw, rch, Math.min(rScaleX, rScaleY), rollMm, dieCut);
-                    String rWarn = BrotherRaster.checkShrinkWarning(rcw, rch, Math.min(rScaleX, rScaleY), rollMm, dieCut);
                     Bitmap dst = placeOnCanvas(rectified, null, postRot, rScaleX, rScaleY,
                             devicePx, printablePx, rightMargin, rRows);
                     try {
@@ -1151,12 +1187,12 @@ public final class Rasterizer {
                             byte[][] layers = packTwoColor(dst, thresholdByte, halftoneMode, tuning);
                             return new PageRaster(layers[0], layers[1], rRows,
                                     describe(crop, finalRectRot, halftoneMode, true, false),
-                                    rWarn, rShrink, false, rNorm, finalRectRot, rDfW, rDfH);
+                                    null, 0, false, rNorm, finalRectRot, rDfW, rDfH);
                         }
                         byte[] data = packHalftone(dst, thresholdByte, halftoneMode, tuning, neuralHint);
                         return new PageRaster(data, null, rRows,
                                 describe(crop, finalRectRot, halftoneMode, false, false),
-                                rWarn, rShrink, false, rNorm, finalRectRot, rDfW, rDfH);
+                                null, 0, false, rNorm, finalRectRot, rDfW, rDfH);
                     } finally {
                         dst.recycle();
                     }
@@ -1264,8 +1300,6 @@ public final class Rasterizer {
             throw new IllegalArgumentException("Label longer than 3 m");
         }
 
-        int shrinkPct = BrotherRaster.computeShrinkPercent(cw, ch, Math.min(scaleX, scaleY), rollMm, dieCut);
-        String warning = BrotherRaster.checkShrinkWarning(cw, ch, Math.min(scaleX, scaleY), rollMm, dieCut);
         Bitmap dst = useMesh
                 ? placeOnCanvasMesh(src, neuralHint.meshXY, rotDeg, wDim * scaleX, hDim * scaleY,
                         devicePx, printablePx, rightMargin, rows)
@@ -1282,12 +1316,12 @@ public final class Rasterizer {
                 byte[][] layers = packTwoColor(dst, thresholdByte, halftoneMode, tuning);
                 return new PageRaster(layers[0], layers[1], rows,
                         describe(crop, rotDeg, halftoneMode, true, autoUnstretched),
-                        warning, shrinkPct, autoUnstretched, bNorm, rotDeg, bDfW, bDfH);
+                        null, 0, autoUnstretched, bNorm, rotDeg, bDfW, bDfH);
             }
             byte[] data = packHalftone(dst, thresholdByte, halftoneMode, tuning, digitalScreen ? null : neuralHint);
             return new PageRaster(data, null, rows,
                     describe(crop, rotDeg, halftoneMode, false, autoUnstretched),
-                    warning, shrinkPct, autoUnstretched, bNorm, rotDeg, bDfW, bDfH);
+                    null, 0, autoUnstretched, bNorm, rotDeg, bDfW, bDfH);
         } finally {
             dst.recycle();
         }
@@ -1521,8 +1555,17 @@ public final class Rasterizer {
                         allowPdfDistortionFix = false;
                     } else if (!(nativeLbl && Math.min(ptW, ptH) <= 72f * 2.7f)) {
                         int effAreaRows = dieCut ? fixedRows : targetRows;
-                        if (BrotherRaster.isSmallPrintMedium(printablePx, effAreaRows, dieCut, autoLength)
-                                && BrotherRaster.hasMatrixCode2D(pl.lum, pl.w, pl.h, 0, 0, pl.w - 1, pl.h - 1)) {
+                        boolean hasQr2d = BrotherRaster.hasMatrixCode2D(pl.lum, pl.w, pl.h, 0, 0, pl.w - 1, pl.h - 1);
+                        boolean smallMed = BrotherRaster.isSmallPrintMedium(printablePx, effAreaRows, dieCut, autoLength);
+                        boolean qrDom = hasQr2d && BrotherRaster.isQrDominantPrint(pl.lum, pl.w, pl.h, subCand);
+                        int pLblW = (!proxyCrops.isEmpty() && proxyCrops.get(0) != null)
+                                ? (proxyCrops.get(0)[2] - proxyCrops.get(0)[0] + 1) * proxyDiv : w300;
+                        int pLblH = (!proxyCrops.isEmpty() && proxyCrops.get(0) != null)
+                                ? (proxyCrops.get(0)[3] - proxyCrops.get(0)[1] + 1) * proxyDiv : h300;
+                        boolean heavyShrink = !proxyCrops.isEmpty() && proxyCrops.get(0) != null
+                                && BrotherRaster.wouldHeavilyShrinkLabel(
+                                        pLblW, pLblH, printablePx, effAreaRows, dieCut, autoLength);
+                        if (hasQr2d && (smallMed || qrDom || heavyShrink)) {
                             int[] sym = BrotherRaster.detectSymbologyOnlyCrop(pl.lum, pl.w, pl.h, true);
                             if (sym != null) {
                                 proxyCrops.clear();
@@ -1674,9 +1717,6 @@ public final class Rasterizer {
             throw new IllegalArgumentException("Label longer than 3 m");
         }
 
-        int shrinkPct = BrotherRaster.computeShrinkPercent(cw, ch, Math.min(scaleX, scaleY), rollMm, dieCut);
-        String warning = BrotherRaster.checkShrinkWarning(cw, ch, Math.min(scaleX, scaleY), rollMm, dieCut);
-
         RectF srcRect300 = (crop300 != null)
                 ? new RectF(crop300[0], crop300[1], crop300[2] + 1, crop300[3] + 1)
                 : new RectF(0, 0, w300, h300);
@@ -1770,12 +1810,12 @@ public final class Rasterizer {
                 byte[][] layers = packTwoColor(dst, thresholdByte, halftoneMode, tuning);
                 return new PageRaster(layers[0], layers[1], rows,
                         describe(crop300, rotDeg, halftoneMode, true, autoUnstretched),
-                        warning, shrinkPct, autoUnstretched, pNorm, rotDeg, pDfW, pDfH);
+                        null, 0, autoUnstretched, pNorm, rotDeg, pDfW, pDfH);
             }
             byte[] data = packHalftone(dst, thresholdByte, halftoneMode, tuning, digitalScreen ? null : neuralHint);
             return new PageRaster(data, null, rows,
                     describe(crop300, rotDeg, halftoneMode, false, autoUnstretched),
-                    warning, shrinkPct, autoUnstretched, pNorm, rotDeg, pDfW, pDfH);
+                    null, 0, autoUnstretched, pNorm, rotDeg, pDfW, pDfH);
         } finally {
             dst.recycle();
         }
