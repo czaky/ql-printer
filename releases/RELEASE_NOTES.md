@@ -5,6 +5,12 @@ Archived APKs are stored under `releases/QL-Printer_v<Version>_code<Build>.apk`.
 
 ---
 
+## v3.5.1 (Build 55) — 2026-12-07
+- **Fix Default Photo/Screenshot Stretching & Crop-Handle Rotation/Aspect Jumps (`QlLayout` / `Rasterizer` / `SharePrintActivity`):**
+  - Hardened `QlLayout.detectDistortedLabelTransform` with white-paper document preconditions, continuous-tone photo rejection, and shipping-label evidence gating so dark-mode phone screenshots and natural photos never trigger false anisotropic `autoStretch` under `Scaling: Fit both`
+  - Disabled distortion unstretching, quad/mesh re-warping, and auto-orientation flipping during manual crop-handle edits (`renderBitmapCustomCrop` / `renderPageCustomCrop`) while locking the active preview orientation (`scopeLockedRot` / `itemLockedRot`, cleared on `↺ Reset` or `↻ Rotate`) so dragging crop handles behaves smoothly and predictably
+  - Added regression tests in `TestRotate` for dark-mode phone lockscreen screenshots and continuous-tone portrait/landscape photos
+
 ## v3.5.0 (Build 54) — 2026-12-07
 - **Pure-Java ISO QR & Code-128 Generator from Clipboard / Text (`QlBarcodeGen` / `Rasterizer` / `SharePrintActivity` / `SettingsActivity`):**
   - Implemented zero-dependency pure-Java `QlBarcodeGen.java` supporting ISO/IEC 18004 QR Codes (Versions `1..16`, ECC Level `M`, UTF-8 Byte mode, optimal 8-mask penalty selection) and Code-128 Subset B 1D barcodes, verified by `TestBarcodeGen`

@@ -122,8 +122,11 @@ public class SharePrintActivity extends Activity {
     private boolean psJobCompleted = false;
     private volatile int previewLabelIndex = 0;
     private volatile int lastTotalItems = 1;
+    private volatile int lastPreviewRotDeg = -1;
     private final float[][] scopeCustomCrop = new float[4][];
+    private final int[] scopeLockedRot = new int[]{-1, -1, -1, -1};
     private final HashMap<String, float[]> itemCustomCrops = new HashMap<>();
+    private final HashMap<String, Integer> itemLockedRot = new HashMap<>();
     private final HashSet<Integer> uncheckedItems = new HashSet<>();
     private final AtomicInteger previewSeq = new AtomicInteger(0);
     private final AtomicInteger textRenderSeq = new AtomicInteger(0);
@@ -215,6 +218,14 @@ public class SharePrintActivity extends Activity {
                 if (savedCrop != null && savedCrop.length == 4) {
                     scopeCustomCrop[s] = savedCrop;
                 }
+                scopeLockedRot[s] = savedInstanceState.getInt("locked_rot_" + s, -1);
+            }
+            String[] savedRotKeys = savedInstanceState.getStringArray("item_locked_rot_keys");
+            int[] savedRotVals = savedInstanceState.getIntArray("item_locked_rot_vals");
+            if (savedRotKeys != null && savedRotVals != null && savedRotKeys.length == savedRotVals.length) {
+                for (int i = 0; i < savedRotKeys.length; i++) {
+                    if (savedRotKeys[i] != null) itemLockedRot.put(savedRotKeys[i], savedRotVals[i]);
+                }
             }
             int[] savedUnchecked = savedInstanceState.getIntArray("unchecked_items");
             if (savedUnchecked != null) {
@@ -259,6 +270,21 @@ public class SharePrintActivity extends Activity {
             if (scopeCustomCrop[s] != null) {
                 out.putFloatArray("custom_crop_" + s, scopeCustomCrop[s]);
             }
+            if (scopeLockedRot[s] >= 0) {
+                out.putInt("locked_rot_" + s, scopeLockedRot[s]);
+            }
+        }
+        if (!itemLockedRot.isEmpty()) {
+            String[] rKeys = new String[itemLockedRot.size()];
+            int[] rVals = new int[itemLockedRot.size()];
+            int rk = 0;
+            for (java.util.Map.Entry<String, Integer> en : itemLockedRot.entrySet()) {
+                rKeys[rk] = en.getKey();
+                rVals[rk] = en.getValue();
+                rk++;
+            }
+            out.putStringArray("item_locked_rot_keys", rKeys);
+            out.putIntArray("item_locked_rot_vals", rVals);
         }
         if (!uncheckedItems.isEmpty()) {
             int[] arr = new int[uncheckedItems.size()];
@@ -671,6 +697,7 @@ public class SharePrintActivity extends Activity {
                     @Override
                     public void onClick(View v) {
                         optRotation = (optRotation + 1) % rotLabels.length;
+                        clearAllLockedRots();
                         rotateChip.setText("\u21BB " + rotLabels[optRotation]);
                         rebuildPreviewAsync();
                     }
@@ -687,6 +714,7 @@ public class SharePrintActivity extends Activity {
                         int slot = effectiveScopeSlot();
                         itemCustomCrops.remove(cropKey(slot, previewLabelIndex));
                         scopeCustomCrop[slot] = null;
+                        clearActiveLockedRot(slot, previewLabelIndex);
                         updateResetCropChipVisibility();
                         rebuildPreviewAsync();
                     }
@@ -834,6 +862,7 @@ public class SharePrintActivity extends Activity {
                 } else {
                     scopeCustomCrop[slot] = copy;
                 }
+                lockActiveRotIfUnset(slot, previewLabelIndex, lastPreviewRotDeg);
                 updateResetCropChipVisibility();
                 rebuildPreviewAsync();
             }
@@ -1853,6 +1882,39 @@ public class SharePrintActivity extends Activity {
         return scopeSlot + ":" + itemIdx;
     }
 
+    private void lockActiveRotIfUnset(int scopeSlot, int itemIdx, int currentRotDeg) {
+        if (currentRotDeg != 0 && currentRotDeg != 90
+                && currentRotDeg != 180 && currentRotDeg != 270) return;
+        if (lastTotalItems > 1) {
+            String k = cropKey(scopeSlot, itemIdx);
+            if (!itemLockedRot.containsKey(k)) {
+                itemLockedRot.put(k, currentRotDeg);
+            }
+        } else if (scopeSlot >= 0 && scopeSlot < scopeLockedRot.length && scopeLockedRot[scopeSlot] < 0) {
+            scopeLockedRot[scopeSlot] = currentRotDeg;
+        }
+    }
+
+    private void clearActiveLockedRot(int scopeSlot, int itemIdx) {
+        itemLockedRot.remove(cropKey(scopeSlot, itemIdx));
+        if (scopeSlot >= 0 && scopeSlot < scopeLockedRot.length) {
+            scopeLockedRot[scopeSlot] = -1;
+        }
+    }
+
+    private void clearAllLockedRots() {
+        itemLockedRot.clear();
+        for (int i = 0; i < scopeLockedRot.length; i++) scopeLockedRot[i] = -1;
+    }
+
+    private static int resolveLockedRot(HashMap<String, Integer> itemRots,
+                                        int singleLockedRot, int scopeSlot, int itemIdx,
+                                        boolean allowSingleFallback) {
+        Integer v = itemRots.get(cropKey(scopeSlot, itemIdx));
+        if (v != null) return v.intValue();
+        return allowSingleFallback ? singleLockedRot : -1;
+    }
+
     private float[] getCustomCropFor(int scopeSlot, int itemIdx) {
         if (inputMode == MODE_TEXT) return null;
         float[] perItem = itemCustomCrops.get(cropKey(scopeSlot, itemIdx));
@@ -2015,7 +2077,9 @@ public class SharePrintActivity extends Activity {
         final int effScopeSlot = effectiveScopeSlot();
         final float[] singleCustomCrop = (inputMode != MODE_TEXT && scopeCustomCrop[effScopeSlot] != null)
                 ? scopeCustomCrop[effScopeSlot].clone() : null;
+        final int singleLockedRot = scopeLockedRot[effScopeSlot];
         final HashMap<String, float[]> itemCropsSnapshot = new HashMap<>(itemCustomCrops);
+        final HashMap<String, Integer> itemRotsSnapshot = new HashMap<>(itemLockedRot);
 
         new Thread(new Runnable() {
             @Override
@@ -2042,12 +2106,14 @@ public class SharePrintActivity extends Activity {
                                     float[] pCrop = itemCropsSnapshot.get(cropKey(effScopeSlot, list.size()));
                                     if (pCrop == null && maxPrevPages == 1) pCrop = singleCustomCrop;
                                     if (pCrop != null) {
+                                        int lockedRot = resolveLockedRot(itemRotsSnapshot, singleLockedRot,
+                                                effScopeSlot, list.size(), maxPrevPages == 1);
                                         list.add(Rasterizer.renderPageCustomCrop(
                                                 pg, pCrop, geom.devicePx, geom.printablePx,
                                                 geom.rightMargin, effTargetRows, geom.fixedRows, dieCut,
                                                 th, optAutoLength, halftone, optRotation, rollMm, twoColor,
                                                 dieCut ? optFitMode : BrotherRaster.FIT_BOTH,
-                                                tuning, effScopeSlot));
+                                                tuning, effScopeSlot, lockedRot));
                                     } else {
                                         list.addAll(Rasterizer.renderPageMulti(
                                                 pg, geom.devicePx, geom.printablePx, geom.rightMargin,
@@ -2079,12 +2145,14 @@ public class SharePrintActivity extends Activity {
                                 float[] iCrop = itemCropsSnapshot.get(cropKey(effScopeSlot, list.size()));
                                 int beforeSz = list.size();
                                 if (iCrop != null) {
+                                    int lockedRot = resolveLockedRot(itemRotsSnapshot, singleLockedRot,
+                                            effScopeSlot, list.size(), false);
                                     list.add(Rasterizer.renderBitmapCustomCrop(
                                             ib, iCrop, geom.devicePx, geom.printablePx, geom.rightMargin,
                                             effTargetRows, geom.fixedRows, dieCut, th, optAutoLength,
                                             halftone, optRotation, rollMm, twoColor,
                                             dieCut ? optFitMode : BrotherRaster.FIT_BOTH,
-                                            tuning, effScopeSlot));
+                                            tuning, effScopeSlot, lockedRot));
                                 } else {
                                     list.addAll(Rasterizer.renderBitmapMulti(
                                             ib, geom.devicePx, geom.printablePx, geom.rightMargin,
@@ -2105,13 +2173,15 @@ public class SharePrintActivity extends Activity {
                             || itemCropsSnapshot.containsKey(cropKey(effScopeSlot, previewLabelIndex))) {
                         float[] cCrop = itemCropsSnapshot.get(cropKey(effScopeSlot, previewLabelIndex));
                         if (cCrop == null) cCrop = singleCustomCrop;
+                        int lockedRot = resolveLockedRot(itemRotsSnapshot, singleLockedRot,
+                                effScopeSlot, previewLabelIndex, true);
                         list = new ArrayList<>(1);
                         list.add(Rasterizer.renderBitmapCustomCrop(
                                 src, cCrop, geom.devicePx, geom.printablePx, geom.rightMargin,
                                 effTargetRows, geom.fixedRows, dieCut, th, optAutoLength,
                                 halftone, optRotation, rollMm, twoColor,
                                 dieCut ? optFitMode : BrotherRaster.FIT_BOTH,
-                                tuning, effScopeSlot));
+                                tuning, effScopeSlot, lockedRot));
                     } else {
                         list = Rasterizer.renderBitmapMulti(
                                 src, geom.devicePx, geom.printablePx, geom.rightMargin,
@@ -2164,6 +2234,7 @@ public class SharePrintActivity extends Activity {
                             }
                             currentPreviewBmp = bmp;
                             lastTotalItems = splitCount;
+                            lastPreviewRotDeg = pr.rotDeg;
                             previewView.setLabel(bmp, paperWMm, paperLMm, printWMm, printHMm,
                                     dieCut, roundDc, hAxis, vAxis);
                             boolean handlesOn = (inputMode != MODE_TEXT && fGuideSrc != null && !fGuideSrc.isRecycled());
@@ -2308,7 +2379,9 @@ public class SharePrintActivity extends Activity {
                             ? effPrintScope : effectiveScopeSlot();
                     float[] printCustomCrop = (inputMode != MODE_TEXT && scopeCustomCrop[printSlot] != null)
                             ? scopeCustomCrop[printSlot].clone() : null;
+                    final int printSingleLockedRot = scopeLockedRot[printSlot];
                     final HashMap<String, float[]> printItemCrops = new HashMap<>(itemCustomCrops);
+                    final HashMap<String, Integer> printItemRots = new HashMap<>(itemLockedRot);
                     final HashSet<Integer> printUnchecked = new HashSet<>(uncheckedItems);
 
                     if (inputMode == MODE_PDF && tempPdf != null) {
@@ -2323,11 +2396,13 @@ public class SharePrintActivity extends Activity {
                                     float[] pCrop = printItemCrops.get(cropKey(printSlot, rendered.size()));
                                     if (pCrop == null && renderer.getPageCount() == 1) pCrop = printCustomCrop;
                                     if (pCrop != null) {
+                                        int lockedRot = resolveLockedRot(printItemRots, printSingleLockedRot,
+                                                printSlot, rendered.size(), renderer.getPageCount() == 1);
                                         rendered.add(Rasterizer.renderPageCustomCrop(
                                                 pg, pCrop, geom.devicePx, geom.printablePx,
                                                 geom.rightMargin, targetRows, geom.fixedRows, dieCut,
                                                 th, optAutoLength, halftone, optRotation, rollMm, twoColor,
-                                                fitMode, tuning, printSlot));
+                                                fitMode, tuning, printSlot, lockedRot));
                                     } else {
                                         rendered.addAll(Rasterizer.renderPageMulti(
                                                 pg, geom.devicePx, geom.printablePx, geom.rightMargin, targetRows,
@@ -2357,11 +2432,13 @@ public class SharePrintActivity extends Activity {
                                 float[] iCrop = printItemCrops.get(cropKey(printSlot, rendered.size()));
                                 if (iCrop == null && files.size() == 1) iCrop = printCustomCrop;
                                 if (iCrop != null) {
+                                    int lockedRot = resolveLockedRot(printItemRots, printSingleLockedRot,
+                                            printSlot, rendered.size(), files.size() == 1);
                                     rendered.add(Rasterizer.renderBitmapCustomCrop(
                                             bmp, iCrop, geom.devicePx, geom.printablePx,
                                             geom.rightMargin, targetRows, geom.fixedRows, dieCut,
                                             th, optAutoLength, halftone, optRotation, rollMm, twoColor,
-                                            fitMode, tuning, printSlot));
+                                            fitMode, tuning, printSlot, lockedRot));
                                 } else {
                                     rendered.addAll(Rasterizer.renderBitmapMulti(
                                             bmp, geom.devicePx, geom.printablePx, geom.rightMargin, targetRows,
@@ -2374,11 +2451,13 @@ public class SharePrintActivity extends Activity {
                             }
                         }
                     } else if (printCustomCrop != null) {
+                        int lockedRot = resolveLockedRot(printItemRots, printSingleLockedRot,
+                                printSlot, 0, true);
                         rendered.add(Rasterizer.renderBitmapCustomCrop(
                                 sourceBitmap, printCustomCrop, geom.devicePx, geom.printablePx,
                                 geom.rightMargin, targetRows, geom.fixedRows, dieCut,
                                 th, optAutoLength, halftone, optRotation, rollMm, twoColor,
-                                fitMode, tuning, printSlot));
+                                fitMode, tuning, printSlot, lockedRot));
                     } else {
                         rendered.addAll(Rasterizer.renderBitmapMulti(
                                 sourceBitmap, geom.devicePx, geom.printablePx, geom.rightMargin, targetRows,

@@ -433,6 +433,57 @@ public class TestRotate {
                 shrunk[0] <= shrunk[2] - 0.079f && shrunk[1] <= shrunk[3] - 0.079f
                 && shrunk[0] >= 0f && shrunk[1] >= 0f && shrunk[2] <= 1f && shrunk[3] <= 1f);
 
+        // v3.5.1 regression 1: Dark-mode phone lockscreen screenshot (1080x2424 -> 401x900)
+        // with tall white clock digits + album cover on 103x164 mm die-cut must NEVER auto-stretch
+        BufferedImage darkLock = new BufferedImage(401, 900, BufferedImage.TYPE_INT_RGB);
+        Graphics2D gdl = darkLock.createGraphics();
+        gdl.setColor(new Color(18, 18, 22));
+        gdl.fillRect(0, 0, 401, 900);
+        gdl.setColor(new Color(242, 242, 245));
+        gdl.setFont(new Font("SansSerif", Font.PLAIN, 96));
+        gdl.drawString("19:48", 68, 180);
+        for (int y = 260; y < 560; y++) {
+            for (int x = 50; x < 350; x++) {
+                int v = 70 + ((x + y) % 110);
+                gdl.setColor(new Color(v, v, v));
+                gdl.fillRect(x, y, 1, 1);
+            }
+        }
+        gdl.setColor(new Color(225, 225, 230));
+        gdl.setFont(new Font("SansSerif", Font.PLAIN, 22));
+        gdl.drawString("Now Playing - Album Track", 64, 620);
+        gdl.dispose();
+        BrotherRaster.AutoLayoutTransform rDarkLock = BrotherRaster.detectDistortedLabelTransform(
+                toLum(darkLock), 401, 900, 1200, 1822, true, -1f, -1f, 1.0f);
+        check("v3.5.1 dark-mode phone lockscreen never auto-stretches (rot=" + rDarkLock.rotDeg
+                + ", stretch=" + rDarkLock.autoStretch + ", fix=" + rDarkLock.aspectFix + ")",
+                !rDarkLock.autoStretch && Math.abs(rDarkLock.aspectFix - 1.0f) < 1e-4f
+                && rDarkLock.rotDeg == 0);
+
+        // v3.5.1 regression 2: Continuous-tone portrait & landscape photos with bright sky + mid-tone
+        // texture (no barcodes) must NEVER auto-stretch on die-cut labels
+        int[][] photoDims = new int[][]{{600, 900}, {900, 600}};
+        for (int[] pd : photoDims) {
+            int pw = pd[0], ph = pd[1];
+            int[] pLum = new int[pw * ph];
+            for (int y = 0; y < ph; y++) {
+                for (int x = 0; x < pw; x++) {
+                    if (y < ph / 2) {
+                        // Bright sky gradient (215..245)
+                        pLum[y * pw + x] = 215 + (y * 30) / Math.max(1, ph / 2);
+                    } else {
+                        // Mid-tone continuous landscape gradient (90..175)
+                        pLum[y * pw + x] = 90 + ((x * 55) / pw) + (((y - ph / 2) * 30) / Math.max(1, ph / 2));
+                    }
+                }
+            }
+            BrotherRaster.AutoLayoutTransform rPhoto = BrotherRaster.detectDistortedLabelTransform(
+                    pLum, pw, ph, 1200, 1822, true, -1f, -1f, 1.0f);
+            check("v3.5.1 continuous-tone photo " + pw + "x" + ph + " never auto-stretches ("
+                    + "stretch=" + rPhoto.autoStretch + ", fix=" + rPhoto.aspectFix + ")",
+                    !rPhoto.autoStretch && Math.abs(rPhoto.aspectFix - 1.0f) < 1e-4f);
+        }
+
         System.out.println(fails == 0 ? "TestRotate: ALL PASSED" : fails + " FAILURES");
         if (fails > 0) System.exit(1);
     }

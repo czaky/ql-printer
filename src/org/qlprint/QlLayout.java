@@ -84,6 +84,28 @@ final class QlLayout {
         }
 
         final int thr = 185;
+        int totalPx = sw * sh;
+        int darkPx = 0;
+        int midGrayPx = 0;
+        int brightPaperPx = 0;
+        for (int i = 0; i < totalPx; i++) {
+            int v = work[i];
+            if (v < thr) darkPx++;
+            if (v >= 65 && v <= 195) midGrayPx++;
+            if (v >= 205) brightPaperPx++;
+        }
+        // Guard 1: White-paper document precondition (blocks dark-mode screenshots & dark album covers)
+        if (darkPx * 100L > totalPx * 40L || brightPaperPx * 100L < totalPx * 45L) {
+            return new AutoLayoutTransform(stdRot, false, false, 1.0f);
+        }
+        // Guard 2: Continuous-tone photo rejection (photos without barcodes must never auto-stretch)
+        boolean hasAnyBarcode = QlSymbology.hasBarcode1D(work, sw, sh, 0, 0, sw - 1, sh - 1)
+                || QlSymbology.hasMatrixCode2D(work, sw, sh, 0, 0, sw - 1, sh - 1);
+        if (QlHalftone.isPredominantlyPhoto(work, sw, sh)
+                || (midGrayPx * 100L > totalPx * 22L && !hasAnyBarcode)) {
+            return new AutoLayoutTransform(stdRot, false, false, 1.0f);
+        }
+
         final int cellSize = 24;
         int cxCount = sw / cellSize;
         int cyCount = sh / cellSize;
@@ -351,7 +373,9 @@ final class QlLayout {
         boolean landscapeSquash = textHorizontal && p60 < 0.90f && glyphFix >= 1.25f;
         boolean neuralCorroborated = (p60 < 1.08f && neuralAspectFix >= 1.18f)
                 || (p60 > 1.80f && neuralAspectFix <= 0.84f);
-        if (classicStretch || landscapeSquash || neuralCorroborated) {
+        boolean hasStretchEvidence = hasAnyBarcode || neuralCorroborated
+                || (textWinCount >= 6 && ratioCount >= 25 && midGrayPx * 100L <= totalPx * 18L);
+        if (hasStretchEvidence && (classicStretch || landscapeSquash || neuralCorroborated)) {
             float fusedFix = glyphFix;
             if ((glyphFix > 1.0f && neuralAspectFix > 1.08f)
                     || (glyphFix < 1.0f && neuralAspectFix < 0.92f)) {
