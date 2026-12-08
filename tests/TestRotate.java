@@ -409,6 +409,30 @@ public class TestRotate {
                 + "rot=" + rMinQr.rotDeg + ", stretch=" + rMinQr.autoStretch + ")",
                 rMinQr.rotDeg == 0 && !rMinQr.autoStretch);
 
+        // v3.3.6: Per-scope normalized crop handles & rotation round-trip math
+        int[] srcRect = new int[]{100, 200, 499, 799};
+        float[] nRect = BrotherRaster.cropToNormalized(srcRect, 1000, 1000);
+        int[] rtRect = BrotherRaster.normalizedToCrop(nRect, 1000, 1000);
+        check("v3.3.6 cropToNormalized / normalizedToCrop exact round-trip",
+                rtRect[0] == 100 && rtRect[1] == 200 && rtRect[2] == 499 && rtRect[3] == 799);
+        int[] rots = new int[]{0, 90, 180, 270};
+        for (int deg : rots) {
+            float[] rRot = BrotherRaster.rotateNormalizedCrop(nRect, deg);
+            float[] rUnrot = BrotherRaster.unrotateNormalizedCrop(rRot, deg);
+            check("v3.3.6 rotate/unrotate normalized crop round-trip deg=" + deg,
+                    Math.abs(rUnrot[0] - nRect[0]) < 1e-4f
+                    && Math.abs(rUnrot[1] - nRect[1]) < 1e-4f
+                    && Math.abs(rUnrot[2] - nRect[2]) < 1e-4f
+                    && Math.abs(rUnrot[3] - nRect[3]) < 1e-4f);
+        }
+        float[] shrunk = BrotherRaster.applyCropHandleDelta(
+                new float[]{0.1f, 0.1f, 0.9f, 0.9f}, 0,
+                BrotherRaster.CROP_HANDLE_LEFT | BrotherRaster.CROP_HANDLE_TOP,
+                0.95f, 0.95f, 0.08f);
+        check("v3.3.6 applyCropHandleDelta enforces minSpan and clamps inside [0,1]",
+                shrunk[0] <= shrunk[2] - 0.079f && shrunk[1] <= shrunk[3] - 0.079f
+                && shrunk[0] >= 0f && shrunk[1] >= 0f && shrunk[2] <= 1f && shrunk[3] <= 1f);
+
         System.out.println(fails == 0 ? "TestRotate: ALL PASSED" : fails + " FAILURES");
         if (fails > 0) System.exit(1);
     }

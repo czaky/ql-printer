@@ -8,46 +8,58 @@ import android.graphics.Typeface;
 import android.view.View;
 
 /**
- * Pure-Canvas Day/Night-aware miniature Android Settings walkthrough shown inside the
- * Setup & Permissions dialog. Visually illustrates where to tap for:
- *   1. Android 13+ sideloaded APK unlock: App info -> top-right ⋮ -> Allow restricted settings
- *   2. Enabling the "Display over other apps" toggle switch for QL-Printer
- *
- * Zero bitmap bloat; automatically localized and scaled to screen density / font scale.
+ * Pure-Canvas Day/Night-aware miniature Android Material 3 Settings screen illustrations:
+ *   - {@link #MODE_ALL_PERMS}: "App permissions" screen with top-right ⋮ → "All permissions"
+ *     highlighted prominently in RED (must be enabled first on Android 13–17 / GrapheneOS).
+ *   - {@link #MODE_OVERLAY}: "Display over other apps" screen with centered printer icon,
+ *     version, elevated pill switch card "Allow display over other apps", and ⓘ caption.
  */
 public class PermissionGuideView extends View {
 
-    private boolean showRestrictedStep = true;
+    public static final int MODE_ALL_PERMS = 0;
+    public static final int MODE_OVERLAY = 1;
+
+    private final int guideMode;
     private boolean overlayGranted = false;
 
     private final Paint cardBgPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint cardStrokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Paint barPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint pillCardPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint textPrimaryPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint textSecondaryPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint accentPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint accentStrokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint switchTrackPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint switchThumbPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint switchCheckPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint warnRingPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Paint okBgPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Paint okFgPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint redBorderPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint redHaloPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint redTextPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint whitePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint iconStrokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final RectF tmpRect = new RectF();
 
     public PermissionGuideView(Context context) {
+        this(context, MODE_OVERLAY);
+    }
+
+    public PermissionGuideView(Context context, int mode) {
         super(context);
+        this.guideMode = mode;
         initPaints(context);
     }
 
     private void initPaints(Context c) {
         cardBgPaint.setStyle(Paint.Style.FILL);
-        cardBgPaint.setColor(UiHelper.color(c, R.color.bg_card));
+        cardBgPaint.setColor(UiHelper.color(c, R.color.bg_screen));
 
         cardStrokePaint.setStyle(Paint.Style.STROKE);
         cardStrokePaint.setStrokeWidth(Math.max(1.5f, UiHelper.dp(c, 1)));
         cardStrokePaint.setColor(UiHelper.color(c, R.color.stroke_card));
 
-        barPaint.setStyle(Paint.Style.FILL);
-        barPaint.setColor(UiHelper.color(c, R.color.bg_subpanel));
+        pillCardPaint.setStyle(Paint.Style.FILL);
+        pillCardPaint.setColor(UiHelper.color(c, R.color.bg_card));
 
         textPrimaryPaint.setColor(UiHelper.color(c, R.color.text_primary));
         textPrimaryPaint.setTypeface(Typeface.DEFAULT_BOLD);
@@ -62,47 +74,59 @@ public class PermissionGuideView extends View {
         accentStrokePaint.setStrokeWidth(Math.max(2f, UiHelper.dp(c, 2)));
         accentStrokePaint.setColor(UiHelper.color(c, R.color.accent));
 
+        switchTrackPaint.setStyle(Paint.Style.FILL);
+        switchTrackPaint.setColor(UiHelper.color(c, R.color.chip_stroke));
+
+        switchThumbPaint.setStyle(Paint.Style.FILL);
+        switchThumbPaint.setColor(UiHelper.color(c, R.color.accent));
+
+        switchCheckPaint.setStyle(Paint.Style.STROKE);
+        switchCheckPaint.setStrokeCap(Paint.Cap.ROUND);
+        switchCheckPaint.setStrokeJoin(Paint.Join.ROUND);
+        switchCheckPaint.setStrokeWidth(Math.max(1.6f, UiHelper.dp(c, 2) * 0.85f));
+        switchCheckPaint.setColor(UiHelper.color(c, R.color.accent_text));
+
         warnRingPaint.setStyle(Paint.Style.STROKE);
-        warnRingPaint.setStrokeWidth(Math.max(2.5f, UiHelper.dp(c, 2)));
+        warnRingPaint.setStrokeWidth(Math.max(2f, UiHelper.dp(c, 2)));
         warnRingPaint.setColor(UiHelper.color(c, R.color.status_warn_fg));
 
-        okBgPaint.setStyle(Paint.Style.FILL);
-        okBgPaint.setColor(UiHelper.color(c, R.color.status_ok_bg));
+        int redCol = UiHelper.color(c, R.color.status_err_fg);
+        redBorderPaint.setStyle(Paint.Style.STROKE);
+        redBorderPaint.setStrokeWidth(Math.max(2.5f, UiHelper.dp(c, 2) * 1.25f));
+        redBorderPaint.setColor(redCol);
 
-        okFgPaint.setColor(UiHelper.color(c, R.color.status_ok_fg));
-        okFgPaint.setTypeface(Typeface.DEFAULT_BOLD);
+        redHaloPaint.setStyle(Paint.Style.FILL);
+        redHaloPaint.setColor((redCol & 0x00FFFFFF) | 0x26000000);
+
+        redTextPaint.setColor(redCol);
+        redTextPaint.setTypeface(Typeface.DEFAULT_BOLD);
 
         whitePaint.setStyle(Paint.Style.FILL);
         whitePaint.setColor(UiHelper.color(c, R.color.accent_text));
-        whitePaint.setTypeface(Typeface.DEFAULT_BOLD);
+
+        iconStrokePaint.setStyle(Paint.Style.STROKE);
+        iconStrokePaint.setStrokeCap(Paint.Cap.ROUND);
+        iconStrokePaint.setStrokeJoin(Paint.Join.ROUND);
+        iconStrokePaint.setStrokeWidth(Math.max(1.4f, UiHelper.dp(c, 2) * 0.75f));
+        iconStrokePaint.setColor(UiHelper.color(c, R.color.text_secondary));
     }
 
-    public void setState(boolean showRestrictedStep, boolean overlayGranted) {
-        if (this.showRestrictedStep != showRestrictedStep || this.overlayGranted != overlayGranted) {
-            this.showRestrictedStep = showRestrictedStep;
+    public void setState(boolean overlayGranted) {
+        if (this.overlayGranted != overlayGranted) {
             this.overlayGranted = overlayGranted;
-            requestLayout();
             invalidate();
         }
     }
 
-    private boolean isStacked(int widthPx) {
-        if (!showRestrictedStep) return false;
-        return widthPx < UiHelper.dp(getContext(), 290) || UiHelper.fontScale(getContext()) >= 1.35f;
+    public void setState(boolean showRestrictedStep, boolean overlayGranted) {
+        setState(overlayGranted);
     }
 
     @Override
     protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
         int w = MeasureSpec.getSize(widthMeasureSpec);
         if (w <= 0) w = UiHelper.dp(getContext(), 300);
-        int desiredH;
-        if (!showRestrictedStep) {
-            desiredH = UiHelper.dp(getContext(), 116);
-        } else if (isStacked(w)) {
-            desiredH = UiHelper.dp(getContext(), 264);
-        } else {
-            desiredH = UiHelper.dp(getContext(), 138);
-        }
+        int desiredH = UiHelper.dp(getContext(), guideMode == MODE_ALL_PERMS ? 162 : 178);
         setMeasuredDimension(w, resolveSize(desiredH, heightMeasureSpec));
     }
 
@@ -113,140 +137,222 @@ public class PermissionGuideView extends View {
         int h = getHeight();
         if (w <= 0 || h <= 0) return;
 
-        Context c = getContext();
-        float pad = UiHelper.dp(c, 2);
-        float gap = UiHelper.dp(c, 8);
-
-        if (!showRestrictedStep) {
-            drawOverlayCard(canvas, pad, pad, w - pad, h - pad, overlayGranted);
-            return;
-        }
-        if (isStacked(w)) {
-            float mid = (h - gap) / 2f;
-            drawRestrictedCard(canvas, pad, pad, w - pad, mid);
-            drawOverlayCard(canvas, pad, mid + gap, w - pad, h - pad, overlayGranted);
+        if (guideMode == MODE_ALL_PERMS) {
+            drawAllPermsCard(canvas, w, h);
         } else {
-            float mid = (w - gap) / 2f;
-            drawRestrictedCard(canvas, pad, pad, mid, h - pad);
-            drawOverlayCard(canvas, mid + gap, pad, w - pad, h - pad, overlayGranted);
+            drawOverlayCard(canvas, w, h);
         }
     }
 
-    /** Mini Android Settings screen 1: App info -> top-right ⋮ -> Allow restricted settings. */
-    private void drawRestrictedCard(Canvas canvas, float l, float t, float r, float b) {
-        Context c = getContext();
-        float rad = UiHelper.dp(c, 10);
-        float pad = UiHelper.dp(c, 8);
-        float hdrH = UiHelper.dp(c, 26);
+    private void drawPrinterCircle(Canvas canvas, Context c, float cx, float cy, float iconR) {
+        canvas.drawCircle(cx, cy, iconR, accentPaint);
+        float pw = iconR * 0.96f;
+        float ph = iconR * 0.44f;
+        tmpRect.set(cx - pw * 0.34f, cy - ph * 1.15f, cx + pw * 0.34f, cy - ph * 0.45f);
+        canvas.drawRect(tmpRect, whitePaint);
+        tmpRect.set(cx - pw * 0.56f, cy - ph * 0.45f, cx + pw * 0.56f, cy + ph * 0.60f);
+        canvas.drawRoundRect(tmpRect, UiHelper.dp(c, 2), UiHelper.dp(c, 2), whitePaint);
+        tmpRect.set(cx - pw * 0.30f, cy + ph * 0.20f, cx + pw * 0.30f, cy + ph * 0.95f);
+        canvas.drawRect(tmpRect, accentPaint);
+        tmpRect.set(cx - pw * 0.22f, cy + ph * 0.32f, cx + pw * 0.22f, cy + ph * 0.85f);
+        canvas.drawRect(tmpRect, whitePaint);
+    }
 
-        tmpRect.set(l, t, r, b);
+    /** Draws Step 1: Android 17 / GrapheneOS "App permissions" with top-right "All permissions" highlighted in RED. */
+    private void drawAllPermsCard(Canvas canvas, int w, int h) {
+        Context c = getContext();
+        float pad = UiHelper.dp(c, 2);
+        float innerPad = UiHelper.dp(c, 12);
+        float rad = UiHelper.dp(c, 14);
+
+        tmpRect.set(pad, pad, w - pad, h - pad);
         canvas.drawRoundRect(tmpRect, rad, rad, cardBgPaint);
         canvas.drawRoundRect(tmpRect, rad, rad, cardStrokePaint);
 
-        // Mini top bar
-        tmpRect.set(l + 1, t + 1, r - 1, t + hdrH);
-        canvas.drawRoundRect(tmpRect, rad - 1, rad - 1, barPaint);
+        // 1. Top bar: circular back button (←) + "App permissions" + top-right ⋮
+        float backR = UiHelper.dp(c, 11);
+        float backCx = pad + innerPad + backR;
+        float backCy = pad + UiHelper.dp(c, 20);
+        canvas.drawCircle(backCx, backCy, backR, pillCardPaint);
+        float arrHalf = UiHelper.dp(c, 4);
+        canvas.drawLine(backCx - arrHalf, backCy, backCx + arrHalf, backCy, iconStrokePaint);
+        canvas.drawLine(backCx - arrHalf, backCy, backCx - arrHalf * 0.2f, backCy - arrHalf * 0.75f, iconStrokePaint);
+        canvas.drawLine(backCx - arrHalf, backCy, backCx - arrHalf * 0.2f, backCy + arrHalf * 0.75f, iconStrokePaint);
 
-        float hdrTextSz = UiHelper.dp(c, 10);
-        textPrimaryPaint.setTextSize(hdrTextSz);
+        // Popped-up "All permissions" menu box anchored at top-right, highlighted in RED
+        redTextPaint.setTextSize(UiHelper.dp(c, 11));
+        redTextPaint.setTextAlign(Paint.Align.CENTER);
+        String menuText = c.getString(R.string.guide_card1_menu);
+        float maxMenuW = Math.max(UiHelper.dp(c, 92), w * 0.44f);
+        String fittedMenu = fitText(menuText, redTextPaint, maxMenuW - UiHelper.dp(c, 16));
+        float menuW = Math.min(maxMenuW, Math.max(UiHelper.dp(c, 84),
+                redTextPaint.measureText(fittedMenu) + UiHelper.dp(c, 18)));
+        float menuH = UiHelper.dp(c, 28);
+        float menuR = w - pad - UiHelper.dp(c, 8);
+        float menuL = menuR - menuW;
+        float menuT = pad + UiHelper.dp(c, 7);
+        float menuB = menuT + menuH;
+
+        textPrimaryPaint.setTextSize(UiHelper.dp(c, 12));
         textPrimaryPaint.setTextAlign(Paint.Align.LEFT);
-        String hdr = fitText(c.getString(R.string.guide_card1_hdr), textPrimaryPaint, (r - l) - UiHelper.dp(c, 34));
-        canvas.drawText(hdr, l + pad, t + hdrH * 0.68f, textPrimaryPaint);
+        Paint.FontMetrics fmHdr = textPrimaryPaint.getFontMetrics();
+        float hdrX = backCx + backR + UiHelper.dp(c, 8);
+        float hdrMaxW = Math.max(UiHelper.dp(c, 40), menuL - hdrX - UiHelper.dp(c, 8));
+        String hdr = fitText(c.getString(R.string.guide_card1_hdr), textPrimaryPaint, hdrMaxW);
+        canvas.drawText(hdr, hdrX, backCy - (fmHdr.ascent + fmHdr.descent) / 2f, textPrimaryPaint);
 
-        // Highlighted top-right ⋮ 3-dot icon
-        float dotX = r - UiHelper.dp(c, 14);
-        float dotCy = t + hdrH * 0.5f;
-        float dotR = Math.max(1.5f, UiHelper.dp(c, 2) * 0.75f);
-        float dotGap = UiHelper.dp(c, 4);
-        canvas.drawCircle(dotX, dotCy - dotGap, dotR, textPrimaryPaint);
-        canvas.drawCircle(dotX, dotCy, dotR, textPrimaryPaint);
-        canvas.drawCircle(dotX, dotCy + dotGap, dotR, textPrimaryPaint);
-        canvas.drawCircle(dotX, dotCy, UiHelper.dp(c, 10), warnRingPaint);
+        // 2. Centered Hero: Blue circle with printer icon + "QL-Printer"
+        float cx = w / 2f;
+        float iconR = UiHelper.dp(c, 15);
+        float iconCy = backCy + UiHelper.dp(c, 28);
+        drawPrinterCircle(canvas, c, cx, iconCy, iconR);
 
-        // Mini app row (QL-Printer)
-        float rowY = t + hdrH + UiHelper.dp(c, 16);
-        float iconSz = UiHelper.dp(c, 14);
-        tmpRect.set(l + pad, rowY - iconSz * 0.72f, l + pad + iconSz, rowY + iconSz * 0.28f);
-        canvas.drawRoundRect(tmpRect, UiHelper.dp(c, 3), UiHelper.dp(c, 3), accentPaint);
-        textSecondaryPaint.setTextSize(UiHelper.dp(c, 10));
-        textSecondaryPaint.setTextAlign(Paint.Align.LEFT);
-        canvas.drawText(c.getString(R.string.app_name), l + pad + iconSz + UiHelper.dp(c, 6), rowY, textSecondaryPaint);
+        textPrimaryPaint.setTextSize(UiHelper.dp(c, 12));
+        textPrimaryPaint.setTextAlign(Paint.Align.CENTER);
+        float nameY = iconCy + iconR + UiHelper.dp(c, 14);
+        canvas.drawText(c.getString(R.string.app_name), cx, nameY, textPrimaryPaint);
 
-        // Pop-down overflow menu box highlighting "Allow restricted settings"
-        float menuTop = t + hdrH + UiHelper.dp(c, 28);
-        float menuBot = Math.min(b - pad, menuTop + UiHelper.dp(c, 34));
-        float menuLeft = l + pad;
-        float menuRight = r - pad;
-        tmpRect.set(menuLeft, menuTop, menuRight, menuBot);
-        canvas.drawRoundRect(tmpRect, UiHelper.dp(c, 7), UiHelper.dp(c, 7), okBgPaint);
-        canvas.drawRoundRect(tmpRect, UiHelper.dp(c, 7), UiHelper.dp(c, 7), accentStrokePaint);
-
-        okFgPaint.setTextSize(UiHelper.dp(c, 10));
-        okFgPaint.setTextAlign(Paint.Align.CENTER);
-        String menuTxt = fitText("\u2714 " + c.getString(R.string.guide_card1_menu), okFgPaint, (menuRight - menuLeft) - UiHelper.dp(c, 10));
-        Paint.FontMetrics fm = okFgPaint.getFontMetrics();
-        float textY = (menuTop + menuBot) / 2f - (fm.ascent + fm.descent) / 2f;
-        canvas.drawText(menuTxt, (menuLeft + menuRight) / 2f, textY, okFgPaint);
-    }
-
-    /** Mini Android Settings screen 2: Display over other apps -> QL-Printer -> Toggle ON. */
-    private void drawOverlayCard(Canvas canvas, float l, float t, float r, float b, boolean granted) {
-        Context c = getContext();
-        float rad = UiHelper.dp(c, 10);
-        float pad = UiHelper.dp(c, 8);
-        float hdrH = UiHelper.dp(c, 26);
-
-        tmpRect.set(l, t, r, b);
-        canvas.drawRoundRect(tmpRect, rad, rad, cardBgPaint);
-        canvas.drawRoundRect(tmpRect, rad, rad, granted ? accentStrokePaint : cardStrokePaint);
-
-        // Mini top bar
-        tmpRect.set(l + 1, t + 1, r - 1, t + hdrH);
-        canvas.drawRoundRect(tmpRect, rad - 1, rad - 1, barPaint);
-
-        textPrimaryPaint.setTextSize(UiHelper.dp(c, 10));
-        textPrimaryPaint.setTextAlign(Paint.Align.LEFT);
-        String hdr = fitText(c.getString(R.string.guide_card2_hdr), textPrimaryPaint, (r - l) - pad * 2);
-        canvas.drawText(hdr, l + pad, t + hdrH * 0.68f, textPrimaryPaint);
-
-        // Row: QL-Printer + Toggle Switch ON
-        float cy = (t + hdrH + b - UiHelper.dp(c, 22)) / 2f;
-        float swW = UiHelper.dp(c, 34);
-        float swH = UiHelper.dp(c, 18);
-        float swR = r - pad;
-        float swL = swR - swW;
-        float swT = cy - swH / 2f;
-        float swB = cy + swH / 2f;
-
-        textSecondaryPaint.setTextSize(UiHelper.dp(c, 10));
-        textSecondaryPaint.setTextAlign(Paint.Align.LEFT);
-        String appLbl = fitText(c.getString(R.string.app_name), textSecondaryPaint, Math.max(20, (swL - l) - pad * 2));
-        Paint.FontMetrics fm2 = textSecondaryPaint.getFontMetrics();
-        canvas.drawText(appLbl, l + pad, cy - (fm2.ascent + fm2.descent) / 2f, textSecondaryPaint);
-
-        // Toggle pill (ON) + highlight ring
-        tmpRect.set(swL, swT, swR, swB);
-        canvas.drawRoundRect(tmpRect, swH / 2f, swH / 2f, accentPaint);
-        float thumbR = swH * 0.36f;
-        canvas.drawCircle(swR - swH * 0.5f, cy, thumbR, whitePaint);
-        if (!granted) {
-            tmpRect.set(swL - UiHelper.dp(c, 3), swT - UiHelper.dp(c, 3),
-                    swR + UiHelper.dp(c, 3), swB + UiHelper.dp(c, 3));
-            canvas.drawRoundRect(tmpRect, (swH + UiHelper.dp(c, 6)) / 2f,
-                    (swH + UiHelper.dp(c, 6)) / 2f, warnRingPaint);
+        // 3. Subtle bottom "Allowed" permissions card preview (Network / Notifications)
+        float cardT = nameY + UiHelper.dp(c, 10);
+        float cardB = Math.min(h - pad - UiHelper.dp(c, 10), cardT + UiHelper.dp(c, 44));
+        float cardL = pad + innerPad;
+        float cardR = w - pad - innerPad;
+        if (cardB > cardT + UiHelper.dp(c, 18)) {
+            tmpRect.set(cardL, cardT, cardR, cardB);
+            canvas.drawRoundRect(tmpRect, UiHelper.dp(c, 12), UiHelper.dp(c, 12), pillCardPaint);
+            float midY = (cardT + cardB) / 2f;
+            canvas.drawLine(cardL + UiHelper.dp(c, 10), midY, cardR - UiHelper.dp(c, 10), midY, cardBgPaint);
+            textSecondaryPaint.setTextSize(UiHelper.dp(c, 10));
+            textSecondaryPaint.setTextAlign(Paint.Align.LEFT);
+            Paint.FontMetrics fmSub = textSecondaryPaint.getFontMetrics();
+            float r1Cy = (cardT + midY) / 2f;
+            float r2Cy = (midY + cardB) / 2f;
+            canvas.drawText("Network", cardL + UiHelper.dp(c, 12),
+                    r1Cy - (fmSub.ascent + fmSub.descent) / 2f, textSecondaryPaint);
+            canvas.drawText("Notifications", cardL + UiHelper.dp(c, 12),
+                    r2Cy - (fmSub.ascent + fmSub.descent) / 2f, textSecondaryPaint);
         }
 
-        // Bottom pill badge ("✔ Allow ON")
-        float pillH = UiHelper.dp(c, 20);
-        float pillB = b - pad;
-        float pillT = pillB - pillH;
-        tmpRect.set(l + pad, pillT, r - pad, pillB);
-        canvas.drawRoundRect(tmpRect, pillH / 2f, pillH / 2f, okBgPaint);
-        okFgPaint.setTextSize(UiHelper.dp(c, 10));
-        okFgPaint.setTextAlign(Paint.Align.CENTER);
-        String badge = fitText("\u2714 " + c.getString(R.string.guide_card2_toggle), okFgPaint, (r - l) - pad * 3);
-        Paint.FontMetrics fm3 = okFgPaint.getFontMetrics();
-        canvas.drawText(badge, (l + r) / 2f, (pillT + pillB) / 2f - (fm3.ascent + fm3.descent) / 2f, okFgPaint);
+        // 4. Draw RED-highlighted top-right "All permissions" popup box on top of everything
+        float haloPad = UiHelper.dp(c, 3);
+        tmpRect.set(menuL - haloPad, menuT - haloPad, menuR + haloPad, menuB + haloPad);
+        canvas.drawRoundRect(tmpRect, UiHelper.dp(c, 11), UiHelper.dp(c, 11), redHaloPaint);
+
+        tmpRect.set(menuL, menuT, menuR, menuB);
+        canvas.drawRoundRect(tmpRect, UiHelper.dp(c, 8), UiHelper.dp(c, 8), pillCardPaint);
+        canvas.drawRoundRect(tmpRect, UiHelper.dp(c, 8), UiHelper.dp(c, 8), redBorderPaint);
+
+        Paint.FontMetrics fmMenu = redTextPaint.getFontMetrics();
+        canvas.drawText(fittedMenu, (menuL + menuR) / 2f,
+                (menuT + menuB) / 2f - (fmMenu.ascent + fmMenu.descent) / 2f, redTextPaint);
+    }
+
+    /** Draws Step 2: Android 17 "Display over other apps" toggle screen. */
+    private void drawOverlayCard(Canvas canvas, int w, int h) {
+        Context c = getContext();
+        float pad = UiHelper.dp(c, 2);
+        float innerPad = UiHelper.dp(c, 12);
+        float rad = UiHelper.dp(c, 14);
+
+        // Outer Material 3 Settings sheet preview frame
+        tmpRect.set(pad, pad, w - pad, h - pad);
+        canvas.drawRoundRect(tmpRect, rad, rad, cardBgPaint);
+        canvas.drawRoundRect(tmpRect, rad, rad, overlayGranted ? accentStrokePaint : cardStrokePaint);
+
+        // 1. Top bar: circular back button (←) + "Display over other apps"
+        float backR = UiHelper.dp(c, 11);
+        float backCx = pad + innerPad + backR;
+        float backCy = pad + UiHelper.dp(c, 20);
+        canvas.drawCircle(backCx, backCy, backR, pillCardPaint);
+        float arrHalf = UiHelper.dp(c, 4);
+        canvas.drawLine(backCx - arrHalf, backCy, backCx + arrHalf, backCy, iconStrokePaint);
+        canvas.drawLine(backCx - arrHalf, backCy, backCx - arrHalf * 0.2f, backCy - arrHalf * 0.75f, iconStrokePaint);
+        canvas.drawLine(backCx - arrHalf, backCy, backCx - arrHalf * 0.2f, backCy + arrHalf * 0.75f, iconStrokePaint);
+
+        textPrimaryPaint.setTextSize(UiHelper.dp(c, 12));
+        textPrimaryPaint.setTextAlign(Paint.Align.LEFT);
+        Paint.FontMetrics fmHdr = textPrimaryPaint.getFontMetrics();
+        float hdrX = backCx + backR + UiHelper.dp(c, 8);
+        String hdr = fitText(c.getString(R.string.guide_card2_hdr), textPrimaryPaint, w - hdrX - innerPad);
+        canvas.drawText(hdr, hdrX, backCy - (fmHdr.ascent + fmHdr.descent) / 2f, textPrimaryPaint);
+
+        // 2. Centered Hero: Blue circle with printer icon + "QL-Printer" + version
+        float cx = w / 2f;
+        float iconR = UiHelper.dp(c, 16);
+        float iconCy = backCy + UiHelper.dp(c, 26);
+        drawPrinterCircle(canvas, c, cx, iconCy, iconR);
+
+        textPrimaryPaint.setTextSize(UiHelper.dp(c, 12));
+        textPrimaryPaint.setTextAlign(Paint.Align.CENTER);
+        float nameY = iconCy + iconR + UiHelper.dp(c, 14);
+        canvas.drawText(c.getString(R.string.app_name), cx, nameY, textPrimaryPaint);
+
+        String ver = UiHelper.appVersionShort(c);
+        textSecondaryPaint.setTextSize(UiHelper.dp(c, 10));
+        textSecondaryPaint.setTextAlign(Paint.Align.CENTER);
+        float verY = nameY + UiHelper.dp(c, 12);
+        if (!ver.isEmpty()) {
+            canvas.drawText(ver, cx, verY, textSecondaryPaint);
+        }
+
+        // 3. Elevated Rounded Pill Switch Card: "Allow display over other apps" + M3 switch
+        float rowT = verY + UiHelper.dp(c, 8);
+        float rowH = UiHelper.dp(c, 36);
+        float rowB = rowT + rowH;
+        float rowL = pad + innerPad;
+        float rowR = w - pad - innerPad;
+        tmpRect.set(rowL, rowT, rowR, rowB);
+        canvas.drawRoundRect(tmpRect, UiHelper.dp(c, 14), UiHelper.dp(c, 14), pillCardPaint);
+
+        float swW = UiHelper.dp(c, 38);
+        float swH = UiHelper.dp(c, 22);
+        float swR = rowR - UiHelper.dp(c, 10);
+        float swL = swR - swW;
+        float swCy = (rowT + rowB) / 2f;
+        float swT = swCy - swH / 2f;
+        float swB = swCy + swH / 2f;
+
+        textPrimaryPaint.setTextSize(UiHelper.dp(c, 11));
+        textPrimaryPaint.setTextAlign(Paint.Align.LEFT);
+        Paint.FontMetrics fmRow = textPrimaryPaint.getFontMetrics();
+        String toggleLbl = fitText(c.getString(R.string.guide_card2_toggle),
+                textPrimaryPaint, Math.max(20f, swL - rowL - UiHelper.dp(c, 18)));
+        canvas.drawText(toggleLbl, rowL + UiHelper.dp(c, 12),
+                swCy - (fmRow.ascent + fmRow.descent) / 2f, textPrimaryPaint);
+
+        // Material 3 Expressive toggle switch (pill track + right circular thumb with ✓)
+        tmpRect.set(swL, swT, swR, swB);
+        canvas.drawRoundRect(tmpRect, swH / 2f, swH / 2f, switchTrackPaint);
+        float thumbR = swH * 0.40f;
+        float thumbCx = swR - swH * 0.50f;
+        canvas.drawCircle(thumbCx, swCy, thumbR, switchThumbPaint);
+        float ck = thumbR * 0.46f;
+        canvas.drawLine(thumbCx - ck, swCy, thumbCx - ck * 0.2f, swCy + ck * 0.75f, switchCheckPaint);
+        canvas.drawLine(thumbCx - ck * 0.2f, swCy + ck * 0.75f, thumbCx + ck, swCy - ck * 0.65f, switchCheckPaint);
+
+        if (!overlayGranted) {
+            float halo = UiHelper.dp(c, 3);
+            tmpRect.set(swL - halo, swT - halo, swR + halo, swB + halo);
+            canvas.drawRoundRect(tmpRect, (swH + halo * 2f) / 2f, (swH + halo * 2f) / 2f, warnRingPaint);
+        }
+
+        // 4. Footer ⓘ icon + muted system caption
+        float infoR = UiHelper.dp(c, 6);
+        float infoCx = rowL + infoR + UiHelper.dp(c, 2);
+        float infoCy = Math.min(h - pad - UiHelper.dp(c, 12), rowB + UiHelper.dp(c, 14));
+        canvas.drawCircle(infoCx, infoCy, infoR, iconStrokePaint);
+        textSecondaryPaint.setTextSize(UiHelper.dp(c, 8));
+        textSecondaryPaint.setTextAlign(Paint.Align.CENTER);
+        Paint.FontMetrics fmI = textSecondaryPaint.getFontMetrics();
+        canvas.drawText("i", infoCx, infoCy - (fmI.ascent + fmI.descent) / 2f, textSecondaryPaint);
+
+        textSecondaryPaint.setTextSize(UiHelper.dp(c, 10));
+        textSecondaryPaint.setTextAlign(Paint.Align.LEFT);
+        Paint.FontMetrics fmCap = textSecondaryPaint.getFontMetrics();
+        float capX = infoCx + infoR + UiHelper.dp(c, 6);
+        String cap = fitText(c.getString(R.string.guide_overlay_caption),
+                textSecondaryPaint, Math.max(20f, rowR - capX));
+        canvas.drawText(cap, capX, infoCy - (fmCap.ascent + fmCap.descent) / 2f, textSecondaryPaint);
     }
 
     private static String fitText(String s, Paint p, float maxW) {

@@ -53,9 +53,20 @@ public final class Rasterizer {
         public final String warning;
         public final int shrinkPct;
         public final boolean autoUnstretched;
+        public final float[] normCrop;
+        public final int rotDeg;
+        public final float drawnFracW;
+        public final float drawnFracH;
 
         PageRaster(byte[] data, byte[] redData, int rows, String info, String warning,
                    int shrinkPct, boolean autoUnstretched) {
+            this(data, redData, rows, info, warning, shrinkPct, autoUnstretched,
+                    new float[]{0f, 0f, 1f, 1f}, 0, 1f, 1f);
+        }
+
+        PageRaster(byte[] data, byte[] redData, int rows, String info, String warning,
+                   int shrinkPct, boolean autoUnstretched,
+                   float[] normCrop, int rotDeg, float drawnFracW, float drawnFracH) {
             this.data = data;
             this.redData = redData;
             this.rows = rows;
@@ -63,6 +74,11 @@ public final class Rasterizer {
             this.warning = warning;
             this.shrinkPct = shrinkPct;
             this.autoUnstretched = autoUnstretched;
+            this.normCrop = (normCrop != null && normCrop.length >= 4)
+                    ? normCrop : new float[]{0f, 0f, 1f, 1f};
+            this.rotDeg = ((rotDeg % 360) + 360) % 360;
+            this.drawnFracW = Math.max(0.05f, Math.min(1f, drawnFracW));
+            this.drawnFracH = Math.max(0.05f, Math.min(1f, drawnFracH));
         }
     }
 
@@ -1101,16 +1117,19 @@ public final class Rasterizer {
                     Bitmap dst = placeOnCanvas(rectified, null, postRot, rScaleX, rScaleY,
                             devicePx, printablePx, rightMargin, rRows);
                     try {
+                        float[] rNorm = BrotherRaster.cropToNormalized(crop, src.getWidth(), src.getHeight());
+                        float rDfW = (rcw * rScaleX) / Math.max(1f, printablePx);
+                        float rDfH = (rch * rScaleY) / Math.max(1f, rRows);
                         if (twoColor) {
                             byte[][] layers = packTwoColor(dst, thresholdByte, halftoneMode, tuning);
                             return new PageRaster(layers[0], layers[1], rRows,
                                     describe(crop, finalRectRot, halftoneMode, true, false),
-                                    rWarn, rShrink, false);
+                                    rWarn, rShrink, false, rNorm, finalRectRot, rDfW, rDfH);
                         }
                         byte[] data = packHalftone(dst, thresholdByte, halftoneMode, tuning, neuralHint);
                         return new PageRaster(data, null, rRows,
                                 describe(crop, finalRectRot, halftoneMode, false, false),
-                                rWarn, rShrink, false);
+                                rWarn, rShrink, false, rNorm, finalRectRot, rDfW, rDfH);
                     } finally {
                         dst.recycle();
                     }
@@ -1221,18 +1240,74 @@ public final class Rasterizer {
                         : placeOnCanvas(src, crop, rotDeg + fineSkew, scaleX, scaleY, devicePx, printablePx,
                                 rightMargin, rows));
         try {
+            float[] bNorm = BrotherRaster.cropToNormalized(crop, src.getWidth(), src.getHeight());
+            float bDfW = (wDim * scaleX) / Math.max(1f, printablePx);
+            float bDfH = (hDim * scaleY) / Math.max(1f, rows);
             if (twoColor) {
                 byte[][] layers = packTwoColor(dst, thresholdByte, halftoneMode, tuning);
                 return new PageRaster(layers[0], layers[1], rows,
                         describe(crop, rotDeg, halftoneMode, true, autoUnstretched),
-                        warning, shrinkPct, autoUnstretched);
+                        warning, shrinkPct, autoUnstretched, bNorm, rotDeg, bDfW, bDfH);
             }
             byte[] data = packHalftone(dst, thresholdByte, halftoneMode, tuning, digitalScreen ? null : neuralHint);
             return new PageRaster(data, null, rows,
                     describe(crop, rotDeg, halftoneMode, false, autoUnstretched),
-                    warning, shrinkPct, autoUnstretched);
+                    warning, shrinkPct, autoUnstretched, bNorm, rotDeg, bDfW, bDfH);
         } finally {
             dst.recycle();
+        }
+    }
+
+    /** Renders a bitmap using an explicit user-adjusted normalized crop [nx0, ny0, nx1, ny1]. */
+    public static PageRaster renderBitmapCustomCrop(Bitmap src, float[] normCrop, int devicePx,
+                                                    int printablePx, int rightMargin,
+                                                    int targetRows, int fixedRows, boolean dieCut,
+                                                    int thresholdByte, boolean autoLength,
+                                                    int halftoneMode, int rotationMode, int rollMm,
+                                                    boolean twoColor, int fitMode,
+                                                    BrotherRaster.HalftoneTuning tuning,
+                                                    int effectiveScope) {
+        int[] customCrop = BrotherRaster.normalizedToCrop(normCrop, src.getWidth(), src.getHeight());
+        int effHt = (effectiveScope == BrotherRaster.SCOPE_BARCODE_QR_ONLY
+                && halftoneMode == BrotherRaster.HALFTONE_AUTO)
+                ? BrotherRaster.HALFTONE_SHARP : halftoneMode;
+        return renderBitmapWithCrop(src, customCrop, null, devicePx, printablePx, rightMargin,
+                targetRows, fixedRows, dieCut, thresholdByte, autoLength, effHt, rotationMode,
+                rollMm, twoColor, fitMode, tuning);
+    }
+
+    /** Renders a PDF page directly from vectors using an explicit normalized crop [nx0, ny0, nx1, ny1]. */
+    public static PageRaster renderPageCustomCrop(PdfRenderer.Page page, float[] normCrop,
+                                                  int devicePx, int printablePx, int rightMargin,
+                                                  int targetRows, int fixedRows, boolean dieCut,
+                                                  int thresholdByte, boolean autoLength,
+                                                  int halftoneMode, int rotationMode, int rollMm,
+                                                  boolean twoColor, int fitMode,
+                                                  BrotherRaster.HalftoneTuning tuning,
+                                                  int effectiveScope) {
+        int ptW = Math.max(1, page.getWidth());
+        int ptH = Math.max(1, page.getHeight());
+        int w300 = Math.max(1, Math.round(ptW * RENDER_SCALE));
+        int h300 = Math.max(1, Math.round(ptH * RENDER_SCALE));
+        int proxyDiv = (Math.max(ptW, ptH) > 500) ? 2 : 1;
+        float proxyScale = RENDER_SCALE / proxyDiv;
+        int pw = Math.max(1, Math.round(ptW * proxyScale));
+        int ph = Math.max(1, Math.round(ptH * proxyScale));
+        Bitmap proxyBmp = Bitmap.createBitmap(pw, ph, Bitmap.Config.ARGB_8888);
+        proxyBmp.eraseColor(Color.WHITE);
+        Matrix pm = new Matrix();
+        pm.setScale(proxyScale, proxyScale);
+        page.render(proxyBmp, null, pm, PdfRenderer.Page.RENDER_MODE_FOR_PRINT);
+        try {
+            int[] pCrop = BrotherRaster.normalizedToCrop(normCrop, pw, ph);
+            int effHt = (effectiveScope == BrotherRaster.SCOPE_BARCODE_QR_ONLY
+                    && halftoneMode == BrotherRaster.HALFTONE_AUTO)
+                    ? BrotherRaster.HALFTONE_SHARP : halftoneMode;
+            return renderPdfCropDirect(page, proxyBmp, pCrop, null, proxyDiv, w300, h300,
+                    devicePx, printablePx, rightMargin, targetRows, fixedRows, dieCut,
+                    thresholdByte, autoLength, effHt, rotationMode, rollMm, twoColor, fitMode, tuning);
+        } finally {
+            proxyBmp.recycle();
         }
     }
 
@@ -1605,16 +1680,19 @@ public final class Rasterizer {
             }
         }
         try {
+            float[] pNorm = BrotherRaster.cropToNormalized(crop300, w300, h300);
+            float pDfW = drawW / (float) Math.max(1, printablePx);
+            float pDfH = drawH / (float) Math.max(1, rows);
             if (twoColor) {
                 byte[][] layers = packTwoColor(dst, thresholdByte, halftoneMode, tuning);
                 return new PageRaster(layers[0], layers[1], rows,
                         describe(crop300, rotDeg, halftoneMode, true, autoUnstretched),
-                        warning, shrinkPct, autoUnstretched);
+                        warning, shrinkPct, autoUnstretched, pNorm, rotDeg, pDfW, pDfH);
             }
             byte[] data = packHalftone(dst, thresholdByte, halftoneMode, tuning, digitalScreen ? null : neuralHint);
             return new PageRaster(data, null, rows,
                     describe(crop300, rotDeg, halftoneMode, false, autoUnstretched),
-                    warning, shrinkPct, autoUnstretched);
+                    warning, shrinkPct, autoUnstretched, pNorm, rotDeg, pDfW, pDfH);
         } finally {
             dst.recycle();
         }

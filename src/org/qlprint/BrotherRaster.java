@@ -1682,6 +1682,113 @@ public final class BrotherRaster {
         return hasLabel ? SCOPE_LABELS_ONLY : SCOPE_FULL_PAGE;
     }
 
+    /** Bitmask constants for interactive corner/edge crop handles. */
+    public static final int CROP_HANDLE_NONE = 0;
+    public static final int CROP_HANDLE_LEFT = 1;
+    public static final int CROP_HANDLE_TOP = 2;
+    public static final int CROP_HANDLE_RIGHT = 4;
+    public static final int CROP_HANDLE_BOTTOM = 8;
+
+    /** Converts pixel crop [x0,y0,x1,y1] (or null for full frame) to normalized [0..1] floats. */
+    public static float[] cropToNormalized(int[] crop, int srcW, int srcH) {
+        if (crop == null || crop.length < 4 || srcW <= 1 || srcH <= 1) {
+            return new float[]{0f, 0f, 1f, 1f};
+        }
+        float nx0 = Math.max(0f, Math.min(1f, crop[0] / (float) srcW));
+        float ny0 = Math.max(0f, Math.min(1f, crop[1] / (float) srcH));
+        float nx1 = Math.max(0f, Math.min(1f, (crop[2] + 1) / (float) srcW));
+        float ny1 = Math.max(0f, Math.min(1f, (crop[3] + 1) / (float) srcH));
+        if (nx1 <= nx0 + 0.01f) {
+            nx0 = 0f;
+            nx1 = 1f;
+        }
+        if (ny1 <= ny0 + 0.01f) {
+            ny0 = 0f;
+            ny1 = 1f;
+        }
+        return new float[]{nx0, ny0, nx1, ny1};
+    }
+
+    /** Converts normalized [nx0,ny0,nx1,ny1] in [0..1] to valid pixel crop [x0,y0,x1,y1]. */
+    public static int[] normalizedToCrop(float[] norm, int srcW, int srcH) {
+        int w = Math.max(2, srcW);
+        int h = Math.max(2, srcH);
+        if (norm == null || norm.length < 4) {
+            return new int[]{0, 0, w - 1, h - 1};
+        }
+        int minSpanX = Math.min(w - 1, Math.max(1, Math.min(16, w / 4)));
+        int minSpanY = Math.min(h - 1, Math.max(1, Math.min(16, h / 4)));
+        int x0 = Math.max(0, Math.min(w - 1 - minSpanX, Math.round(norm[0] * w)));
+        int y0 = Math.max(0, Math.min(h - 1 - minSpanY, Math.round(norm[1] * h)));
+        int x1 = Math.max(x0 + minSpanX, Math.min(w - 1, Math.round(norm[2] * w) - 1));
+        int y1 = Math.max(y0 + minSpanY, Math.min(h - 1, Math.round(norm[3] * h) - 1));
+        return new int[]{x0, y0, x1, y1};
+    }
+
+    /** Forward-maps unrotated normalized crop [nx0,ny0,nx1,ny1] into rotDeg (0/90/180/270 CW) frame. */
+    public static float[] rotateNormalizedCrop(float[] norm, int rotDeg) {
+        float nx0 = (norm != null && norm.length >= 4) ? norm[0] : 0f;
+        float ny0 = (norm != null && norm.length >= 4) ? norm[1] : 0f;
+        float nx1 = (norm != null && norm.length >= 4) ? norm[2] : 1f;
+        float ny1 = (norm != null && norm.length >= 4) ? norm[3] : 1f;
+        int r = ((rotDeg % 360) + 360) % 360;
+        if (r >= 45 && r < 135) {
+            return new float[]{1f - ny1, nx0, 1f - ny0, nx1};
+        } else if (r >= 135 && r < 225) {
+            return new float[]{1f - nx1, 1f - ny1, 1f - nx0, 1f - ny0};
+        } else if (r >= 225 && r < 315) {
+            return new float[]{ny0, 1f - nx1, ny1, 1f - nx0};
+        }
+        return new float[]{nx0, ny0, nx1, ny1};
+    }
+
+    /** Inverse-maps rotDeg (0/90/180/270 CW) normalized crop [ru0,rv0,ru1,rv1] back to unrotated frame. */
+    public static float[] unrotateNormalizedCrop(float[] rotNorm, int rotDeg) {
+        float ru0 = (rotNorm != null && rotNorm.length >= 4) ? rotNorm[0] : 0f;
+        float rv0 = (rotNorm != null && rotNorm.length >= 4) ? rotNorm[1] : 0f;
+        float ru1 = (rotNorm != null && rotNorm.length >= 4) ? rotNorm[2] : 1f;
+        float rv1 = (rotNorm != null && rotNorm.length >= 4) ? rotNorm[3] : 1f;
+        int r = ((rotDeg % 360) + 360) % 360;
+        if (r >= 45 && r < 135) {
+            return new float[]{rv0, 1f - ru1, rv1, 1f - ru0};
+        } else if (r >= 135 && r < 225) {
+            return new float[]{1f - ru1, 1f - rv1, 1f - ru0, 1f - rv0};
+        } else if (r >= 225 && r < 315) {
+            return new float[]{1f - rv1, ru0, 1f - rv0, ru1};
+        }
+        return new float[]{ru0, rv0, ru1, rv1};
+    }
+
+    /**
+     * Applies screen-space rotated normalized deltas (duRot, dvRot) to the grabbed corner/edge
+     * handle bitmask (CROP_HANDLE_LEFT | TOP | RIGHT | BOTTOM), enforcing [0..1] bounds and minSpan,
+     * and returns the updated unrotated normalized crop [nx0, ny0, nx1, ny1].
+     */
+    public static float[] applyCropHandleDelta(float[] startNorm, int rotDeg, int handleMask,
+                                               float duRot, float dvRot, float minSpan) {
+        float minS = Math.max(0.03f, Math.min(0.45f, minSpan));
+        float[] rc = rotateNormalizedCrop(startNorm, rotDeg);
+        float u0 = rc[0], v0 = rc[1], u1 = rc[2], v1 = rc[3];
+        if ((handleMask & CROP_HANDLE_LEFT) != 0) {
+            u0 = Math.max(0f, Math.min(u1 - minS, u0 + duRot));
+        }
+        if ((handleMask & CROP_HANDLE_RIGHT) != 0) {
+            u1 = Math.min(1f, Math.max(u0 + minS, u1 + duRot));
+        }
+        if ((handleMask & CROP_HANDLE_TOP) != 0) {
+            v0 = Math.max(0f, Math.min(v1 - minS, v0 + dvRot));
+        }
+        if ((handleMask & CROP_HANDLE_BOTTOM) != 0) {
+            v1 = Math.min(1f, Math.max(v0 + minS, v1 + dvRot));
+        }
+        float[] unrot = unrotateNormalizedCrop(new float[]{u0, v0, u1, v1}, rotDeg);
+        unrot[0] = Math.max(0f, Math.min(1f - minS, unrot[0]));
+        unrot[1] = Math.max(0f, Math.min(1f - minS, unrot[1]));
+        unrot[2] = Math.max(unrot[0] + minS, Math.min(1f, unrot[2]));
+        unrot[3] = Math.max(unrot[1] + minS, Math.min(1f, unrot[3]));
+        return unrot;
+    }
+
     /**
      * Returns true when rectangle {@code [x0..x1, y0..y1]} contains a genuine 2D matrix code
      * (QR Code, UPS MaxiCode, DataMatrix, or Aztec) — verified via compact isotropic bimodal

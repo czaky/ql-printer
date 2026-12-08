@@ -333,35 +333,35 @@
     <string name="notif_preview_title">Etiqueta lista para revisar</string>
     <string name="notif_preview_body">Toque para ver recorte, Página o QR</string>
 
-    <!-- Configuración y permisos -->
-    <string name="perm_dialog_title">Configuración y permisos</string>
+    <!-- Permisos -->
+    <string name="btn_reset_crop">Restabl.</string>
+    <string name="perm_dialog_title">Permisos</string>
     <string name="perm_summary_fmt">%1$d/%2$d activos</string>
     <string name="perm_pill_ok">ACTIVO</string>
     <string name="perm_pill_req">REQUERIDO</string>
     <string name="perm_pill_opt">OPCIONAL</string>
-    <string name="perm_print_title">1. Servicio de impresión Android</string>
-    <string name="perm_print_desc">Muestra las impresoras Brother QL al imprimir desde Chrome, Gmail, visores PDF y otras apps.</string>
-    <string name="perm_overlay_title">2. Mostrar sobre otras apps</string>
+    <string name="perm_overlay_title">1. Mostrar sobre otras apps</string>
     <string name="perm_overlay_desc">Abre al instante la vista previa y recorte al pulsar Imprimir, sin tocar ninguna notificación.</string>
-    <string name="perm_restricted_tip">Android 13+: Si el interruptor aparece gris («Ajuste restringido»), pulse Paso 1 → ⋮ arriba a la derecha → «Permitir ajustes restringidos» y luego Paso 2.</string>
-    <string name="btn_perm_step1_appinfo">1. Abrir Info. de app (⋮)</string>
-    <string name="btn_perm_step2_overlay">2. Abrir superposición</string>
-    <string name="btn_perm_open_overlay">Abrir superposición</string>
-    <string name="perm_notif_title">3. Notificaciones de vista previa</string>
+    <string name="perm_restricted_tip">Paso 1 (primero): Abre Permisos de la app y pulsa «Todos los permisos» (en rojo arriba a la derecha) — o ⋮ → «Permitir ajustes restringidos» en Info. de app.</string>
+    <string name="btn_perm_step1_appinfo">1. Abrir permisos (Todos los permisos)</string>
+    <string name="btn_perm_step2_overlay">2. Abrir Mostrar sobre otras apps</string>
+    <string name="btn_perm_open_overlay">Abrir Mostrar sobre otras apps</string>
+    <string name="perm_notif_title">2. Notificaciones de vista previa</string>
     <string name="perm_notif_desc">Muestra un aviso rápido de Vista previa / Imprimir si la superposición está desactivada.</string>
     <string name="btn_perm_allow_notif">Permitir notificaciones</string>
     <string name="perm_notif_rationale">Permita notificaciones para mostrar un aviso de vista previa al imprimir desde otras aplicaciones.</string>
     <string name="btn_continue">Continuar</string>
     <string name="btn_done">Listo</string>
-    <string name="btn_setup_permissions">Configuración y permisos</string>
+    <string name="btn_setup_permissions">Permisos</string>
     <string name="btn_setup_overlay">Activar ventana directa</string>
     <string name="btn_permissions_short">Permisos</string>
-    <string name="btn_perm_progress_fmt">⚙ Configuración y permisos (%1$d/%2$d)</string>
+    <string name="btn_perm_progress_fmt">⚙ Permisos (%1$d/%2$d)</string>
     <string name="btn_perm_all_ok">✔ Permisos (%1$d/%2$d)</string>
     <string name="banner_overlay_active">✔ Vista previa instantánea activa</string>
     <string name="banner_overlay_recommended">Aviso activo. Active «Mostrar sobre otras apps» para abrir la vista previa al instante.</string>
-    <string name="guide_card1_hdr">1. Info. app → ⋮</string>
-    <string name="guide_card1_menu">Permitir restring.</string>
-    <string name="guide_card2_hdr">2. Sobre otras apps</string>
-    <string name="guide_card2_toggle">Activar ON</string>
+    <string name="guide_card1_hdr">Permisos de la app</string>
+    <string name="guide_card1_menu">Todos los permisos</string>
+    <string name="guide_card2_hdr">Mostrar sobre otras apps</string>
+    <string name="guide_card2_toggle">Permitir mostrar sobre otras apps</string>
+    <string name="guide_overlay_caption">Permitir que esta app se muestre sobre otras apps</string>
 </resources>

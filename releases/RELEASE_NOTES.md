@@ -5,6 +5,14 @@ Archived APKs are stored under `releases/QL-Printer_v<Version>_code<Build>.apk`.
 
 ---
 
+## v3.3.6 (Build 50) — 2026-12-07
+- **Default-Visible Per-Scope Crop Handles (`LabelPreviewView` / `SharePrintActivity` / `Rasterizer` / `BrotherRaster`):**
+  - Corner L-brackets and mid-edge handles are now visible by default on the WYSIWYG label preview; dragging any corner or edge switches smoothly at 60 fps into a rotated source-context view with dimmed exterior scrim and rule-of-thirds guides
+  - Independent crop overrides are preserved separately per scope (`Label`, `QR code`, `Full page`) across scope switches and configuration changes, with a 1-tap `↺ Reset` chip for the active scope
+- **Authentic 2-Step Permissions Visual Guide & Deduplicated UI (`PermissionGuideView` / `SettingsActivity` / `UiHelper`):**
+  - Removed the redundant Android Print Service entry from the Permissions dialog and onboarding card
+  - Added a 2-step Android 17 / GrapheneOS visual walkthrough: Step 1 (**first**, with direct button) illustrates **App permissions** with the top-right **"All permissions"** menu highlighted in **RED**; Step 2 illustrates the real Material 3 **"Display over other apps"** screen with its direct button below
+
 ## v3.3.5 (Build 49) — 2026-12-07
 - **Prefer `QR code` First on Small Tape & Compact Print Media (`BrotherRaster` / `Rasterizer` / `SharePrintActivity`):**
   - Added pure-Java `BrotherRaster.isSmallPrintMedium` and `BrotherRaster.recommendSmartScope` classifying narrow rolls (`<= 54 mm` / `~2.1"`), compact square/round/short die-cuts (including `~2"×2"` `58×58 mm`, `23×23`, `24×24`, `29×42`, `39×48`, `52×29`, `62×29`, `29×90`, `38×90`, `17×54`, `17×87`, `102×51`), and short fixed-length continuous cuts (`<= ~2.6"`) vs full-label media (`62 mm` / `102–103 mm` auto-length rolls, `60×86`, `62×100`, `102×152`, `103×164 mm`)

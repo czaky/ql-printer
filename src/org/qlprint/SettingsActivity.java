@@ -196,9 +196,9 @@ public class SettingsActivity extends Activity {
         }
         if (permStatusBtn != null) {
             int granted = UiHelper.countGrantedSetupItems(this);
-            permStatusBtn.setText(granted >= 3
-                    ? getString(R.string.btn_perm_all_ok, granted, 3)
-                    : getString(R.string.btn_perm_progress_fmt, granted, 3));
+            permStatusBtn.setText(granted >= 2
+                    ? getString(R.string.btn_perm_all_ok, granted, 2)
+                    : getString(R.string.btn_perm_progress_fmt, granted, 2));
         }
         if (activePermDialogRefresh != null) {
             activePermDialogRefresh.run();
@@ -251,16 +251,6 @@ public class SettingsActivity extends Activity {
                         openAndroidPrintSettings();
                     }
                 }), enableLp);
-        LinearLayout.LayoutParams permObLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        permObLp.topMargin = UiHelper.dp(this, 8);
-        onboardingCard.addView(UiHelper.chipButton(this, getString(R.string.btn_setup_permissions),
-                new View.OnClickListener() {
-                    @Override
-                    public void onClick(View v) {
-                        showPermissionsDialog();
-                    }
-                }), permObLp);
         root.addView(onboardingCard);
 
         // ---- 2. Dedicated Printer Status & Diagnostics Card ----
@@ -1369,11 +1359,11 @@ public class SettingsActivity extends Activity {
     }
 
     /**
-     * Interactive, live-refreshing Setup & Permissions Checklist dialog covering:
-     *   1. Android Print Service
-     *   2. Display Over Other Apps (with pure-Canvas annotated mini-screen visual guide
-     *      for Android 13+ "Restricted setting" unlock + overlay toggle)
-     *   3. Preview Notifications fallback
+     * Interactive, live-refreshing Permissions dialog covering:
+     *   1. Display Over Other Apps (2 ordered visual walkthrough steps matching Android 17 / GrapheneOS:
+     *      Step 1 FIRST: App permissions → top-right "All permissions" highlighted in RED + direct button,
+     *      Step 2 SECOND: Display over other apps toggle + direct button)
+     *   2. Preview Notifications fallback
      */
     private void showPermissionsDialog() {
         ScrollView sv = new ScrollView(this);
@@ -1388,28 +1378,7 @@ public class SettingsActivity extends Activity {
         sumLp.bottomMargin = UiHelper.dp(this, 10);
         root.addView(summaryPill, sumLp);
 
-        // ---- 1. Android Print Service ----
-        LinearLayout p1 = UiHelper.subPanel(this);
-        TextView t1 = UiHelper.bodyText(this, getString(R.string.perm_print_title), false);
-        t1.setTypeface(null, Typeface.BOLD);
-        final TextView pill1 = UiHelper.pill(this, "", R.drawable.bg_pill_warn, R.color.status_warn_fg);
-        p1.addView(UiHelper.headerWithAction(this, t1, pill1));
-        TextView d1 = UiHelper.bodyText(this, getString(R.string.perm_print_desc), true);
-        d1.setTextSize(12);
-        d1.setPadding(0, UiHelper.dp(this, 4), 0, UiHelper.dp(this, 8));
-        p1.addView(d1);
-        final TextView btn1 = UiHelper.chipButton(this, getString(R.string.btn_open_print_settings),
-                new View.OnClickListener() {
-                    @Override
-                    public void onClick(View v) {
-                        openAndroidPrintSettings();
-                    }
-                });
-        p1.addView(btn1, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        root.addView(p1);
-
-        // ---- 2. Display Over Other Apps (+ Visual Mini-Screen Walkthrough) ----
+        // ---- 1. Display Over Other Apps (+ 2-Step Visual Mini-Screen Walkthrough) ----
         LinearLayout p2 = UiHelper.subPanel(this);
         TextView t2 = UiHelper.bodyText(this, getString(R.string.perm_overlay_title), false);
         t2.setTypeface(null, Typeface.BOLD);
@@ -1420,28 +1389,38 @@ public class SettingsActivity extends Activity {
         d2.setPadding(0, UiHelper.dp(this, 4), 0, UiHelper.dp(this, 8));
         p2.addView(d2);
 
-        final PermissionGuideView guideView = new PermissionGuideView(this);
-        LinearLayout.LayoutParams gvLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        gvLp.bottomMargin = UiHelper.dp(this, 8);
-        p2.addView(guideView, gvLp);
-
+        // Step 1 FIRST: App permissions → top-right "All permissions" (highlighted in RED)
         final TextView restrictedTip = UiHelper.bodyText(this, getString(R.string.perm_restricted_tip), true);
         restrictedTip.setTextSize(11.5f);
-        restrictedTip.setPadding(0, 0, 0, UiHelper.dp(this, 8));
+        restrictedTip.setPadding(0, 0, 0, UiHelper.dp(this, 6));
         p2.addView(restrictedTip);
 
-        final TextView btnAppInfo = UiHelper.chipButton(this, getString(R.string.btn_perm_step1_appinfo),
+        final PermissionGuideView guideAllPerms =
+                new PermissionGuideView(this, PermissionGuideView.MODE_ALL_PERMS);
+        LinearLayout.LayoutParams g1Lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        g1Lp.bottomMargin = UiHelper.dp(this, 8);
+        p2.addView(guideAllPerms, g1Lp);
+
+        final TextView btnAppPerms = UiHelper.chipButton(this, getString(R.string.btn_perm_step1_appinfo),
                 new View.OnClickListener() {
                     @Override
                     public void onClick(View v) {
-                        UiHelper.openAppInfoSettings(SettingsActivity.this);
+                        UiHelper.openAppPermissionsSettings(SettingsActivity.this);
                     }
                 });
         LinearLayout.LayoutParams s1Lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        s1Lp.bottomMargin = UiHelper.dp(this, 6);
-        p2.addView(btnAppInfo, s1Lp);
+        s1Lp.bottomMargin = UiHelper.dp(this, 10);
+        p2.addView(btnAppPerms, s1Lp);
+
+        // Step 2 SECOND: Display over other apps toggle
+        final PermissionGuideView guideOverlay =
+                new PermissionGuideView(this, PermissionGuideView.MODE_OVERLAY);
+        LinearLayout.LayoutParams g2Lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        g2Lp.bottomMargin = UiHelper.dp(this, 8);
+        p2.addView(guideOverlay, g2Lp);
 
         final TextView btnOverlay = UiHelper.primaryButton(this, getString(R.string.btn_perm_step2_overlay),
                 new View.OnClickListener() {
@@ -1454,7 +1433,7 @@ public class SettingsActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         root.addView(p2);
 
-        // ---- 3. Preview Notifications ----
+        // ---- 2. Preview Notifications ----
         LinearLayout p3 = UiHelper.subPanel(this);
         TextView t3 = UiHelper.bodyText(this, getString(R.string.perm_notif_title), false);
         t3.setTypeface(null, Typeface.BOLD);
@@ -1480,25 +1459,24 @@ public class SettingsActivity extends Activity {
         final Runnable refreshDialog = new Runnable() {
             @Override
             public void run() {
-                boolean svcOk = isServiceEnabled();
                 boolean ovlOk = QlPrintService.canOverlayPopup(SettingsActivity.this);
                 boolean ntfOk = QlPrintService.canPostNotifications(SettingsActivity.this);
-                int count = (svcOk ? 1 : 0) + (ovlOk ? 1 : 0) + (ntfOk ? 1 : 0);
+                int count = (ovlOk ? 1 : 0) + (ntfOk ? 1 : 0);
 
-                summaryPill.setText(getString(R.string.perm_summary_fmt, count, 3));
-                summaryPill.setBackgroundResource(count == 3 ? R.drawable.bg_pill_ok : R.drawable.bg_pill_info);
+                summaryPill.setText(getString(R.string.perm_summary_fmt, count, 2));
+                summaryPill.setBackgroundResource(count == 2 ? R.drawable.bg_pill_ok : R.drawable.bg_pill_info);
                 summaryPill.setTextColor(UiHelper.color(SettingsActivity.this,
-                        count == 3 ? R.color.status_ok_fg : R.color.status_info_fg));
+                        count == 2 ? R.color.status_ok_fg : R.color.status_info_fg));
 
-                applyPermPill(pill1, svcOk, true);
                 applyPermPill(pill2, ovlOk, false);
                 applyPermPill(pill3, ntfOk, false);
 
-                boolean showRestricted = Build.VERSION.SDK_INT >= 33 && !ovlOk;
-                guideView.setState(showRestricted, ovlOk);
-                restrictedTip.setVisibility(showRestricted ? View.VISIBLE : View.GONE);
-                btnAppInfo.setVisibility(showRestricted ? View.VISIBLE : View.GONE);
-                btnOverlay.setText(getString(showRestricted
+                boolean showStep1 = Build.VERSION.SDK_INT >= 33 && !ovlOk;
+                guideAllPerms.setVisibility(showStep1 ? View.VISIBLE : View.GONE);
+                restrictedTip.setVisibility(showStep1 ? View.VISIBLE : View.GONE);
+                btnAppPerms.setVisibility(showStep1 ? View.VISIBLE : View.GONE);
+                guideOverlay.setState(ovlOk);
+                btnOverlay.setText(getString(showStep1
                         ? R.string.btn_perm_step2_overlay : R.string.btn_perm_open_overlay));
             }
         };

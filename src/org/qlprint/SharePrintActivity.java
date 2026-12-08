@@ -116,6 +116,7 @@ public class SharePrintActivity extends Activity {
     private String psJobToken = null;
     private boolean psJobCompleted = false;
     private volatile int previewLabelIndex = 0;
+    private final float[][] scopeCustomCrop = new float[4][];
     private final AtomicInteger previewSeq = new AtomicInteger(0);
     private final AtomicInteger textRenderSeq = new AtomicInteger(0);
     private volatile boolean sensorPollInFlight = false;
@@ -130,6 +131,7 @@ public class SharePrintActivity extends Activity {
     private LinearLayout scopeChipRow;
     private TextView previewMeta;
     private TextView pageCycleChip;
+    private TextView resetCropChip;
     private TextView rotateChip;
     private Spinner scopeSpinRef;
     private TextView copiesText;
@@ -193,6 +195,12 @@ public class SharePrintActivity extends Activity {
             optSplitMulti = savedInstanceState.getBoolean("opt_split_multi", optSplitMulti);
             boldFirstLine = savedInstanceState.getBoolean("bold_first_line", boldFirstLine);
             previewLabelIndex = Math.max(0, savedInstanceState.getInt("preview_label_idx", previewLabelIndex));
+            for (int s = 1; s <= 3; s++) {
+                float[] savedCrop = savedInstanceState.getFloatArray("custom_crop_" + s);
+                if (savedCrop != null && savedCrop.length == 4) {
+                    scopeCustomCrop[s] = savedCrop;
+                }
+            }
         }
         if (inputMode == MODE_TEXT && optHalftone == BrotherRaster.HALFTONE_AUTO) {
             optHalftone = BrotherRaster.HALFTONE_SHARP;
@@ -227,6 +235,11 @@ public class SharePrintActivity extends Activity {
         out.putBoolean("opt_split_multi", optSplitMulti);
         out.putBoolean("bold_first_line", boldFirstLine);
         out.putInt("preview_label_idx", previewLabelIndex);
+        for (int s = 1; s <= 3; s++) {
+            if (scopeCustomCrop[s] != null) {
+                out.putFloatArray("custom_crop_" + s, scopeCustomCrop[s]);
+            }
+        }
     }
 
     @Override
@@ -588,6 +601,22 @@ public class SharePrintActivity extends Activity {
         rotateChip.setPadding(UiHelper.dp(this, 10), UiHelper.dp(this, 4),
                 UiHelper.dp(this, 10), UiHelper.dp(this, 4));
 
+        resetCropChip = UiHelper.chipButton(this, "\u21BA " + getString(R.string.btn_reset_crop),
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        int slot = effectiveScopeSlot();
+                        scopeCustomCrop[slot] = null;
+                        updateResetCropChipVisibility();
+                        rebuildPreviewAsync();
+                    }
+                });
+        resetCropChip.setTextSize(12);
+        resetCropChip.setMinHeight(UiHelper.dp(this, 34));
+        resetCropChip.setPadding(UiHelper.dp(this, 10), UiHelper.dp(this, 4),
+                UiHelper.dp(this, 10), UiHelper.dp(this, 4));
+        resetCropChip.setVisibility(View.GONE);
+
         LinearLayout prevActions = new LinearLayout(this);
         prevActions.setOrientation(LinearLayout.HORIZONTAL);
         prevActions.setGravity(Gravity.CENTER_VERTICAL);
@@ -595,6 +624,10 @@ public class SharePrintActivity extends Activity {
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         pcLp.rightMargin = UiHelper.dp(this, 6);
         prevActions.addView(pageCycleChip, pcLp);
+        LinearLayout.LayoutParams rcLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        rcLp.rightMargin = UiHelper.dp(this, 6);
+        prevActions.addView(resetCropChip, rcLp);
         prevActions.addView(rotateChip);
 
         TextView prevTitle = UiHelper.sectionTitle(this, getString(R.string.preview_section));
@@ -627,6 +660,18 @@ public class SharePrintActivity extends Activity {
         prevCard.addView(scopeChipRow, scLp);
 
         previewView = new LabelPreviewView(this);
+        previewView.setOnCropChangeListener(new LabelPreviewView.OnCropChangeListener() {
+            @Override
+            public void onCropChanged(float[] newNormCrop) {
+                if (newNormCrop == null || newNormCrop.length < 4) return;
+                int slot = effectiveScopeSlot();
+                scopeCustomCrop[slot] = new float[]{
+                        newNormCrop[0], newNormCrop[1], newNormCrop[2], newNormCrop[3]
+                };
+                updateResetCropChipVisibility();
+                rebuildPreviewAsync();
+            }
+        });
         prevCard.addView(previewView, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
@@ -1597,12 +1642,27 @@ public class SharePrintActivity extends Activity {
         scopeChipRow.addView(chip, lp);
     }
 
+    private int effectiveScopeSlot() {
+        int s = optPrintScope;
+        if (s == BrotherRaster.SCOPE_SMART_AUTO && lastScopeInfo != null) {
+            s = resolveRecommendedScope(lastScopeInfo);
+        }
+        if (s < BrotherRaster.SCOPE_LABELS_ONLY || s > BrotherRaster.SCOPE_FULL_PAGE) {
+            s = BrotherRaster.SCOPE_FULL_PAGE;
+        }
+        return s;
+    }
+
+    private void updateResetCropChipVisibility() {
+        if (resetCropChip == null) return;
+        boolean hasCustom = inputMode != MODE_TEXT && scopeCustomCrop[effectiveScopeSlot()] != null;
+        resetCropChip.setVisibility(hasCustom ? View.VISIBLE : View.GONE);
+    }
+
     private void refreshScopeChipHighlights() {
         if (scopeChipRow == null) return;
-        int effScope = optPrintScope;
-        if (effScope == BrotherRaster.SCOPE_SMART_AUTO && lastScopeInfo != null) {
-            effScope = resolveRecommendedScope(lastScopeInfo);
-        }
+        int effScope = effectiveScopeSlot();
+        updateResetCropChipVisibility();
         for (int i = 0; i < scopeChipRow.getChildCount(); i++) {
             View child = scopeChipRow.getChildAt(i);
             if (child instanceof TextView && child.getTag() instanceof Integer) {
@@ -1665,6 +1725,9 @@ public class SharePrintActivity extends Activity {
         final boolean doCrop = (inputMode != MODE_TEXT) && optAutoCrop;
         final boolean doSplit = (inputMode != MODE_TEXT) && optSplitMulti;
         final int halftone = optHalftone;
+        final int effScopeSlot = effectiveScopeSlot();
+        final float[] activeCustomCrop = (inputMode != MODE_TEXT && scopeCustomCrop[effScopeSlot] != null)
+                ? scopeCustomCrop[effScopeSlot].clone() : null;
 
         new Thread(new Runnable() {
             @Override
@@ -1687,12 +1750,21 @@ public class SharePrintActivity extends Activity {
                             for (int pi = 0; pi < maxPrevPages; pi++) {
                                 PdfRenderer.Page pg = renderer.openPage(pi);
                                 try {
-                                    list.addAll(Rasterizer.renderPageMulti(
-                                            pg, geom.devicePx, geom.printablePx, geom.rightMargin,
-                                            effTargetRows, geom.fixedRows, dieCut, th, optAutoLength,
-                                            doCrop, doSplit, halftone, optRotation, rollMm, twoColor,
-                                            dieCut ? optFitMode : BrotherRaster.FIT_BOTH,
-                                            cropMarginPx, tuning, optCropMode, optPrintScope));
+                                    if (activeCustomCrop != null) {
+                                        list.add(Rasterizer.renderPageCustomCrop(
+                                                pg, activeCustomCrop, geom.devicePx, geom.printablePx,
+                                                geom.rightMargin, effTargetRows, geom.fixedRows, dieCut,
+                                                th, optAutoLength, halftone, optRotation, rollMm, twoColor,
+                                                dieCut ? optFitMode : BrotherRaster.FIT_BOTH,
+                                                tuning, effScopeSlot));
+                                    } else {
+                                        list.addAll(Rasterizer.renderPageMulti(
+                                                pg, geom.devicePx, geom.printablePx, geom.rightMargin,
+                                                effTargetRows, geom.fixedRows, dieCut, th, optAutoLength,
+                                                doCrop, doSplit, halftone, optRotation, rollMm, twoColor,
+                                                dieCut ? optFitMode : BrotherRaster.FIT_BOTH,
+                                                cropMarginPx, tuning, optCropMode, optPrintScope));
+                                    }
                                 } finally {
                                     pg.close();
                                 }
@@ -1701,6 +1773,14 @@ public class SharePrintActivity extends Activity {
                             if (renderer != null) renderer.close();
                             else pfd.close();
                         }
+                    } else if (activeCustomCrop != null) {
+                        list = new ArrayList<>(1);
+                        list.add(Rasterizer.renderBitmapCustomCrop(
+                                src, activeCustomCrop, geom.devicePx, geom.printablePx, geom.rightMargin,
+                                effTargetRows, geom.fixedRows, dieCut, th, optAutoLength,
+                                halftone, optRotation, rollMm, twoColor,
+                                dieCut ? optFitMode : BrotherRaster.FIT_BOTH,
+                                tuning, effScopeSlot));
                     } else {
                         list = Rasterizer.renderBitmapMulti(
                                 src, geom.devicePx, geom.printablePx, geom.rightMargin,
@@ -1753,6 +1833,10 @@ public class SharePrintActivity extends Activity {
                             currentPreviewBmp = bmp;
                             previewView.setLabel(bmp, paperWMm, paperLMm, printWMm, printHMm,
                                     dieCut, roundDc, hAxis, vAxis);
+                            boolean handlesOn = (inputMode != MODE_TEXT && src != null && !src.isRecycled());
+                            previewView.setCropHandleState(handlesOn, handlesOn ? src : null,
+                                    pr.normCrop, pr.rotDeg, pr.drawnFracW, pr.drawnFracH);
+                            updateResetCropChipVisibility();
                             if (mediaTransitionHold) {
                                 mediaHoldReleaseAtMs = Math.max(mediaHoldReleaseAtMs,
                                         SystemClock.uptimeMillis() + 1100L);
@@ -1887,6 +1971,11 @@ public class SharePrintActivity extends Activity {
                                 geom.printablePx, dieCut ? geom.fixedRows : targetRows,
                                 dieCut, optAutoLength);
                     }
+                    int printSlot = (effPrintScope >= BrotherRaster.SCOPE_LABELS_ONLY
+                            && effPrintScope <= BrotherRaster.SCOPE_FULL_PAGE)
+                            ? effPrintScope : effectiveScopeSlot();
+                    float[] printCustomCrop = (inputMode != MODE_TEXT && scopeCustomCrop[printSlot] != null)
+                            ? scopeCustomCrop[printSlot].clone() : null;
 
                     if (inputMode == MODE_PDF && tempPdf != null) {
                         ParcelFileDescriptor pfd = ParcelFileDescriptor.open(
@@ -1897,11 +1986,19 @@ public class SharePrintActivity extends Activity {
                             for (int i = 0; i < renderer.getPageCount(); i++) {
                                 PdfRenderer.Page pg = renderer.openPage(i);
                                 try {
-                                    rendered.addAll(Rasterizer.renderPageMulti(
-                                            pg, geom.devicePx, geom.printablePx, geom.rightMargin, targetRows,
-                                            geom.fixedRows, dieCut, th, optAutoLength, doCrop, doSplit,
-                                            halftone, optRotation, rollMm, twoColor, fitMode,
-                                            cropMarginPx, tuning, optCropMode, effPrintScope));
+                                    if (printCustomCrop != null) {
+                                        rendered.add(Rasterizer.renderPageCustomCrop(
+                                                pg, printCustomCrop, geom.devicePx, geom.printablePx,
+                                                geom.rightMargin, targetRows, geom.fixedRows, dieCut,
+                                                th, optAutoLength, halftone, optRotation, rollMm, twoColor,
+                                                fitMode, tuning, printSlot));
+                                    } else {
+                                        rendered.addAll(Rasterizer.renderPageMulti(
+                                                pg, geom.devicePx, geom.printablePx, geom.rightMargin, targetRows,
+                                                geom.fixedRows, dieCut, th, optAutoLength, doCrop, doSplit,
+                                                halftone, optRotation, rollMm, twoColor, fitMode,
+                                                cropMarginPx, tuning, optCropMode, effPrintScope));
+                                    }
                                 } finally {
                                     pg.close();
                                 }
@@ -1921,15 +2018,29 @@ public class SharePrintActivity extends Activity {
                             Bitmap bmp = decodeBitmapExifAware(f.getAbsolutePath());
                             if (bmp == null) continue;
                             try {
-                                rendered.addAll(Rasterizer.renderBitmapMulti(
-                                        bmp, geom.devicePx, geom.printablePx, geom.rightMargin, targetRows,
-                                        geom.fixedRows, dieCut, th, optAutoLength, doCrop, doSplit,
-                                        halftone, optRotation, rollMm, twoColor, fitMode,
-                                        cropMarginPx, tuning, optCropMode, imgScope));
+                                if (printCustomCrop != null) {
+                                    rendered.add(Rasterizer.renderBitmapCustomCrop(
+                                            bmp, printCustomCrop, geom.devicePx, geom.printablePx,
+                                            geom.rightMargin, targetRows, geom.fixedRows, dieCut,
+                                            th, optAutoLength, halftone, optRotation, rollMm, twoColor,
+                                            fitMode, tuning, printSlot));
+                                } else {
+                                    rendered.addAll(Rasterizer.renderBitmapMulti(
+                                            bmp, geom.devicePx, geom.printablePx, geom.rightMargin, targetRows,
+                                            geom.fixedRows, dieCut, th, optAutoLength, doCrop, doSplit,
+                                            halftone, optRotation, rollMm, twoColor, fitMode,
+                                            cropMarginPx, tuning, optCropMode, imgScope));
+                                }
                             } finally {
                                 bmp.recycle();
                             }
                         }
+                    } else if (printCustomCrop != null) {
+                        rendered.add(Rasterizer.renderBitmapCustomCrop(
+                                sourceBitmap, printCustomCrop, geom.devicePx, geom.printablePx,
+                                geom.rightMargin, targetRows, geom.fixedRows, dieCut,
+                                th, optAutoLength, halftone, optRotation, rollMm, twoColor,
+                                fitMode, tuning, printSlot));
                     } else {
                         rendered.addAll(Rasterizer.renderBitmapMulti(
                                 sourceBitmap, geom.devicePx, geom.printablePx, geom.rightMargin, targetRows,

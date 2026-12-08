@@ -803,6 +803,22 @@ public final class UiHelper {
         }
     }
 
+    /**
+     * Opens Android App Permissions screen (where top-right ⋮ → "All permissions" lives on
+     * GrapheneOS / Android 13–17), falling back cleanly to App Info if restricted by system.
+     */
+    public static void openAppPermissionsSettings(Activity act) {
+        if (act == null) return;
+        try {
+            Intent i = new Intent("android.intent.action.MANAGE_APP_PERMISSIONS");
+            i.putExtra("android.intent.extra.PACKAGE_NAME", act.getPackageName());
+            act.startActivity(i);
+            return;
+        } catch (Throwable ignored) {
+        }
+        openAppInfoSettings(act);
+    }
+
     /** Opens Android App Info for QL-Printer (needed on Android 13+ for ⋮ -> Allow restricted settings). */
     public static void openAppInfoSettings(Activity act) {
         if (act == null) return;
@@ -884,11 +900,21 @@ public final class UiHelper {
         openAppInfoSettings(act);
     }
 
-    /** Dynamically counts how many of the 3 core setup items (Print Service, Overlay, Notifications) are enabled. */
+    /** Returns short version name (e.g. "3.3.6") without build suffix, or "". */
+    public static String appVersionShort(Context c) {
+        try {
+            android.content.pm.PackageInfo pi = c.getPackageManager()
+                    .getPackageInfo(c.getPackageName(), 0);
+            return pi.versionName != null ? pi.versionName : "";
+        } catch (Throwable ignored) {
+            return "";
+        }
+    }
+
+    /** Dynamically counts how many of the 2 optional app permissions (Overlay, Notifications) are granted. */
     public static int countGrantedSetupItems(Context c) {
         if (c == null) return 0;
         int n = 0;
-        if (QlPrintService.isServiceEnabled(c)) n++;
         if (QlPrintService.canOverlayPopup(c)) n++;
         if (QlPrintService.canPostNotifications(c)) n++;
         return n;
