@@ -1134,4 +1134,93 @@ public final class UiHelper {
             pill.setTextColor(color(c, R.color.status_info_fg));
         }
     }
+
+    /**
+     * Enables Android 15+ (targetSdkVersion 35) edge-to-edge display with idempotent WindowInsets
+     * padding for system bars, display cutouts, and optional IME (soft keyboard).
+     */
+    public static void applyEdgeToEdge(final Activity act, final View contentRoot,
+                                       final boolean includeIme) {
+        if (act == null || contentRoot == null) return;
+        configureEdgeToEdgeWindow(act);
+        if (contentRoot instanceof ScrollView) {
+            ((ScrollView) contentRoot).setClipToPadding(false);
+        }
+        final int baseL = contentRoot.getPaddingLeft();
+        final int baseT = contentRoot.getPaddingTop();
+        final int baseR = contentRoot.getPaddingRight();
+        final int baseB = contentRoot.getPaddingBottom();
+        contentRoot.setOnApplyWindowInsetsListener(new View.OnApplyWindowInsetsListener() {
+            @Override
+            public android.view.WindowInsets onApplyWindowInsets(
+                    View v, android.view.WindowInsets insets) {
+                if (Build.VERSION.SDK_INT >= 30) {
+                    int mask = android.view.WindowInsets.Type.systemBars()
+                            | android.view.WindowInsets.Type.displayCutout()
+                            | (includeIme ? android.view.WindowInsets.Type.ime() : 0);
+                    android.graphics.Insets ins = insets.getInsets(mask);
+                    v.setPadding(baseL + ins.left, baseT + ins.top,
+                            baseR + ins.right, baseB + ins.bottom);
+                    return android.view.WindowInsets.CONSUMED;
+                }
+                return applyLegacyWindowInsets(v, insets, baseL, baseT, baseR, baseB);
+            }
+        });
+        contentRoot.requestApplyInsets();
+    }
+
+    private static boolean isNightMode(Context c) {
+        int uiMode = c.getResources().getConfiguration().uiMode
+                & android.content.res.Configuration.UI_MODE_NIGHT_MASK;
+        return uiMode == android.content.res.Configuration.UI_MODE_NIGHT_YES;
+    }
+
+    @SuppressWarnings("deprecation")
+    private static void configureEdgeToEdgeWindow(Activity act) {
+        android.view.Window win = act.getWindow();
+        if (win == null) return;
+        boolean lightBars = !isNightMode(act);
+        if (Build.VERSION.SDK_INT >= 30) {
+            win.setDecorFitsSystemWindows(false);
+            if (Build.VERSION.SDK_INT >= 29) {
+                win.setNavigationBarContrastEnforced(false);
+            }
+            win.setStatusBarColor(android.graphics.Color.TRANSPARENT);
+            win.setNavigationBarColor(android.graphics.Color.TRANSPARENT);
+            android.view.WindowInsetsController ctrl = win.getInsetsController();
+            if (ctrl != null) {
+                int lightMask = android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                        | android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+                ctrl.setSystemBarsAppearance(lightBars ? lightMask : 0, lightMask);
+            }
+        } else if (Build.VERSION.SDK_INT >= 21) {
+            win.setStatusBarColor(android.graphics.Color.TRANSPARENT);
+            win.setNavigationBarColor(android.graphics.Color.TRANSPARENT);
+            if (Build.VERSION.SDK_INT >= 29) {
+                win.setNavigationBarContrastEnforced(false);
+            }
+            int flags = View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                    | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                    | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION;
+            if (lightBars && Build.VERSION.SDK_INT >= 23) {
+                flags |= View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+            }
+            if (lightBars && Build.VERSION.SDK_INT >= 26) {
+                flags |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+            }
+            win.getDecorView().setSystemUiVisibility(flags);
+        }
+    }
+
+    @SuppressWarnings("deprecation")
+    private static android.view.WindowInsets applyLegacyWindowInsets(
+            View v, android.view.WindowInsets insets,
+            int baseL, int baseT, int baseR, int baseB) {
+        v.setPadding(
+                baseL + insets.getSystemWindowInsetLeft(),
+                baseT + insets.getSystemWindowInsetTop(),
+                baseR + insets.getSystemWindowInsetRight(),
+                baseB + insets.getSystemWindowInsetBottom());
+        return insets.consumeSystemWindowInsets();
+    }
 }

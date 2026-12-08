@@ -116,7 +116,9 @@ public class PrintOptionsActivity extends Activity {
             }
         }
 
-        setContentView(buildUi(pInfo, halftoneMode, cropMode, printScope, cutMode, rotMode, fitMode));
+        View rootView = buildUi(pInfo, halftoneMode, cropMode, printScope, cutMode, rotMode, fitMode);
+        setContentView(rootView);
+        UiHelper.applyEdgeToEdge(this, rootView, false);
     }
 
     @Override

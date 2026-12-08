@@ -8,8 +8,8 @@ BT="${BT:?Set environment variable BT to Android build-tools directory (aapt2, d
 AJ="${AJ:?Set environment variable AJ to android.jar}"
 
 # Version (override via environment variables if needed):
-VERSION_CODE="${VERSION_CODE:-56}"
-VERSION_NAME="${VERSION_NAME:-3.6.0}"
+VERSION_CODE="${VERSION_CODE:-57}"
+VERSION_NAME="${VERSION_NAME:-3.7.0}"
 ARCHIVE_DIR="releases"
 
 cd "$(dirname "$0")"
@@ -23,7 +23,7 @@ echo "[2/6] Linking resources (APK skeleton + R.java) ..."
 "$BT/aapt2" link -o build/base.apk -I "$AJ" \
     --manifest AndroidManifest.xml \
     --java build/gen \
-    --min-sdk-version 21 --target-sdk-version 34 \
+    --min-sdk-version 21 --target-sdk-version 35 \
     --version-code "$VERSION_CODE" --version-name "$VERSION_NAME" \
     build/res.zip
 

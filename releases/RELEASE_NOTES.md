@@ -5,6 +5,12 @@ Archived APKs are stored under `releases/QL-Printer_v<Version>_code<Build>.apk`.
 
 ---
 
+## v3.7.0 (Build 57) — 2026-12-07
+- **Android 15+ (`targetSdkVersion 35`) Edge-to-Edge `WindowInsets` (`UiHelper` / All 4 Activities):**
+  - Added `UiHelper.applyEdgeToEdge(act, contentRoot, includeIme)` with transparent system bars, `WindowInsetsController` Day/Night bar legibility, `ScrollView.setClipToPadding(false)`, and idempotent `WindowInsets.Type.systemBars() | displayCutout() | ime()` padding across API 21–35+
+  - Wired edge-to-edge inset handling into `SettingsActivity`, `SharePrintActivity` (with IME insets for Quick Text / QR), `AddPrinterActivity` (with IME insets), and `PrintOptionsActivity`
+  - Upgraded `--target-sdk-version` to `35` in `build.sh` and `.github/workflows/code-quality.yml`
+
 ## v3.6.0 (Build 56) — 2026-12-07
 - **Wi-Fi + Classic Bluetooth with Single-Printer Deduplication & Live Verified Transport (`QlBluetooth` / `QlTransport` / `QlProtocol` / `PrinterStore` / `LanDiscovery`):**
   - Added Classic Bluetooth RFCOMM SPP (`00001101-0000-1000-8000-00805F9B34FB`) discovery, 32-byte `ESC i S` live status querying, and raw ESC/P printing for `QL-820NWB` / `QL-1110NWB` printers (with API 31+ `BLUETOOTH_CONNECT` permission guarding)

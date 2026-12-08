@@ -9,7 +9,7 @@
 ## 1. Architectural Principles
 
 1. **Strict Pure-Java Core Boundary:** All Brother ESC/P raster encoding, 2-color Black+Red packing, adaptive halftoning, perspective/mesh dewarping, neural inference, mDNS DNS-SD packet parsing, and multi-protocol status fusion live in pure Java 8 (`BrotherRaster`, `QlLabelNet`, `QlMdns`) with **zero `android.*` and zero `java.awt.*` imports** (enforced in CI). This allows the entire imaging, neural, and protocol core to execute and be unit-tested directly on a standard desktop JVM in milliseconds.
-2. **Zero External Dependencies & Zero Native `.so`:** Everything ships in a single `~3.0 MB` universal APK (`minSdkVersion 21`, `targetSdkVersion 34`)—~260 KB of DEX/resources plus the `2.73 MiB` embedded `QLN8` neural model (`res/raw/ql_label_net.bin`).
+2. **Zero External Dependencies & Zero Native `.so`:** Everything ships in a single `~3.0 MB` universal APK (`minSdkVersion 21`, `targetSdkVersion 35`)—~260 KB of DEX/resources plus the `2.73 MiB` embedded `QLN8` neural model (`res/raw/ql_label_net.bin`).
 3. **Offline LAN-Only Privacy:** No cloud relays, no analytics, no accounts, and no external API keys. Print jobs, camera photos, and shipping labels never leave the local network.
 4. **Protocol Byte Parity:** The Brother QL ESC/P raster encoder is verified byte-for-byte against [`brother_ql`](https://github.com/pklaus/brother_ql) across continuous rolls, die-cut labels, and cut modes.
 5. **Bounded Streaming Memory:** Full-page integral filters (`normalizeShadowSauvola` and `computePhotoGlyphPins`) use `O(W)` circular row ring buffers (`< 3 MB` and `< 64 KB` respectively) instead of full-frame `long[]` tables, and shared photos are decoded with two-pass `inSampleSize` downsampling (`<= 3600 px`).

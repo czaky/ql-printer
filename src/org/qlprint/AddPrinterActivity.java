@@ -28,7 +28,9 @@ public class AddPrinterActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         CrashLog.install(this);
-        setContentView(buildUi());
+        View rootView = buildUi();
+        setContentView(rootView);
+        UiHelper.applyEdgeToEdge(this, rootView, true);
         runMdnsScan();
     }
 

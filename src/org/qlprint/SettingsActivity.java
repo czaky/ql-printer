@@ -148,7 +148,9 @@ public class SettingsActivity extends Activity {
         } else if (getIntent() != null && getIntent().hasExtra("printer_id")) {
             selectedPrinterId = getIntent().getStringExtra("printer_id");
         }
-        setContentView(buildUi());
+        View rootView = buildUi();
+        setContentView(rootView);
+        UiHelper.applyEdgeToEdge(this, rootView, false);
         if (advancedExpanded && advancedContent != null && advToggleChip != null) {
             advancedContent.setVisibility(View.VISIBLE);
             advToggleChip.setText("\u25B4");

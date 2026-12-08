@@ -235,7 +235,9 @@ public class SharePrintActivity extends Activity {
         if (inputMode == MODE_TEXT && optHalftone == BrotherRaster.HALFTONE_AUTO) {
             optHalftone = BrotherRaster.HALFTONE_SHARP;
         }
-        setContentView(buildUi());
+        View rootView = buildUi();
+        setContentView(rootView);
+        UiHelper.applyEdgeToEdge(this, rootView, true);
 
         if (printers.isEmpty()) {
             autoDiscoverPrintersAsync();

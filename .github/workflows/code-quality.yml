@@ -67,7 +67,7 @@ jobs:
           "$BT/aapt2" compile --dir res -o build/lint_res.zip
           "$BT/aapt2" link -o build/lint_base.apk -I "$AJ" \
             --manifest AndroidManifest.xml --java build/lint_gen \
-            --min-sdk-version 21 --target-sdk-version 34 build/lint_res.zip
+            --min-sdk-version 21 --target-sdk-version 35 build/lint_res.zip
           javac -encoding UTF-8 -source 8 -target 8 \
             -Xlint:all,-deprecation,-options -Werror \
             -bootclasspath "$AJ" -classpath "$AJ" \
