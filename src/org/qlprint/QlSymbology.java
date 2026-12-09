@@ -164,7 +164,151 @@ public final class QlSymbology {
             }
         }
 
-        // Cue B: Concentric multi-ring bullseye / ellipse scanner (e.g. UPS MaxiCode)
+        // Cue B1: ISO/IEC 16023 3-ring white-center bullseye scanner (real UPS MaxiCode:
+        // 11 alternating runs D0 L1 D2 L3 D4 [L5 white center] D6 L7 D8 L9 D10).
+        // Runs BEFORE the generic 5-run Cue B so surrounding MaxiCode hexagonal dots never hijack it.
+        float[] mcRatios = new float[32];
+        int mcCnt = 0;
+        int[] r11 = new int[11];
+        int[] v11 = new int[11];
+        for (int y = 8; y < h - 8 && mcCnt < mcRatios.length; y += 2) {
+            int row = y * w;
+            int x = 0;
+            while (x < w && lum[row + x] >= thr) x++;
+            while (x < w && mcCnt < mcRatios.length) {
+                int start = x;
+                boolean ok = true;
+                int fw = 0;
+                int minHDark = Integer.MAX_VALUE, maxHDark = 0;
+                int minHGap = Integer.MAX_VALUE, maxHGap = 0;
+                for (int s = 0; s < 11; s++) {
+                    boolean wantDark = (s % 2 == 0);
+                    int s0 = x;
+                    while (x < w && ((lum[row + x] < thr) == wantDark)) x++;
+                    int len = x - s0;
+                    if (len <= 0) { ok = false; break; }
+                    r11[s] = len;
+                    fw += len;
+                    if (wantDark) {
+                        if (len < minHDark) minHDark = len;
+                        if (len > maxHDark) maxHDark = len;
+                    } else if (s != 5) {
+                        if (len < minHGap) minHGap = len;
+                        if (len > maxHGap) maxHGap = len;
+                    }
+                }
+                if (ok) {
+                    boolean hSym = (fw >= 18 && fw <= maxSym
+                            && r11[5] >= 2 && r11[5] <= (fw * 3) / 10
+                            && maxHDark <= minHDark * 2 + 2 && maxHGap <= minHGap * 2 + 2
+                            && maxHDark <= minHGap * 3 + 2 && maxHGap <= minHDark * 3 + 2
+                            && maxHDark <= fw / 4 && maxHGap <= fw / 4);
+                    for (int m = 0; m < 5 && hSym; m++) {
+                        if (Math.abs(r11[m] - r11[10 - m]) > Math.max(2, (r11[m] + r11[10 - m]) / 2)) {
+                            hSym = false;
+                        }
+                    }
+                    if (hSym) {
+                        int cx = start + r11[0] + r11[1] + r11[2] + r11[3] + r11[4] + r11[5] / 2;
+                        if (cx >= 0 && cx < w && lum[y * w + cx] >= thr) {
+                            int yT = y;
+                            while (yT > 0 && lum[(yT - 1) * w + cx] >= thr) yT--;
+                            int yB = y;
+                            while (yB + 1 < h && lum[(yB + 1) * w + cx] >= thr) yB++;
+                            v11[5] = yB - yT + 1;
+                            int cy = (yT + yB) / 2;
+                            boolean vOk = (v11[5] >= 2 && Math.abs(cy - y) <= Math.max(2, v11[5] / 2));
+                            int py = yT - 1;
+                            for (int s = 4; s >= 0 && vOk; s--) {
+                                boolean wantDark = (s % 2 == 0);
+                                int p0 = py;
+                                while (py >= 0 && ((lum[py * w + cx] < thr) == wantDark)) py--;
+                                v11[s] = p0 - py;
+                                if (v11[s] <= 0) vOk = false;
+                            }
+                            py = yB + 1;
+                            for (int s = 6; s <= 10 && vOk; s++) {
+                                boolean wantDark = (s % 2 == 0);
+                                int p0 = py;
+                                while (py < h && ((lum[py * w + cx] < thr) == wantDark)) py++;
+                                v11[s] = py - p0;
+                                if (v11[s] <= 0) vOk = false;
+                            }
+                            if (vOk) {
+                                int fh = 0;
+                                int minVDark = Integer.MAX_VALUE, maxVDark = 0;
+                                int minVGap = Integer.MAX_VALUE, maxVGap = 0;
+                                for (int s = 0; s < 11; s++) {
+                                    int len = v11[s];
+                                    fh += len;
+                                    if (s % 2 == 0) {
+                                        if (len < minVDark) minVDark = len;
+                                        if (len > maxVDark) maxVDark = len;
+                                    } else if (s != 5) {
+                                        if (len < minVGap) minVGap = len;
+                                        if (len > maxVGap) maxVGap = len;
+                                    }
+                                }
+                                boolean vSym = (fh >= 18 && fh <= maxSym
+                                        && v11[5] <= (fh * 3) / 10
+                                        && maxVDark <= minVDark * 2 + 2 && maxVGap <= minVGap * 2 + 2
+                                        && maxVDark <= minVGap * 3 + 2 && maxVGap <= minVDark * 3 + 2
+                                        && maxVDark <= fh / 4 && maxVGap <= fh / 4);
+                                for (int m = 0; m < 5 && vSym; m++) {
+                                    if (Math.abs(v11[m] - v11[10 - m]) > Math.max(2, (v11[m] + v11[10 - m]) / 2)) {
+                                        vSym = false;
+                                    }
+                                }
+                                if (vSym) {
+                                    float ratio = fw / (float) fh;
+                                    if (ratio >= 0.42f && ratio <= 2.35f) {
+                                        final float c45 = 0.7071f;
+                                        int accH = 0;
+                                        int accV = 0;
+                                        int ringsOk = 0;
+                                        for (int k = 0; k < 5; k++) {
+                                            boolean wd = (k % 2 == 0);
+                                            float radX = fw * 0.5f - (accH + r11[k] * 0.5f);
+                                            float radY = fh * 0.5f - (accV + v11[k] * 0.5f);
+                                            accH += r11[k];
+                                            accV += v11[k];
+                                            int hit = 0;
+                                            for (int sgnX = -1; sgnX <= 1; sgnX += 2) {
+                                                for (int sgnY = -1; sgnY <= 1; sgnY += 2) {
+                                                    int px = Math.round(cx + sgnX * radX * c45);
+                                                    int py2 = Math.round(cy + sgnY * radY * c45);
+                                                    if (hasPixelIn3x3(lum, w, h, px, py2, thr, wd)) hit++;
+                                                }
+                                            }
+                                            if (hit >= 3) ringsOk++;
+                                        }
+                                        if (ringsOk == 5) {
+                                            mcRatios[mcCnt++] = ratio;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    x = start + r11[0] + r11[1];
+                } else {
+                    while (x < w && lum[row + x] >= thr) x++;
+                }
+            }
+        }
+        if (mcCnt >= 2) {
+            java.util.Arrays.sort(mcRatios, 0, mcCnt);
+            float med = mcRatios[mcCnt / 2];
+            int inliers = 0;
+            for (int i = 0; i < mcCnt; i++) {
+                if (Math.abs(mcRatios[i] - med) <= Math.max(0.10f, med * 0.10f)) inliers++;
+            }
+            if (inliers >= 2) {
+                return Math.abs(med - 1.0f) >= 0.08f ? med : 1.0f;
+            }
+        }
+
+        // Cue B2: Generic concentric 5-run black-center bullseye / ellipse scanner
         float[] ringRatios = new float[32];
         int ringCnt = 0;
         for (int y = 8; y < h - 8 && ringCnt < ringRatios.length; y += 3) {
@@ -214,29 +358,32 @@ public final class QlSymbology {
                                 && Math.abs(v1 - v3) <= Math.max(3, (v1 + v3) / 3)) {
                             float ratio = fw / (float) fh;
                             if (ratio >= 0.42f && ratio <= 2.35f) {
-                                // Diagonal ellipse check: outer ring at 45 deg hits dark & inner gap hits light
+                                // 8-point octant ellipse check (30 deg & 60 deg in all 4 quadrants)
                                 float rx = (fw - runs[0]) * 0.5f;
                                 float ry = (fh - v0) * 0.5f;
                                 float irx = (runs[2] + runs[1]) * 0.5f;
                                 float iry = (v2 + v1) * 0.5f;
                                 int diagRingDark = 0;
                                 int diagGapLight = 0;
-                                final float c45 = 0.7071f;
+                                final float c30 = 0.8660f;
+                                final float s30 = 0.5000f;
                                 for (int sgnX = -1; sgnX <= 1; sgnX += 2) {
                                     for (int sgnY = -1; sgnY <= 1; sgnY += 2) {
-                                        int ox = Math.round(cx + sgnX * rx * c45);
-                                        int oy = Math.round(cy + sgnY * ry * c45);
-                                        int ix = Math.round(cx + sgnX * irx * c45);
-                                        int iy = Math.round(cy + sgnY * iry * c45);
-                                        if (ox >= 0 && ox < w && oy >= 0 && oy < h && lum[oy * w + ox] < thr) {
-                                            diagRingDark++;
-                                        }
-                                        if (ix >= 0 && ix < w && iy >= 0 && iy < h && lum[iy * w + ix] >= thr) {
-                                            diagGapLight++;
-                                        }
+                                        int ox1 = Math.round(cx + sgnX * rx * c30);
+                                        int oy1 = Math.round(cy + sgnY * ry * s30);
+                                        int ox2 = Math.round(cx + sgnX * rx * s30);
+                                        int oy2 = Math.round(cy + sgnY * ry * c30);
+                                        int ix1 = Math.round(cx + sgnX * irx * c30);
+                                        int iy1 = Math.round(cy + sgnY * iry * s30);
+                                        int ix2 = Math.round(cx + sgnX * irx * s30);
+                                        int iy2 = Math.round(cy + sgnY * iry * c30);
+                                        if (ox1 >= 0 && ox1 < w && oy1 >= 0 && oy1 < h && lum[oy1 * w + ox1] < thr) diagRingDark++;
+                                        if (ox2 >= 0 && ox2 < w && oy2 >= 0 && oy2 < h && lum[oy2 * w + ox2] < thr) diagRingDark++;
+                                        if (ix1 >= 0 && ix1 < w && iy1 >= 0 && iy1 < h && lum[iy1 * w + ix1] >= thr) diagGapLight++;
+                                        if (ix2 >= 0 && ix2 < w && iy2 >= 0 && iy2 < h && lum[iy2 * w + ix2] >= thr) diagGapLight++;
                                     }
                                 }
-                                if (diagRingDark >= 3 && diagGapLight >= 3) {
+                                if (diagRingDark >= 7 && diagGapLight >= 7) {
                                     ringRatios[ringCnt++] = ratio;
                                 }
                             }
@@ -254,123 +401,6 @@ public final class QlSymbology {
             int inliers = 0;
             for (int i = 0; i < ringCnt; i++) {
                 if (Math.abs(ringRatios[i] - med) <= Math.max(0.10f, med * 0.10f)) inliers++;
-            }
-            if (inliers >= 2) {
-                return Math.abs(med - 1.0f) >= 0.08f ? med : 1.0f;
-            }
-        }
-
-        // Cue B2: ISO/IEC 16023 3-ring white-center bullseye scanner (real UPS MaxiCode:
-        // 11 alternating runs D0 L1 D2 L3 D4 [L5 white center] D6 L7 D8 L9 D10).
-        float[] mcRatios = new float[32];
-        int mcCnt = 0;
-        int[] r11 = new int[11];
-        int[] v11 = new int[11];
-        for (int y = 8; y < h - 8 && mcCnt < mcRatios.length; y += 2) {
-            int row = y * w;
-            int x = 0;
-            while (x < w && lum[row + x] >= thr) x++;
-            while (x < w && mcCnt < mcRatios.length) {
-                int start = x;
-                boolean ok = true;
-                int fw = 0;
-                int maxHRun = 0;
-                for (int s = 0; s < 11; s++) {
-                    boolean wantDark = (s % 2 == 0);
-                    int s0 = x;
-                    while (x < w && ((lum[row + x] < thr) == wantDark)) x++;
-                    int len = x - s0;
-                    if (len <= 0) { ok = false; break; }
-                    r11[s] = len;
-                    fw += len;
-                    if (len > maxHRun) maxHRun = len;
-                }
-                if (ok) {
-                    boolean hSym = (fw >= 18 && fw <= maxSym && r11[5] >= 2 && maxHRun <= fw / 3);
-                    for (int m = 0; m < 5 && hSym; m++) {
-                        if (Math.abs(r11[m] - r11[10 - m]) > Math.max(2, (r11[m] + r11[10 - m]) / 2)) {
-                            hSym = false;
-                        }
-                    }
-                    if (hSym) {
-                        int cx = start + r11[0] + r11[1] + r11[2] + r11[3] + r11[4] + r11[5] / 2;
-                        if (cx >= 0 && cx < w && lum[y * w + cx] >= thr) {
-                            int yT = y;
-                            while (yT > 0 && lum[(yT - 1) * w + cx] >= thr) yT--;
-                            int yB = y;
-                            while (yB + 1 < h && lum[(yB + 1) * w + cx] >= thr) yB++;
-                            v11[5] = yB - yT + 1;
-                            int cy = (yT + yB) / 2;
-                            boolean vOk = (v11[5] >= 2 && Math.abs(cy - y) <= Math.max(3, v11[5]));
-                            int py = yT - 1;
-                            for (int s = 4; s >= 0 && vOk; s--) {
-                                boolean wantDark = (s % 2 == 0);
-                                int p0 = py;
-                                while (py >= 0 && ((lum[py * w + cx] < thr) == wantDark)) py--;
-                                v11[s] = p0 - py;
-                                if (v11[s] <= 0) vOk = false;
-                            }
-                            py = yB + 1;
-                            for (int s = 6; s <= 10 && vOk; s++) {
-                                boolean wantDark = (s % 2 == 0);
-                                int p0 = py;
-                                while (py < h && ((lum[py * w + cx] < thr) == wantDark)) py++;
-                                v11[s] = py - p0;
-                                if (v11[s] <= 0) vOk = false;
-                            }
-                            if (vOk) {
-                                int fh = 0;
-                                int maxVRun = 0;
-                                for (int s = 0; s < 11; s++) {
-                                    fh += v11[s];
-                                    if (v11[s] > maxVRun) maxVRun = v11[s];
-                                }
-                                boolean vSym = (fh >= 18 && fh <= maxSym && maxVRun <= fh / 3);
-                                for (int m = 0; m < 5 && vSym; m++) {
-                                    if (Math.abs(v11[m] - v11[10 - m]) > Math.max(2, (v11[m] + v11[10 - m]) / 2)) {
-                                        vSym = false;
-                                    }
-                                }
-                                if (vSym) {
-                                    float ratio = fw / (float) fh;
-                                    if (ratio >= 0.42f && ratio <= 2.35f) {
-                                        float rx = (fw - r11[0]) * 0.5f;
-                                        float ry = (fh - v11[0]) * 0.5f;
-                                        float gx = (fw - 2 * r11[0] - r11[1]) * 0.5f;
-                                        float gy = (fh - 2 * v11[0] - v11[1]) * 0.5f;
-                                        int diagDark = 0;
-                                        int diagLight = 0;
-                                        final float c45 = 0.7071f;
-                                        for (int sgnX = -1; sgnX <= 1; sgnX += 2) {
-                                            for (int sgnY = -1; sgnY <= 1; sgnY += 2) {
-                                                int ox = Math.round(cx + sgnX * rx * c45);
-                                                int oy = Math.round(cy + sgnY * ry * c45);
-                                                int ix = Math.round(cx + sgnX * gx * c45);
-                                                int iy = Math.round(cy + sgnY * gy * c45);
-                                                if (hasPixelIn3x3(lum, w, h, ox, oy, thr, true)) diagDark++;
-                                                if (hasPixelIn3x3(lum, w, h, ix, iy, thr, false)) diagLight++;
-                                            }
-                                        }
-                                        if (diagDark >= 3 && diagLight >= 3) {
-                                            mcRatios[mcCnt++] = ratio;
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    x = start + r11[0] + r11[1];
-                } else {
-                    while (x < w && lum[row + x] >= thr) x++;
-                }
-            }
-        }
-        if (mcCnt >= 2) {
-            java.util.Arrays.sort(mcRatios, 0, mcCnt);
-            float med = mcRatios[mcCnt / 2];
-            int inliers = 0;
-            for (int i = 0; i < mcCnt; i++) {
-                if (Math.abs(mcRatios[i] - med) <= Math.max(0.10f, med * 0.10f)) inliers++;
             }
             if (inliers >= 2) {
                 return Math.abs(med - 1.0f) >= 0.08f ? med : 1.0f;

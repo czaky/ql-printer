@@ -5,6 +5,12 @@ Archived APKs are stored under `releases/QL-Printer_v<Version>_code<Build>.apk`.
 
 ---
 
+## v3.8.2 (Build 71) — 2026-12-09
+- **Fix Squeezed QR / MaxiCode Scope Aspect Recovery & Rotation (`QlSymbology` / `QlLayout`):**
+  - Prioritized the ISO/IEC 16023 11-run 3-ring white-center MaxiCode bullseye detector ahead of the generic 5-run black-center fallback, with separate dark-ring and white-gap uniformity checks and 5-band 45° ring verification (and hardened the 5-run fallback to an 8-point octant check), preventing surrounding MaxiCode hexagonal dots on full-resolution tight QR crops from hijacking the aspect estimate
+  - Updated `QlLayout.detectDistortedLabelTransform` to compute rotation from the un-distorted dimensions (`w × h·rawGeomFix`) on minimal-text / zero-text symbology crops, so tight MaxiCode crops on sideways squeezed labels rotate `90°` and recover full circular proportions (`~1.9×`) while wide-squeezed square QRs stay upright (`0°`)
+  - Verified on both real Amazon UPS screenshots in both `QR code` and `Label` scopes across `62 mm` continuous roll and `103×164 mm` die-cut media, and added regression tests in `TestRotate`
+
 ## v3.8.1 (Build 70) — 2026-12-09
 - **Fix Sideways + Squeezed Amazon UPS Label Screenshot Recovery (`QlSymbology` / `QlLayout`):**
   - Added an ISO/IEC 16023 3-ring white-center MaxiCode bullseye/ellipse scanner (`11` symmetric alternating runs + 45° diagonal ring verification) to `QlSymbology.estimateGeometricAspectFix` so real UPS MaxiCode bullseyes recover exact aspect ratio (`~1.74×`) and `90°` auto-rotation

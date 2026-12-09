@@ -714,6 +714,70 @@ public class TestRotate {
                 rCondDc.rotDeg, rCondDc.autoStretch, rCondDc.aspectFix) + ")",
                 rCond62.rotDeg == 90 && rCond62.autoStretch && rCondDc.rotDeg == 90 && rCondDc.autoStretch);
 
+        // v3.8.2 regression 1: Tight QR/MaxiCode crop (413x557, zero text) with 1.8x vertically squeezed
+        // 3-ring white-center bullseye surrounded by dense hexagonal dots must NOT be hijacked by 5-run Cue B
+        // and must rotate 90 deg based on un-distorted landscape dims (413x294) with aspectFix ~ 1.8
+        BufferedImage mcTight = new BufferedImage(413, 557, BufferedImage.TYPE_INT_RGB);
+        Graphics2D gmt = mcTight.createGraphics();
+        gmt.setColor(Color.WHITE);
+        gmt.fillRect(0, 0, 413, 557);
+        gmt.setColor(Color.BLACK);
+        // Dense staggered dot matrix surrounding the bullseye (matching real MaxiCode module density)
+        for (int row = 0; row < 36; row++) {
+            int dy = 60 + row * 12;
+            int xOff = (row % 2 == 0) ? 0 : 4;
+            for (int col = 0; col < 24; col++) {
+                int dx = 85 + col * 8 + xOff;
+                if (((row * 7 + col * 13) % 3) != 0) {
+                    gmt.fillOval(dx - 3, dy - 6, 7, 12);
+                }
+            }
+        }
+        // Clear bullseye center zone and draw exact 1.8x vertically squeezed 3-ring white-center bullseye
+        gmt.setColor(Color.WHITE);
+        gmt.fillOval(180 - 34, 278 - 62, 68, 124);
+        gmt.setColor(Color.BLACK);
+        gmt.fillOval(180 - 29, 278 - 55, 58, 110);
+        gmt.setColor(Color.WHITE);
+        gmt.fillOval(180 - 24, 278 - 46, 48, 92);
+        gmt.setColor(Color.BLACK);
+        gmt.fillOval(180 - 19, 278 - 36, 38, 72);
+        gmt.setColor(Color.WHITE);
+        gmt.fillOval(180 - 14, 278 - 27, 28, 54);
+        gmt.setColor(Color.BLACK);
+        gmt.fillOval(180 - 9, 278 - 17, 18, 34);
+        gmt.setColor(Color.WHITE);
+        gmt.fillOval(180 - 4, 278 - 8, 8, 16);
+        gmt.dispose();
+        int[] mcTightLum = toLum(mcTight);
+        float mcTightRaw = BrotherRaster.estimateGeometricAspectFix(mcTightLum, 413, 557);
+        check("v3.8.2 tight MaxiCode+hex-dot crop rawGeom ~ 0.53 (not hijacked by 5-run Cue B: "
+                + String.format(java.util.Locale.US, "%.3f", mcTightRaw) + ")",
+                mcTightRaw >= 0.48f && mcTightRaw <= 0.62f);
+        BrotherRaster.AutoLayoutTransform rMcTight62 = BrotherRaster.detectDistortedLabelTransform(
+                mcTightLum, 413, 557, 696, 1044, false, -1f, -1f, 1.0f);
+        BrotherRaster.AutoLayoutTransform rMcTightDc = BrotherRaster.detectDistortedLabelTransform(
+                mcTightLum, 413, 557, 1164, 1800, true, -1f, -1f, 1.0f);
+        check("v3.8.2 tight squeezed MaxiCode crop rotates 90 & un-squeezes on 62mm & die-cut ("
+                + String.format(java.util.Locale.US, "62mm:rot=%d/str=%s/fix=%.2f dc:rot=%d/str=%s/fix=%.2f",
+                rMcTight62.rotDeg, rMcTight62.autoStretch, rMcTight62.aspectFix,
+                rMcTightDc.rotDeg, rMcTightDc.autoStretch, rMcTightDc.aspectFix) + ")",
+                rMcTight62.rotDeg == 90 && rMcTight62.autoStretch
+                        && rMcTight62.aspectFix >= 1.60f && rMcTight62.aspectFix <= 2.10f
+                        && rMcTightDc.rotDeg == 90 && rMcTightDc.autoStretch
+                        && rMcTightDc.aspectFix >= 1.60f && rMcTightDc.aspectFix <= 2.10f);
+
+        // v3.8.2 regression 2: Wide-squeezed zero-text square QR (700x400 -> un-distorted 1:1 square)
+        BrotherRaster.AutoLayoutTransform rQrWide = BrotherRaster.detectDistortedLabelTransform(
+                toLum(qrWide), 700, 400, 696, 1044, false, -1f, -1f, 1.0f);
+        float qrRestoredAsp = (rQrWide.rotDeg == 90 || rQrWide.rotDeg == 270)
+                ? (400f / (700f * rQrWide.aspectFix))
+                : (700f / (400f * rQrWide.aspectFix));
+        check("v3.8.2 wide-squeezed zero-text QR recovers 1:1 square aspect ("
+                + String.format(java.util.Locale.US, "rot=%d/str=%s/fix=%.2f/asp=%.2f",
+                rQrWide.rotDeg, rQrWide.autoStretch, rQrWide.aspectFix, qrRestoredAsp) + ")",
+                rQrWide.autoStretch && qrRestoredAsp >= 0.90f && qrRestoredAsp <= 1.10f);
+
         System.out.println(fails == 0 ? "TestRotate: ALL PASSED" : fails + " FAILURES");
         if (fails > 0) System.exit(1);
     }

@@ -1,0 +1,1 @@
+Fixed squeezed aspect ratio and orientation in QR code view for distorted sideways UPS MaxiCode labels: prioritized and tightened the 3-ring MaxiCode bullseye detector against surrounding hexagonal dots, and computed rotation from un-distorted symbology dimensions on tight zero-text crops.

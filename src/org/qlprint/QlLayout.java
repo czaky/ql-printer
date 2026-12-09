@@ -205,7 +205,10 @@ public final class QlLayout {
                 || (neuralRot90Prob >= 0.75f && nearSquare && targetRows > printablePx * 1.15f));
 
         if (textWinCount < 3) {
-            int rot = allowNeuralRot90 ? 90 : stdRot;
+            int geomRot = hasGeomDistort
+                    ? (shouldRotateToFill(w, h * rawGeomFix, printablePx, targetRows) ? 90 : 0)
+                    : stdRot;
+            int rot = allowNeuralRot90 ? 90 : geomRot;
             if (neuralRot180Prob >= 0.68f) rot = (rot + 180) % 360;
             float geomFix = (rot == 90 || rot == 270) ? (1.0f / rawGeomFix) : rawGeomFix;
             if (hasGeomDistort && geomFix >= 0.42f && geomFix <= 2.35f) {
@@ -221,7 +224,10 @@ public final class QlLayout {
         boolean textHorizontal = !textVertical && ((sumVarRows >= sumVarCols * 1.45)
                 || (normRows >= normCols * 1.45 && sumVarRows > sumVarCols * 1.12));
         if (!textVertical && !textHorizontal) {
-            int rot = allowNeuralRot90 ? 90 : stdRot;
+            int geomRot = hasGeomDistort
+                    ? (shouldRotateToFill(w, h * rawGeomFix, printablePx, targetRows) ? 90 : 0)
+                    : stdRot;
+            int rot = allowNeuralRot90 ? 90 : geomRot;
             if (neuralRot180Prob >= 0.68f) rot = (rot + 180) % 360;
             float geomFix = (rot == 90 || rot == 270) ? (1.0f / rawGeomFix) : rawGeomFix;
             if (hasGeomDistort && geomFix >= 0.42f && geomFix <= 2.35f) {
