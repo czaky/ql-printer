@@ -9,10 +9,12 @@
 [![QLNet: Pure-Java INT8](https://img.shields.io/badge/QLNet-Pure--Java%20INT8-blue)](docs/QLNET.md)
 [![i18n: 5 languages](https://img.shields.io/badge/i18n-EN%20%7C%20DE%20%7C%20ES%20%7C%20PL%20%7C%20RU-informational)](res/xml/locales_config.xml)
 [![Android 5.0+](https://img.shields.io/badge/Android-5.0%2B-3DDC84?logo=android&logoColor=white)](AndroidManifest.xml)
-[![Release v3.7.10](https://img.shields.io/badge/release-v3.7.10-blue)](releases/)
+[![GitHub Release](https://img.shields.io/github/v/release/czaky/ql-printer?label=release)](https://github.com/czaky/ql-printer/releases/latest)
+[![Get it on Obtainium](https://img.shields.io/badge/Obtainium-add%20to%20app-8A2BE2)](https://apps.obtainium.imranr.dev/redirect.html?r=obtainium://add/https://github.com/czaky/ql-printer)
+[![F-Droid: submission prepared](https://img.shields.io/badge/F--Droid-submission%20prepared-lightgrey)](docs/FDROID.md)
 [![License: GPL v3](https://img.shields.io/badge/license-GPLv3-blue.svg)](LICENSE)
 
-[Releases / APKs](releases/) · [Architecture](docs/ARCHITECTURE.md) · [QLNet Neural Engine](docs/QLNET.md) · [Changelog](releases/RELEASE_NOTES.md) · [Contributing](CONTRIBUTING.md)
+[Releases](https://github.com/czaky/ql-printer/releases/latest) · [Architecture](docs/ARCHITECTURE.md) · [QLNet Neural Engine](docs/QLNET.md) · [Changelog](releases/RELEASE_NOTES.md) · [Contributing](CONTRIBUTING.md)
 
 ---
 
@@ -68,7 +70,7 @@ Rendered directly by `org.qlprint.QlLabelNet` and `BrotherRaster` on synthetic d
 ## Install
 
 1. Get the latest APK from [GitHub Releases](https://github.com/czaky/ql-printer/releases/latest) (SHA-256 checksum attached), **or** track it with [Obtainium](https://github.com/ImranR98/Obtainium) for automatic updates:
-   - [**Add QL-Printer to Obtainium**](obtainium://add/https://github.com/czaky/ql-printer) (one tap, if Obtainium is installed), or in Obtainium choose **Add App** and paste `https://github.com/czaky/ql-printer`.
+   - [**Add QL-Printer to Obtainium**](https://apps.obtainium.imranr.dev/redirect.html?r=obtainium://add/https://github.com/czaky/ql-printer) (one tap, if Obtainium is installed), or in Obtainium choose **Add App** and paste `https://github.com/czaky/ql-printer`.
    - Releases are signed with a fixed key, so updates install over any earlier sideloaded build.
 2. Install on your Android device (**Android 5.0+**).
 3. Open **QL-Printer** — it automatically scans your Wi-Fi for Brother QL printers (or tap **Auto-Scan** / **+ By IP**) and lets you run a **Test Print**.
