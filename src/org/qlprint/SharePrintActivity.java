@@ -6,6 +6,7 @@ import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.database.Cursor;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
@@ -16,15 +17,18 @@ import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.pdf.PdfRenderer;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.ParcelFileDescriptor;
 import android.os.SystemClock;
+import android.provider.OpenableColumns;
 import android.text.Editable;
 import android.text.InputType;
 import android.text.TextUtils;
 import android.text.TextWatcher;
+import android.util.DisplayMetrics;
 import android.util.Patterns;
 import android.view.Gravity;
 import android.view.View;
@@ -85,6 +89,9 @@ public class SharePrintActivity extends Activity {
     private volatile File tempPdf;
     private final List<Uri> imageUris = new ArrayList<>();
     private final List<File> cachedImages = new ArrayList<>();
+    private final List<BrotherRaster.SourceHints> cachedImageHints = new ArrayList<>();
+    private volatile BrotherRaster.SourceHints sourceHints = BrotherRaster.SourceHints.UNKNOWN;
+    private String incomingReferrerPkg = null;
     private volatile Bitmap sourceBitmap;
     private volatile int pageCount = 0;
 
@@ -444,11 +451,16 @@ public class SharePrintActivity extends Activity {
     }
 
     private void classifyIntent() {
-        if (psJobToken != null) return;
+        if (psJobToken != null) {
+            sourceHints = BrotherRaster.SourceHints.PDF;
+            return;
+        }
+        captureIncomingReferrer();
         Intent i = getIntent();
         if (i == null || i.getBooleanExtra("quick_text_mode", false)
                 || i.getBooleanExtra("clipboard_qr_mode", false)) {
             inputMode = MODE_TEXT;
+            sourceHints = BrotherRaster.SourceHints.TEXT;
             initialText = "";
             if (i != null && i.getBooleanExtra("clipboard_qr_mode", false)) {
                 textGenMode = Rasterizer.GEN_QR_ONLY;
@@ -463,6 +475,7 @@ public class SharePrintActivity extends Activity {
             CharSequence cs = i.getCharSequenceExtra("android.intent.extra.PROCESS_TEXT");
             initialText = cs != null ? cs.toString().trim() : "";
             inputMode = MODE_TEXT;
+            sourceHints = BrotherRaster.SourceHints.TEXT;
             if (QlBarcodeGen.looksLikeQrPayload(initialText)) {
                 textGenMode = Rasterizer.GEN_QR_ONLY;
             }
@@ -485,6 +498,9 @@ public class SharePrintActivity extends Activity {
             initialText = combined;
             sharedUrl = extractFirstUrl(combined);
             inputMode = (sharedUrl != null) ? MODE_WEB : MODE_TEXT;
+            sourceHints = (inputMode == MODE_WEB)
+                    ? BrotherRaster.SourceHints.WEBPAGE
+                    : BrotherRaster.SourceHints.TEXT;
             return;
         }
 
@@ -510,13 +526,111 @@ public class SharePrintActivity extends Activity {
             boolean isPdf = resolved.contains("pdf") || uri.toString().toLowerCase(Locale.US).endsWith(".pdf");
             if (isPdf) {
                 inputMode = MODE_PDF;
+                sourceHints = new BrotherRaster.SourceHints(
+                        BrotherRaster.SourceHints.ORIGIN_PDF, false, false,
+                        incomingReferrerPkg, "application/pdf", queryDisplayName(uri));
             } else {
                 imageUris.add(uri);
                 inputMode = MODE_IMAGE;
             }
         } else {
             inputMode = MODE_TEXT;
+            sourceHints = BrotherRaster.SourceHints.TEXT;
         }
+    }
+
+    private void captureIncomingReferrer() {
+        try {
+            if (Build.VERSION.SDK_INT >= 22) {
+                Uri ref = getReferrer();
+                if (ref != null && "android-app".equals(ref.getScheme())) {
+                    incomingReferrerPkg = ref.getHost();
+                    return;
+                }
+            }
+            Intent i = getIntent();
+            if (i != null) {
+                String refName = i.getStringExtra(Intent.EXTRA_REFERRER_NAME);
+                if (refName != null && refName.startsWith("android-app://")) {
+                    incomingReferrerPkg = Uri.parse(refName).getHost();
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private String queryDisplayName(Uri uri) {
+        if (uri == null) return null;
+        Cursor c = null;
+        try {
+            c = getContentResolver().query(uri, new String[]{OpenableColumns.DISPLAY_NAME}, null, null, null);
+            if (c != null && c.moveToFirst()) {
+                String n = c.getString(0);
+                if (n != null && !n.trim().isEmpty()) return n.trim();
+            }
+        } catch (Throwable ignored) {
+        } finally {
+            if (c != null) c.close();
+        }
+        return uri.getLastPathSegment();
+    }
+
+    private BrotherRaster.SourceHints buildImageSourceHints(Uri uri, File cachedFile) {
+        String displayName = queryDisplayName(uri);
+        String mime = null;
+        try {
+            if (uri != null) mime = getContentResolver().getType(uri);
+        } catch (Throwable ignored) {
+        }
+        boolean hasCameraExif = false;
+        int rawW = 0;
+        int rawH = 0;
+        if (cachedFile != null && cachedFile.exists()) {
+            try {
+                BitmapFactory.Options b = new BitmapFactory.Options();
+                b.inJustDecodeBounds = true;
+                BitmapFactory.decodeFile(cachedFile.getAbsolutePath(), b);
+                rawW = b.outWidth;
+                rawH = b.outHeight;
+            } catch (Throwable ignored) {
+            }
+            try {
+                ExifInterface exif = new ExifInterface(cachedFile.getAbsolutePath());
+                hasCameraExif = !TextUtils.isEmpty(exif.getAttribute(ExifInterface.TAG_MAKE))
+                        || !TextUtils.isEmpty(exif.getAttribute(ExifInterface.TAG_MODEL))
+                        || !TextUtils.isEmpty(exif.getAttribute(ExifInterface.TAG_FOCAL_LENGTH))
+                        || !TextUtils.isEmpty(exif.getAttribute(ExifInterface.TAG_EXPOSURE_TIME))
+                        || !TextUtils.isEmpty(exif.getAttribute("FNumber"))
+                        || !TextUtils.isEmpty(exif.getAttribute("ISOSpeedRatings"));
+            } catch (Throwable ignored) {
+            }
+        }
+        boolean matchesScreen = false;
+        if (rawW > 0 && rawH > 0) {
+            try {
+                int scrW;
+                int scrH;
+                if (Build.VERSION.SDK_INT >= 30) {
+                    scrW = getWindowManager().getCurrentWindowMetrics().getBounds().width();
+                    scrH = getWindowManager().getCurrentWindowMetrics().getBounds().height();
+                } else {
+                    DisplayMetrics dm = getResources().getDisplayMetrics();
+                    scrW = dm.widthPixels;
+                    scrH = dm.heightPixels;
+                }
+                int imgShort = Math.min(rawW, rawH);
+                int imgLong = Math.max(rawW, rawH);
+                int scrShort = Math.min(scrW, scrH);
+                int scrLong = Math.max(scrW, scrH);
+                matchesScreen = (scrShort > 0 && scrLong > 0)
+                        && Math.abs(imgShort - scrShort) <= 4
+                        && imgLong >= (scrLong * 85) / 100
+                        && imgLong <= (scrLong * 115) / 100;
+            } catch (Throwable ignored) {
+            }
+        }
+        return BrotherRaster.SourceHints.classifyImage(
+                hasCameraExif, matchesScreen, incomingReferrerPkg, mime, displayName);
     }
 
     private static String extractFirstUrl(String text) {
@@ -1544,13 +1658,17 @@ public class SharePrintActivity extends Activity {
                         Bitmap firstBmp = null;
                         long stamp = System.currentTimeMillis();
                         for (int idx = 0; idx < pendingUris.size(); idx++) {
-                            File copy = copyUriToCache(pendingUris.get(idx),
+                            Uri u = pendingUris.get(idx);
+                            File copy = copyUriToCache(u,
                                     "share_img_" + stamp + "_" + idx + ".img");
                             if (copy != null) {
+                                BrotherRaster.SourceHints imgHints = buildImageSourceHints(u, copy);
                                 synchronized (cachedImages) {
                                     cachedImages.add(copy);
+                                    cachedImageHints.add(imgHints);
                                 }
                                 if (firstBmp == null) {
+                                    sourceHints = imgHints;
                                     firstBmp = decodeBitmapExifAware(copy.getAbsolutePath());
                                 }
                             }
@@ -1824,7 +1942,8 @@ public class SharePrintActivity extends Activity {
     private void autoDetectDitherFor(final Bitmap bmp) {
         if (bmp == null) return;
         int cropMarginPx = Rasterizer.cropMarginMmToPx(PrinterStore.readCropMarginMm(prefs));
-        final Rasterizer.ScopeInspection scopeInfo = Rasterizer.inspectScopes(bmp, cropMarginPx, optCropMode);
+        final Rasterizer.ScopeInspection scopeInfo = Rasterizer.inspectScopes(
+                bmp, cropMarginPx, optCropMode, sourceHints);
         lastScopeInfo = scopeInfo;
         final int recScope = resolveRecommendedScope(scopeInfo);
         if (autoScopeEnabled && !userPickedScope) {
@@ -2152,9 +2271,12 @@ public class SharePrintActivity extends Activity {
         final File tempPdf = this.tempPdf;
         final int previewIdxSnapshot = previewLabelIndex;
         final List<File> cachedImages;
+        final List<BrotherRaster.SourceHints> cachedImageHints;
         synchronized (this.cachedImages) {
             cachedImages = new ArrayList<>(this.cachedImages);
+            cachedImageHints = new ArrayList<>(this.cachedImageHints);
         }
+        final BrotherRaster.SourceHints sourceHints = this.sourceHints;
 
         new Thread(new Runnable() {
             @Override
@@ -2188,14 +2310,14 @@ public class SharePrintActivity extends Activity {
                                                 geom.rightMargin, effTargetRows, geom.fixedRows, dieCut,
                                                 th, optAutoLength, halftone, optRotation, rollMm, twoColor,
                                                 dieCut ? optFitMode : BrotherRaster.FIT_BOTH,
-                                                tuning, effScopeSlot, lockedRot));
+                                                tuning, effScopeSlot, lockedRot, sourceHints));
                                     } else {
                                         list.addAll(Rasterizer.renderPageMulti(
                                                 pg, geom.devicePx, geom.printablePx, geom.rightMargin,
                                                 effTargetRows, geom.fixedRows, dieCut, th, optAutoLength,
                                                 doCrop, doSplit, halftone, optRotation, rollMm, twoColor,
                                                 dieCut ? optFitMode : BrotherRaster.FIT_BOTH,
-                                                cropMarginPx, tuning, optCropMode, optPrintScope));
+                                                cropMarginPx, tuning, optCropMode, optPrintScope, sourceHints));
                                     }
                                 } finally {
                                     pg.close();
@@ -2212,6 +2334,8 @@ public class SharePrintActivity extends Activity {
                         for (int fi = 0; fi < files.size(); fi++) {
                             Bitmap ib = decodeBitmapExifAware(files.get(fi).getAbsolutePath());
                             if (ib == null) continue;
+                            BrotherRaster.SourceHints fiHints = (fi < cachedImageHints.size())
+                                    ? cachedImageHints.get(fi) : sourceHints;
                             boolean keepAsGuide = false;
                             try {
                                 float[] iCrop = itemCropsSnapshot.get(cropKey(effScopeSlot, list.size()));
@@ -2224,14 +2348,14 @@ public class SharePrintActivity extends Activity {
                                             effTargetRows, geom.fixedRows, dieCut, th, optAutoLength,
                                             halftone, optRotation, rollMm, twoColor,
                                             dieCut ? optFitMode : BrotherRaster.FIT_BOTH,
-                                            tuning, effScopeSlot, lockedRot));
+                                            tuning, effScopeSlot, lockedRot, fiHints));
                                 } else {
                                     list.addAll(Rasterizer.renderBitmapMulti(
                                             ib, geom.devicePx, geom.printablePx, geom.rightMargin,
                                             effTargetRows, geom.fixedRows, dieCut, th, optAutoLength,
                                             doCrop, doSplit, halftone, optRotation, rollMm, twoColor,
                                             dieCut ? optFitMode : BrotherRaster.FIT_BOTH,
-                                            cropMarginPx, tuning, optCropMode, optPrintScope));
+                                            cropMarginPx, tuning, optCropMode, optPrintScope, fiHints));
                                 }
                                 if (targetIdx >= beforeSz && targetIdx < list.size()) {
                                     activeGuideSrc = ib;
@@ -2253,14 +2377,14 @@ public class SharePrintActivity extends Activity {
                                 effTargetRows, geom.fixedRows, dieCut, th, optAutoLength,
                                 halftone, optRotation, rollMm, twoColor,
                                 dieCut ? optFitMode : BrotherRaster.FIT_BOTH,
-                                tuning, effScopeSlot, lockedRot));
+                                tuning, effScopeSlot, lockedRot, sourceHints));
                     } else {
                         list = Rasterizer.renderBitmapMulti(
                                 src, geom.devicePx, geom.printablePx, geom.rightMargin,
                                 effTargetRows, geom.fixedRows, dieCut, th, optAutoLength,
                                 doCrop, doSplit, halftone, optRotation, rollMm, twoColor,
                                 dieCut ? optFitMode : BrotherRaster.FIT_BOTH,
-                                cropMarginPx, tuning, optCropMode, optPrintScope);
+                                cropMarginPx, tuning, optCropMode, optPrintScope, sourceHints);
                     }
                     final Bitmap fGuideSrc = activeGuideSrc;
                     if (list.isEmpty() || seq != previewSeq.get()) return;
@@ -2417,9 +2541,12 @@ public class SharePrintActivity extends Activity {
         final HashMap<String, Integer> itemLockedRot = new HashMap<>(this.itemLockedRot);
         final HashSet<Integer> uncheckedItems = new HashSet<>(this.uncheckedItems);
         final List<File> cachedImages;
+        final List<BrotherRaster.SourceHints> cachedImageHints;
         synchronized (this.cachedImages) {
             cachedImages = new ArrayList<>(this.cachedImages);
+            cachedImageHints = new ArrayList<>(this.cachedImageHints);
         }
+        final BrotherRaster.SourceHints sourceHints = this.sourceHints;
 
         new Thread(new Runnable() {
             @Override
@@ -2495,13 +2622,13 @@ public class SharePrintActivity extends Activity {
                                                 pg, pCrop, geom.devicePx, geom.printablePx,
                                                 geom.rightMargin, targetRows, geom.fixedRows, dieCut,
                                                 th, optAutoLength, halftone, optRotation, rollMm, twoColor,
-                                                fitMode, tuning, printSlot, lockedRot));
+                                                fitMode, tuning, printSlot, lockedRot, sourceHints));
                                     } else {
                                         rendered.addAll(Rasterizer.renderPageMulti(
                                                 pg, geom.devicePx, geom.printablePx, geom.rightMargin, targetRows,
                                                 geom.fixedRows, dieCut, th, optAutoLength, doCrop, doSplit,
                                                 halftone, optRotation, rollMm, twoColor, fitMode,
-                                                cropMarginPx, tuning, optCropMode, effPrintScope));
+                                                cropMarginPx, tuning, optCropMode, effPrintScope, sourceHints));
                                     }
                                 } finally {
                                     pg.close();
@@ -2515,7 +2642,10 @@ public class SharePrintActivity extends Activity {
                         List<File> files = cachedImages;
                         int imgScope = (files.size() > 1 && autoScopeEnabled && !userPickedScope)
                                 ? BrotherRaster.SCOPE_SMART_AUTO : effPrintScope;
-                        for (File f : files) {
+                        for (int fi = 0; fi < files.size(); fi++) {
+                            File f = files.get(fi);
+                            BrotherRaster.SourceHints fiHints = (fi < cachedImageHints.size())
+                                    ? cachedImageHints.get(fi) : sourceHints;
                             Bitmap bmp = decodeBitmapExifAware(f.getAbsolutePath());
                             if (bmp == null) continue;
                             try {
@@ -2528,13 +2658,13 @@ public class SharePrintActivity extends Activity {
                                             bmp, iCrop, geom.devicePx, geom.printablePx,
                                             geom.rightMargin, targetRows, geom.fixedRows, dieCut,
                                             th, optAutoLength, halftone, optRotation, rollMm, twoColor,
-                                            fitMode, tuning, printSlot, lockedRot));
+                                            fitMode, tuning, printSlot, lockedRot, fiHints));
                                 } else {
                                     rendered.addAll(Rasterizer.renderBitmapMulti(
                                             bmp, geom.devicePx, geom.printablePx, geom.rightMargin, targetRows,
                                             geom.fixedRows, dieCut, th, optAutoLength, doCrop, doSplit,
                                             halftone, optRotation, rollMm, twoColor, fitMode,
-                                            cropMarginPx, tuning, optCropMode, imgScope));
+                                            cropMarginPx, tuning, optCropMode, imgScope, fiHints));
                                 }
                             } finally {
                                 bmp.recycle();
@@ -2547,13 +2677,13 @@ public class SharePrintActivity extends Activity {
                                 sourceBitmap, printCustomCrop, geom.devicePx, geom.printablePx,
                                 geom.rightMargin, targetRows, geom.fixedRows, dieCut,
                                 th, optAutoLength, halftone, optRotation, rollMm, twoColor,
-                                fitMode, tuning, printSlot, lockedRot));
+                                fitMode, tuning, printSlot, lockedRot, sourceHints));
                     } else {
                         rendered.addAll(Rasterizer.renderBitmapMulti(
                                 sourceBitmap, geom.devicePx, geom.printablePx, geom.rightMargin, targetRows,
                                 geom.fixedRows, dieCut, th, optAutoLength, doCrop, doSplit,
                                 halftone, optRotation, rollMm, twoColor, fitMode,
-                                cropMarginPx, tuning, optCropMode, effPrintScope));
+                                cropMarginPx, tuning, optCropMode, effPrintScope, sourceHints));
                     }
 
                     if (!printUnchecked.isEmpty() && rendered.size() > 1) {

@@ -1649,6 +1649,12 @@ public final class QlLayout {
      */
     public static int[] refinePredictedLabelBox(int[] lum, int w, int h,
                                                 int px0, int py0, int px1, int py1) {
+        return refinePredictedLabelBox(lum, w, h, px0, py0, px1, py1, SourceHints.UNKNOWN);
+    }
+
+    public static int[] refinePredictedLabelBox(int[] lum, int w, int h,
+                                                int px0, int py0, int px1, int py1,
+                                                SourceHints hints) {
         if (lum == null || w < 64 || h < 64 || lum.length < w * h) {
             return new int[]{Math.max(0, px0), Math.max(0, py0),
                     Math.min(w - 1, px1), Math.min(h - 1, py1)};
@@ -1679,8 +1685,9 @@ public final class QlLayout {
         // 1a2. Digital phone/webpage screenshot card snapping: stay strictly inside white modal/viewport
         //      sheet (never bleeding into dimmed modal scrims or bottom nav bars), exclude floating
         //      OS edge overlays (e.g. Android volume slider), include full card width & center cleanly.
-        if (isAxisAlignedDigitalScreen(lum, w, h)) {
-            int[] cardSnap = refineDigitalCardCrop(lum, w, h, cx0, cy0, cx1, cy1);
+        if (isDigitalUiFrame(lum, w, h, hints)) {
+            boolean allowPhoneOsd = (hints == null || hints.mayHavePhoneOsd());
+            int[] cardSnap = refineDigitalCardCrop(lum, w, h, cx0, cy0, cx1, cy1, allowPhoneOsd);
             if (cardSnap != null) return cardSnap;
         }
 
@@ -1933,6 +1940,11 @@ public final class QlLayout {
      *   - Tier 3 (conf < 0.36): rejected (returns -1f).
      */
     public static float scoreNeuralCandidate(int[] lum, int w, int h, int[] refined, float rawConf) {
+        return scoreNeuralCandidate(lum, w, h, refined, rawConf, SourceHints.UNKNOWN);
+    }
+
+    public static float scoreNeuralCandidate(int[] lum, int w, int h, int[] refined, float rawConf,
+                                             SourceHints hints) {
         if (lum == null || refined == null || refined.length < 4 || rawConf < 0.36f) return -1f;
         int x0 = Math.max(0, Math.min(w - 2, refined[0]));
         int y0 = Math.max(0, Math.min(h - 2, refined[1]));
@@ -1972,13 +1984,35 @@ public final class QlLayout {
             int p02 = percentileFromHist(pHist, tot, 2);
             int p90 = percentileFromHist(pHist, tot, 90);
             if (p85 < 130 || (p90 - p02) < 55) return -1f;
-        } else if (isAxisAlignedDigitalScreen(lum, w, h) && !hasSym) {
+        } else if (isDigitalUiFrame(lum, w, h, hints) && !hasSym) {
             if (rawConf < 0.88f || detectFramedLabels(lum, w, h).isEmpty()) return -1f;
         }
         if (rawConf >= 0.68f) {
             return rawConf + (hasSym ? 0.18f : 0f);
         }
         return hasSym ? (rawConf + 0.20f) : -1f;
+    }
+
+    /**
+     * Container-level check: true when the outer frame is a digital UI screen (screenshot/webpage)
+     * rather than a physical camera photograph. Camera EXIF always returns false; confirmed
+     * screenshot/webpage hints return true; stripped/unknown sources fall back to pixels.
+     */
+    public static boolean isDigitalUiFrame(int[] lum, int w, int h, SourceHints hints) {
+        if (hints != null && hints.hasCameraExif) return false;
+        if (hints != null && hints.isDigitalContainer()) return true;
+        return isAxisAlignedDigitalScreen(lum, w, h);
+    }
+
+    /**
+     * Content-level check evaluated on the detected label crop itself: true only when the label
+     * content is flat, axis-aligned digital/vector graphics. Camera EXIF always returns false;
+     * screenshots of tilted/curled parcel photos return false on the label crop so 3D dewarp,
+     * deskew, and Sauvola still run, while flat modal QR cards and vector PDFs return true.
+     */
+    public static boolean isFlatAxisAlignedContent(int[] cropLum, int cw, int ch, SourceHints hints) {
+        if (hints != null && hints.hasCameraExif) return false;
+        return isAxisAlignedDigitalScreen(cropLum, cw, ch);
     }
 
     /**
@@ -2147,7 +2181,8 @@ public final class QlLayout {
      * (like the Android volume slider), preserves full card-width logos, and centers symmetrically.
      */
     private static int[] refineDigitalCardCrop(int[] lum, int w, int h,
-                                               int cx0, int cy0, int cx1, int cy1) {
+                                               int cx0, int cy0, int cx1, int cy1,
+                                               boolean allowPhoneOsd) {
         // Verify box interior sits on a bright white digital card (p75 >= 235)
         int[] hist = new int[256];
         long tot = 0;
@@ -2278,7 +2313,7 @@ public final class QlLayout {
         // Detect and exclude any floating OS edge overlay pill (Android volume slider)
         int cardLeft = 0;
         int cardRight = w - 1;
-        int[] edgePill = detectFloatingEdgeOverlayPill(lum, w, h, cardTop, cardBot);
+        int[] edgePill = allowPhoneOsd ? detectFloatingEdgeOverlayPill(lum, w, h, cardTop, cardBot) : null;
         boolean rightClampedByPill = false;
         boolean leftClampedByPill = false;
         if (edgePill != null) {
@@ -2582,13 +2617,32 @@ public final class QlLayout {
      * so Smart Auto preserves the Full Photo instead of cropping to an accidental background QR.
      */
     public static boolean shouldKeepFullPhotoInSmartAuto(int[] lum, int w, int h, int[] candidateLabel) {
-        return shouldKeepFullPhotoInSmartAuto(lum, w, h, candidateLabel, -1f);
+        return shouldKeepFullPhotoInSmartAuto(lum, w, h, candidateLabel, -1f, SourceHints.UNKNOWN);
     }
 
     public static boolean shouldKeepFullPhotoInSmartAuto(int[] lum, int w, int h,
                                                          int[] candidateLabel, float neuralConf) {
+        return shouldKeepFullPhotoInSmartAuto(lum, w, h, candidateLabel, neuralConf, SourceHints.UNKNOWN);
+    }
+
+    public static boolean shouldKeepFullPhotoInSmartAuto(int[] lum, int w, int h,
+                                                         int[] candidateLabel, float neuralConf,
+                                                         SourceHints hints) {
         if (lum == null || w < 64 || h < 64 || lum.length < w * h) return false;
-        if (!isPredominantlyPhoto(lum, w, h)) return false;
+        boolean fullPhoto = isPredominantlyPhoto(lum, w, h);
+        // Handle screenshots of normal photos (e.g. viewed inside dark/light gallery or chat bars):
+        // check the central 60% viewport when the outer frame is known to be a digital container.
+        if (!fullPhoto && hints != null && hints.isDigitalContainer() && h >= 160) {
+            int vy0 = h / 5;
+            int vy1 = (h * 4) / 5;
+            int vh = vy1 - vy0;
+            if (vh >= 64) {
+                int[] center = new int[w * vh];
+                System.arraycopy(lum, vy0 * w, center, 0, w * vh);
+                fullPhoto = isPredominantlyPhoto(center, w, vh);
+            }
+        }
+        if (!fullPhoto) return false;
         if (candidateLabel == null || candidateLabel.length < 4) return true;
         int x0 = Math.max(0, Math.min(w - 2, candidateLabel[0]));
         int y0 = Math.max(0, Math.min(h - 2, candidateLabel[1]));

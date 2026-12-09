@@ -22,12 +22,12 @@
 
 | Class | Responsibility |
 |---|---|
-| `BrotherRaster` | Public pure-Java facade & value types (`DieCutSpec`, `DetectedMedia`, `IssueInfo`, `TargetGeometry`, `AutoLayoutTransform`, `HalftoneTuning`) delegating to the 5 focused pure-Java modules below. |
+| `BrotherRaster` | Public pure-Java facade & value types (`DieCutSpec`, `DetectedMedia`, `IssueInfo`, `TargetGeometry`, `AutoLayoutTransform`, `HalftoneTuning`, `SourceHints`) delegating to the 5 focused pure-Java modules below. |
 | `QlProtocol` | 18-model hardware table, 16 DK die-cut specs, media geometry/scaling math, metric/imperial formatting, and Brother ESC/P + `DK-22251` 2-color raster framing (`encode`, `encodeDieCut`, `encodeTwoColor`). |
 | `QlTelemetry` | 32-byte Brother status packet decoder, ASN.1 SNMPv1 / IPP / HTTP EWS parsers, specificity-ranked telemetry fusion (`mergeDetectedMedia`), and 22-state hardware LED/issue classifier. |
 | `QlSymbology` | 1D barcode and 2D QR/PDF417/MaxiCode symbology detectors, quiet-zone healing, and geometric aspect-ratio estimation. |
 | `QlHalftone` | Ring-buffer Sauvola shadow recovery, halo-free morphological unsharp mask, `16×16` adaptive tile halftoning, `7×7` ring-buffer glyph pinning, serpentine Floyd-Steinberg & Atkinson dithering, and 2-color packing. |
-| `QlLayout` | Best-fill orientation, multi-label splitting, digital modal snapping, Smart Scope selection, per-scope normalized crop-handle math, and `3×3` homography / `9×9` curved mesh rectification. |
+| `QlLayout` | Best-fill orientation, multi-label splitting, `SourceHints`-guided container/content classification (`isDigitalUiFrame` vs `isFlatAxisAlignedContent`), Smart Scope selection, per-scope normalized crop-handle math, and `3×3` homography / `9×9` curved mesh rectification. |
 | `QlLabelNet` | Pure-Java flat-NHWC two-stage neural label & restoration engine (`QLN8`), native `byte[]` INT8 `1×1` pointwise weights with per-worker dynamic activation quantization for Android ART ARMv8.2 `SDOT` SIMD, and an idle-reclaiming `<= 4`-thread worker pool. See [QLNET.md](QLNET.md). |
 | `QlMdns` | Zero-dependency RFC 6762 / 6763 mDNS / DNS-SD query builder and compressed PTR/SRV/TXT/A response parser targeting `_ipp._tcp.local` and `_pdl-datastream._tcp.local` on UDP `:5353`, filtering out VPN and cellular interfaces. |
 
@@ -72,35 +72,44 @@ Android requires all `PrintJob`, `PrintDocument`, and `PrinterDiscoverySession` 
 
 ### B. 1-Tap Share-to-Print (`SharePrintActivity`)
 1. **Input Classification:** Inspects intent action, `ContentResolver.getType()`, and `MimeTypeMap` to route PDFs, single/multiple images, URLs (`Patterns.WEB_URL`), selected text (`PROCESS_TEXT`), or Quick Text.
-2. **EXIF & Bounds-Safe Decoding:** All shared images are cached locally and decoded via `decodeBitmapExifAware` (two-pass `inJustDecodeBounds` + power-of-2 `inSampleSize` capping max dimension to `<= 3600 px`, plus full EXIF rotation/flip/transpose/transverse handling).
+2. **EXIF, Provenance & Bounds-Safe Decoding:** All shared images are cached locally, inspected for zero-permission provenance (`SourceHints`: camera EXIF tags, share referrer package via `getReferrer()`, `OpenableColumns.DISPLAY_NAME`, MIME type, and display-size match), and decoded via `decodeBitmapExifAware` (two-pass `inJustDecodeBounds` + power-of-2 `inSampleSize` capping max dimension to `<= 3600 px`, plus full EXIF rotation/flip/transpose/transverse handling).
 3. **Hardened Webpage Capture:** Shared URLs render in an offscreen `WebView` with `setAllowFileAccess(false)` and `setAllowContentAccess(false)` (or switch to Title/URL text mode with one tap).
 4. **Race-Free Preview Updates:** `rebuildPreviewAsync()` stamps every render task with a monotonic `AtomicInteger previewSeq`. Stale background renders abort and recycle their bitmaps before touching the UI thread. `onDestroy()` guards temp-file cleanup and job cancellation with `isFinishing()` so configuration changes never drop an active job.
 
 ---
 
-## 4. Smart Scope & Extraction Pipeline
+## 4. Unified Smart Scope & Extraction Pipeline
 
-`Rasterizer.inspectScopes` and `detectMultiCrops` fuse neural detections (`QlLabelNet`) with deterministic geometric analysis (`BrotherRaster`):
+`Rasterizer.inspectScopes`, `detectCrop`, `detectMultiCrops`, and `renderBitmapWithCrop` run **one unified pipeline** for all inputs (PDFs, camera photos, screenshots, and webpages). Instead of splitting into separate screenshot vs. photo code paths, provenance metadata (`BrotherRaster.SourceHints`: camera EXIF, share referrer package, filename, MIME, screen-size match, or PDF/WebView origin) acts as an advisory prior alongside pixel checks—separating **outer container provenance** (`isDigitalUiFrame`) from **inner label content geometry** (`isFlatAxisAlignedContent`) so screenshots of normal photos stay whole and screenshots of tilted/curled parcel photos still receive full 3D rectification:
 
 ```
-Input (PDF / Photo / Screenshot)
-  ├── isAxisAlignedDigitalScreen == true (flat UI screenshot / webpage)
-  │     ├── Lock skew strictly to 0.0° (no 3D homography or mesh warp)
-  │     ├── Exclude floating Android edge volume-slider OSD pills
-  │     ├── Refine crop via multi-row scrim stop (refineDigitalCardCrop)
-  │     └── Extract modal QR/return cards; keep plain chats/docs as Full Page
-  │
-  └── Camera Photo or Scanned/Vector Document
-        ├── Run QlLabelNet (QLN8) first on camera photos
-        ├── Verify with scoreNeuralCandidate (adaptive indoor-paper ink floor,
-        │     1D barcode & 2D QR/DataMatrix/Aztec/PDF417 symbology checks)
-        ├── Natural non-label photo → Smart Auto keeps Full Photo untouched
-        └── Valid label/RMA detected → rectifyCameraStickerBitmap:
-              1. Dark-backdrop quad/mesh expansion (+6.5%)
-              2. 3D homography (solveHomography3x3) or 9×9 scanline mesh dewarp
-              3. Intrinsic aspect restoration & lossless expanded fine deskew
-              4. Connected-paper exterior backdrop flood-trim
-              5. Neural-gated Sauvola shadow recovery + halo-free 3×3 unsharp
+Input (PDF / Photo / Screenshot / Webpage) + SourceHints
+  1. Single-Pass Candidate Discovery
+       ├── Detect framed borders (detectFramedLabels, rejecting thick dark UI slabs)
+       ├── Run QlLabelNet (QLN8) once in CROP_HYBRID, refine & score with SourceHints
+       ├── Arbitrate uniformly: prefer neural box when camera origin or non-flat
+       │     geometry (3D quad/mesh, skew >= 3.5°, non-flat crop pixels); otherwise
+       │     prefer exact framed border (attaching overlapping neural hints)
+       └── Fall back to symbology anchors (detectAnchoredLabels) / cut-line blocks
+  2. Container-Aware Refinement & Smart Scope
+       ├── isDigitalUiFrame (screenshot/webpage hint or flat UI fallback; false if camera EXIF):
+       │     • Snap inside white modal/viewport cards (refineDigitalCardCrop)
+       │     • Strip floating Android volume-slider OSD only when mayHavePhoneOsd()
+       │     • Reject non-label UI cards lacking barcodes & neural overlap
+       ├── Dark-backdrop sticker snap when perimeter is dark paper/cardboard
+       └── shouldKeepFullPhotoInSmartAuto (checks full frame + center viewport for
+             screenshots of photos inside gallery/chat bars) → keep non-label photos whole
+  3. Content-Level Geometry & Tone (evaluated on the detected label crop itself)
+       ├── isFlatAxisAlignedContent == true (flat UI card / vector PDF, no camera EXIF):
+       │     • Lock skew strictly to 0.0° (no 3D homography, mesh warp, or Sauvola drift)
+       └── isFlatAxisAlignedContent == false (camera EXIF, tilted scan, or screenshot of a
+             tilted/curled parcel photo):
+             • 3D homography (solveHomography3x3) or 9×9 scanline mesh dewarp
+             • Lossless residual fine deskew & connected-paper exterior backdrop trim
+             • Neural-gated Sauvola shadow recovery + halo-free 3×3 unsharp
+  4. Orientation, Aspect Recovery & Packing
+       └── detectDistortedLabelTransform / resolveCustomCropTransform (recovers sideways &
+             squeezed Amazon labels both before and after manual crop edits) → halftone → ESC/P
 ```
 
 On multi-label sheets (2-up landscape half-sheets, combined shipping label + RMA return slip, or dashed scissors cut lines), `detectMultiCrops` isolates each label, heals clipped barcode quiet zones (`enforceBarcodeQuietZoneUnion`), suppresses nested inner boxes (`suppressContainedBoxes`) while keeping neural hints in lockstep, and prints each label sequentially.

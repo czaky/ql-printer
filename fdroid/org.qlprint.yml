@@ -18,9 +18,9 @@ RepoType: git
 Repo: https://github.com/czaky/ql-printer.git
 
 Builds:
-  - versionName: 3.7.11
-    versionCode: 68
-    commit: v3.7.11
+  - versionName: 3.8.0
+    versionCode: 69
+    commit: v3.8.0
     output: build/aligned.apk
     build:
       - UNSIGNED=1 BT=$$SDK$$/build-tools/34.0.0 AJ=$$SDK$$/platforms/android-35/android.jar ./build.sh
@@ -34,5 +34,5 @@ Builds:
 AutoUpdateMode: Version
 UpdateCheckMode: Tags
 UpdateCheckData: build.sh|VERSION_CODE="\$\{VERSION_CODE:-(\d+)\}"|.|VERSION_NAME="\$\{VERSION_NAME:-([\d.]+)\}"
-CurrentVersion: 3.7.11
-CurrentVersionCode: 68
+CurrentVersion: 3.8.0
+CurrentVersionCode: 69

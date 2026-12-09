@@ -232,9 +232,93 @@ public final class BrotherRaster {
         return QlLayout.detectAnchoredLabels(lum, w, h);
     }
 
+    /**
+     * Pure-Java provenance hints collected at ingest (camera EXIF, share referrer package,
+     * display name, MIME type, screen-size match, or internal PDF/WebView/Text origin).
+     * Advisory priors for the unified extraction/rendering pipeline; pixel checks remain
+     * authoritative for the content inside a crop (so screenshots of photos still work).
+     */
+    public static final class SourceHints {
+        public static final int ORIGIN_UNKNOWN = 0;
+        public static final int ORIGIN_CAMERA_PHOTO = 1;
+        public static final int ORIGIN_SCREENSHOT = 2;
+        public static final int ORIGIN_PDF = 3;
+        public static final int ORIGIN_WEBPAGE = 4;
+        public static final int ORIGIN_TEXT = 5;
+
+        public static final SourceHints UNKNOWN = new SourceHints(
+                ORIGIN_UNKNOWN, false, false, null, null, null);
+        public static final SourceHints PDF = new SourceHints(
+                ORIGIN_PDF, false, false, null, "application/pdf", null);
+        public static final SourceHints WEBPAGE = new SourceHints(
+                ORIGIN_WEBPAGE, false, false, null, "text/html", null);
+        public static final SourceHints TEXT = new SourceHints(
+                ORIGIN_TEXT, false, false, null, "text/plain", null);
+
+        public final int origin;
+        public final boolean hasCameraExif;
+        public final boolean matchesScreenSize;
+        public final String referrerPkg;
+        public final String mimeType;
+        public final String displayName;
+
+        public SourceHints(int origin, boolean hasCameraExif, boolean matchesScreenSize,
+                           String referrerPkg, String mimeType, String displayName) {
+            this.origin = origin;
+            this.hasCameraExif = hasCameraExif;
+            this.matchesScreenSize = matchesScreenSize;
+            this.referrerPkg = referrerPkg;
+            this.mimeType = mimeType;
+            this.displayName = displayName;
+        }
+
+        public static SourceHints classifyImage(boolean hasCameraExif, boolean matchesScreenSize,
+                                                String referrerPkg, String mimeType, String displayName) {
+            int inferred = ORIGIN_UNKNOWN;
+            String nameLow = displayName != null ? displayName.toLowerCase(java.util.Locale.US) : "";
+            String refLow = referrerPkg != null ? referrerPkg.toLowerCase(java.util.Locale.US) : "";
+            String mimeLow = mimeType != null ? mimeType.toLowerCase(java.util.Locale.US) : "";
+            boolean nameScreenshot = nameLow.contains("screenshot") || nameLow.contains("screen_shot")
+                    || nameLow.contains("screencap") || nameLow.contains("bildschirmfoto");
+            boolean refSystemUi = refLow.contains("systemui") || refLow.contains("screenshot");
+            boolean nameCamera = nameLow.startsWith("pxl_") || nameLow.startsWith("img_")
+                    || nameLow.startsWith("dsc") || nameLow.startsWith("mvimg_");
+            if (hasCameraExif) {
+                inferred = ORIGIN_CAMERA_PHOTO;
+            } else if (refSystemUi || nameScreenshot || (matchesScreenSize && mimeLow.contains("png"))) {
+                inferred = ORIGIN_SCREENSHOT;
+            } else if (nameCamera) {
+                inferred = ORIGIN_CAMERA_PHOTO;
+            }
+            return new SourceHints(inferred, hasCameraExif, matchesScreenSize,
+                    referrerPkg, mimeType, displayName);
+        }
+
+        /** True when the outer container is digital UI (screenshot or webpage), never a camera photo. */
+        public boolean isDigitalContainer() {
+            return !hasCameraExif && (origin == ORIGIN_SCREENSHOT || origin == ORIGIN_WEBPAGE);
+        }
+
+        /** True when camera EXIF or camera filename strongly indicates a physical camera photo. */
+        public boolean isCameraOrigin() {
+            return hasCameraExif || origin == ORIGIN_CAMERA_PHOTO;
+        }
+
+        /** True when the outer frame may contain Android system UI / floating volume-slider OSD pills. */
+        public boolean mayHavePhoneOsd() {
+            return !hasCameraExif && origin != ORIGIN_PDF && origin != ORIGIN_TEXT && origin != ORIGIN_CAMERA_PHOTO;
+        }
+    }
+
     public static int[] refinePredictedLabelBox(int[] lum, int w, int h,
                                                 int px0, int py0, int px1, int py1) {
-        return QlLayout.refinePredictedLabelBox(lum, w, h, px0, py0, px1, py1);
+        return QlLayout.refinePredictedLabelBox(lum, w, h, px0, py0, px1, py1, SourceHints.UNKNOWN);
+    }
+
+    public static int[] refinePredictedLabelBox(int[] lum, int w, int h,
+                                                int px0, int py0, int px1, int py1,
+                                                SourceHints hints) {
+        return QlLayout.refinePredictedLabelBox(lum, w, h, px0, py0, px1, py1, hints);
     }
 
     public static int[] enforceBarcodeQuietZoneUnion(int[] lum, int w, int h, int[] box) {
@@ -246,11 +330,24 @@ public final class BrotherRaster {
     }
 
     public static float scoreNeuralCandidate(int[] lum, int w, int h, int[] refined, float rawConf) {
-        return QlLayout.scoreNeuralCandidate(lum, w, h, refined, rawConf);
+        return QlLayout.scoreNeuralCandidate(lum, w, h, refined, rawConf, SourceHints.UNKNOWN);
+    }
+
+    public static float scoreNeuralCandidate(int[] lum, int w, int h, int[] refined, float rawConf,
+                                             SourceHints hints) {
+        return QlLayout.scoreNeuralCandidate(lum, w, h, refined, rawConf, hints);
     }
 
     public static boolean isAxisAlignedDigitalScreen(int[] lum, int w, int h) {
         return QlLayout.isAxisAlignedDigitalScreen(lum, w, h);
+    }
+
+    public static boolean isDigitalUiFrame(int[] lum, int w, int h, SourceHints hints) {
+        return QlLayout.isDigitalUiFrame(lum, w, h, hints);
+    }
+
+    public static boolean isFlatAxisAlignedContent(int[] cropLum, int cw, int ch, SourceHints hints) {
+        return QlLayout.isFlatAxisAlignedContent(cropLum, cw, ch, hints);
     }
 
     public static float boxIou(int ax0, int ay0, int ax1, int ay1,
@@ -274,7 +371,13 @@ public final class BrotherRaster {
 
     public static boolean shouldKeepFullPhotoInSmartAuto(int[] lum, int w, int h,
                                                          int[] candidateLabel, float neuralConf) {
-        return QlLayout.shouldKeepFullPhotoInSmartAuto(lum, w, h, candidateLabel, neuralConf);
+        return QlLayout.shouldKeepFullPhotoInSmartAuto(lum, w, h, candidateLabel, neuralConf, SourceHints.UNKNOWN);
+    }
+
+    public static boolean shouldKeepFullPhotoInSmartAuto(int[] lum, int w, int h,
+                                                         int[] candidateLabel, float neuralConf,
+                                                         SourceHints hints) {
+        return QlLayout.shouldKeepFullPhotoInSmartAuto(lum, w, h, candidateLabel, neuralConf, hints);
     }
 
     public static int[] detectSymbologyOnlyCrop(int[] lum, int w, int h, boolean prefer2D) {

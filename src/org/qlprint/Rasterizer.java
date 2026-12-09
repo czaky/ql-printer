@@ -337,14 +337,17 @@ public final class Rasterizer {
     }
 
     /** Inspects an image/page to determine available choices (Photo/Full Page, Label, QR/Barcode). */
-    public static ScopeInspection inspectScopes(Bitmap src, int cropMarginPx, int cropMode) {
-        return inspectScopes(src, cropMarginPx, cropMode, 1200, 1822, true, true);
+    public static ScopeInspection inspectScopes(Bitmap src, int cropMarginPx, int cropMode,
+                                                BrotherRaster.SourceHints sourceHints) {
+        return inspectScopes(src, cropMarginPx, cropMode, 1200, 1822, true, true, sourceHints);
     }
 
     /** Media-aware scope inspection: prefers QR Code over full Label on small tapes / compact media. */
     public static ScopeInspection inspectScopes(Bitmap src, int cropMarginPx, int cropMode,
                                                 int printablePx, int areaRows,
-                                                boolean dieCut, boolean autoLength) {
+                                                boolean dieCut, boolean autoLength,
+                                                BrotherRaster.SourceHints sourceHints) {
+        BrotherRaster.SourceHints effHints = (sourceHints != null) ? sourceHints : BrotherRaster.SourceHints.UNKNOWN;
         if (src == null || src.isRecycled() || src.getWidth() < 64 || src.getHeight() < 64) {
             return new ScopeInspection(false, false, false, false, false,
                     false, 0, 0, BrotherRaster.SCOPE_FULL_PAGE);
@@ -357,7 +360,8 @@ public final class Rasterizer {
         boolean hasBarcode = syms.size() > qrs.size();
 
         QlLabelNet.Detection[] hArr = new QlLabelNet.Detection[1];
-        int[] lbl = detectCrop(src, cropMarginPx, cropMode, hArr, cropMode == BrotherRaster.CROP_CLASSIC);
+        int[] lbl = detectCrop(src, cropMarginPx, cropMode, hArr,
+                cropMode == BrotherRaster.CROP_CLASSIC, effHints);
         long imgArea = (long) src.getWidth() * src.getHeight();
         boolean hasLabel = false;
         int labelW300 = src.getWidth();
@@ -379,7 +383,7 @@ public final class Rasterizer {
         }
         float neuralConf = (hArr[0] != null) ? hArr[0].confidence : -1f;
         boolean keepPhoto = BrotherRaster.shouldKeepFullPhotoInSmartAuto(
-                pl.lum, pl.w, pl.h, subCand, neuralConf);
+                pl.lum, pl.w, pl.h, subCand, neuralConf, effHints);
         boolean qrDom = hasQr && BrotherRaster.isQrDominantPrint(pl.lum, pl.w, pl.h, subCand);
         boolean smallMedium = BrotherRaster.isSmallPrintMedium(printablePx, areaRows, dieCut, autoLength);
         boolean heavyShrink = hasLabel && BrotherRaster.wouldHeavilyShrinkLabel(
@@ -429,14 +433,15 @@ public final class Rasterizer {
     }
 
     /**
-     * In Smart Auto on digital phone/webpage screenshots, reject non-label framed UI cards/dialogs
+     * In Smart Auto on digital UI frames or photos, reject non-label framed UI cards/dialogs
      * that have neither a 1D/2D symbology nor an overlapping on-device QlLabelNet detection.
      */
     private static List<int[]> filterFramedForSmartAuto(PageLum pl, List<int[]> framed,
-                                                        int cropMode, boolean allowGenericBlockFallback) {
+                                                        int cropMode, boolean allowGenericBlockFallback,
+                                                        BrotherRaster.SourceHints sourceHints) {
         if (allowGenericBlockFallback || cropMode == BrotherRaster.CROP_CLASSIC
                 || framed == null || framed.isEmpty() || pl == null
-                || (!BrotherRaster.isAxisAlignedDigitalScreen(pl.lum, pl.w, pl.h)
+                || (!BrotherRaster.isDigitalUiFrame(pl.lum, pl.w, pl.h, sourceHints)
                         && !BrotherRaster.isPredominantlyPhoto(pl.lum, pl.w, pl.h))) {
             return framed;
         }
@@ -464,9 +469,41 @@ public final class Rasterizer {
         return kept;
     }
 
+    /**
+     * Unified arbitration: returns true when a neural detection carries physical-scene geometry
+     * (camera origin, 3D quad/mesh, skew, or non-flat label pixels even inside a screenshot)
+     * that a rectangular framed-border box cannot represent.
+     */
+    private static boolean prefersNeuralOverFramed(PageLum pl, QlLabelNet.Detection det,
+                                                   int[] refined, BrotherRaster.SourceHints sourceHints) {
+        if (det == null || refined == null) return false;
+        if (sourceHints != null && sourceHints.isCameraOrigin()) return true;
+        if (det.meshXY != null && det.meshXY.length >= 162) return true;
+        if (det.quadXY != null && BrotherRaster.isPerspectiveQuadNeeded(
+                det.quadXY, refined[0], refined[1], refined[2], refined[3])) {
+            return true;
+        }
+        if (Math.abs(det.angleDeg) >= 3.5f) return true;
+        int rx0 = Math.max(0, Math.min(pl.w - 2, refined[0]));
+        int ry0 = Math.max(0, Math.min(pl.h - 2, refined[1]));
+        int rx1 = Math.max(rx0 + 1, Math.min(pl.w - 1, refined[2]));
+        int ry1 = Math.max(ry0 + 1, Math.min(pl.h - 1, refined[3]));
+        int rw = rx1 - rx0 + 1;
+        int rh = ry1 - ry0 + 1;
+        if (rw >= 80 && rh >= 80) {
+            int[] sub = new int[rw * rh];
+            for (int y = 0; y < rh; y++) {
+                System.arraycopy(pl.lum, (ry0 + y) * pl.w + rx0, sub, y * rw, rw);
+            }
+            return !BrotherRaster.isFlatAxisAlignedContent(sub, rw, rh, sourceHints);
+        }
+        return false;
+    }
+
     private static int[] detectCrop(Bitmap page300, int marginPx, int cropMode,
                                     QlLabelNet.Detection[] outHint,
-                                    boolean allowGenericBlockFallback) {
+                                    boolean allowGenericBlockFallback,
+                                    BrotherRaster.SourceHints sourceHints) {
         int w = page300.getWidth();
         int h = page300.getHeight();
         PageLum pl = (w >= 120 && h >= 120) ? subsampleForLayout(page300) : null;
@@ -479,71 +516,48 @@ public final class Rasterizer {
                         outHint[0] = scaleDetectionToFull(d, pl.step, w, h);
                     }
                     int[] refined = BrotherRaster.refinePredictedLabelBox(
-                            pl.lum, pl.w, pl.h, d.x0, d.y0, d.x1, d.y1);
+                            pl.lum, pl.w, pl.h, d.x0, d.y0, d.x1, d.y1, sourceHints);
                     int pad = Math.min(Math.max(0, marginPx), 10);
                     return mapSubRect(refined, pl.step, w, h, pad);
                 }
             }
-            // On camera photos / angled scans (!isAxisAlignedDigitalScreen), run QlLabelNet FIRST in
-            // CROP_HYBRID so camera labels always get full quad/mesh rectification & Sauvola hints!
-            boolean isDigital = BrotherRaster.isAxisAlignedDigitalScreen(pl.lum, pl.w, pl.h);
-            if (!isDigital && cropMode == BrotherRaster.CROP_HYBRID && cachedLabelNet != null) {
-                List<QlLabelNet.Detection> dets = cachedLabelNet.predict(pl.lum, pl.w, pl.h, 0.36f);
-                if (!dets.isEmpty()) {
-                    int[] bestRefined = null;
-                    QlLabelNet.Detection bestDet = null;
-                    float bestScore = -1f;
-                    for (QlLabelNet.Detection d : dets) {
-                        int[] refined = BrotherRaster.refinePredictedLabelBox(
-                                pl.lum, pl.w, pl.h, d.x0, d.y0, d.x1, d.y1);
-                        float sc = BrotherRaster.scoreNeuralCandidate(
-                                pl.lum, pl.w, pl.h, refined, d.confidence);
-                        if (sc > bestScore) {
-                            bestScore = sc;
-                            bestRefined = refined;
-                            bestDet = d;
-                        }
-                    }
-                    if (bestRefined != null) {
-                        if (outHint != null && outHint.length > 0) {
-                            outHint[0] = scaleDetectionToFull(bestDet, pl.step, w, h);
-                        }
-                        return mapSubRect(bestRefined, pl.step, w, h, Math.max(0, marginPx));
-                    }
-                }
-            }
+            // Unified single-pass candidate discovery: framed borders + QlLabelNet scored together
             List<int[]> framed = filterFramedForSmartAuto(
                     pl, BrotherRaster.detectFramedLabels(pl.lum, pl.w, pl.h),
-                    cropMode, allowGenericBlockFallback);
-            if (!framed.isEmpty()) {
-                int pad = Math.min(Math.max(0, marginPx), 8);
-                return mapSubRect(framed.get(0), pl.step, w, h, pad);
-            }
-            // Hybrid fusion on digital screens/PDFs: combine On-Device AI model + symbology verification.
-            if (isDigital && cropMode == BrotherRaster.CROP_HYBRID && cachedLabelNet != null) {
+                    cropMode, allowGenericBlockFallback, sourceHints);
+            int[] bestRefined = null;
+            QlLabelNet.Detection bestDet = null;
+            if (cropMode == BrotherRaster.CROP_HYBRID && cachedLabelNet != null) {
                 List<QlLabelNet.Detection> dets = cachedLabelNet.predict(pl.lum, pl.w, pl.h, 0.36f);
-                if (!dets.isEmpty()) {
-                    int[] bestRefined = null;
-                    QlLabelNet.Detection bestDet = null;
-                    float bestScore = -1f;
-                    for (QlLabelNet.Detection d : dets) {
-                        int[] refined = BrotherRaster.refinePredictedLabelBox(
-                                pl.lum, pl.w, pl.h, d.x0, d.y0, d.x1, d.y1);
-                        float sc = BrotherRaster.scoreNeuralCandidate(
-                                pl.lum, pl.w, pl.h, refined, d.confidence);
-                        if (sc > bestScore) {
-                            bestScore = sc;
-                            bestRefined = refined;
-                            bestDet = d;
-                        }
-                    }
-                    if (bestRefined != null) {
-                        if (outHint != null && outHint.length > 0) {
-                            outHint[0] = scaleDetectionToFull(bestDet, pl.step, w, h);
-                        }
-                        return mapSubRect(bestRefined, pl.step, w, h, Math.max(0, marginPx));
+                float bestScore = -1f;
+                for (QlLabelNet.Detection d : dets) {
+                    int[] refined = BrotherRaster.refinePredictedLabelBox(
+                            pl.lum, pl.w, pl.h, d.x0, d.y0, d.x1, d.y1, sourceHints);
+                    float sc = BrotherRaster.scoreNeuralCandidate(
+                            pl.lum, pl.w, pl.h, refined, d.confidence, sourceHints);
+                    if (sc > bestScore) {
+                        bestScore = sc;
+                        bestRefined = refined;
+                        bestDet = d;
                     }
                 }
+            }
+            if (bestRefined != null
+                    && (framed.isEmpty() || prefersNeuralOverFramed(pl, bestDet, bestRefined, sourceHints))) {
+                if (outHint != null && outHint.length > 0) {
+                    outHint[0] = scaleDetectionToFull(bestDet, pl.step, w, h);
+                }
+                return mapSubRect(bestRefined, pl.step, w, h, Math.max(0, marginPx));
+            }
+            if (!framed.isEmpty()) {
+                int[] f0 = framed.get(0);
+                if (outHint != null && outHint.length > 0 && bestDet != null
+                        && BrotherRaster.boxIou(bestDet.x0, bestDet.y0, bestDet.x1, bestDet.y1,
+                                f0[0], f0[1], f0[2], f0[3]) >= 0.45f) {
+                    outHint[0] = scaleDetectionToFull(bestDet, pl.step, w, h);
+                }
+                int pad = Math.min(Math.max(0, marginPx), 8);
+                return mapSubRect(f0, pl.step, w, h, pad);
             }
             List<int[]> anchored = BrotherRaster.detectAnchoredLabels(pl.lum, pl.w, pl.h);
             if (!anchored.isEmpty()) {
@@ -598,7 +612,8 @@ public final class Rasterizer {
 
     private static List<int[]> detectMultiCrops(Bitmap page300, int marginPx, int cropMode,
                                                 List<QlLabelNet.Detection> outHints,
-                                                boolean allowGenericBlockFallback) {
+                                                boolean allowGenericBlockFallback,
+                                                BrotherRaster.SourceHints sourceHints) {
         List<int[]> crops = new ArrayList<>();
         int w = page300.getWidth();
         int h = page300.getHeight();
@@ -610,97 +625,80 @@ public final class Rasterizer {
                     int pad = Math.min(Math.max(0, marginPx), 10);
                     for (QlLabelNet.Detection d : dets) {
                         int[] refined = BrotherRaster.refinePredictedLabelBox(
-                                pl.lum, pl.w, pl.h, d.x0, d.y0, d.x1, d.y1);
+                                pl.lum, pl.w, pl.h, d.x0, d.y0, d.x1, d.y1, sourceHints);
                         crops.add(mapSubRect(refined, pl.step, w, h, pad));
                         if (outHints != null) outHints.add(scaleDetectionToFull(d, pl.step, w, h));
                     }
                     return crops;
                 }
             }
-            boolean isDigital = BrotherRaster.isAxisAlignedDigitalScreen(pl.lum, pl.w, pl.h);
-            if (!isDigital && cropMode == BrotherRaster.CROP_HYBRID && cachedLabelNet != null) {
+            // Unified single-pass candidate discovery: framed borders + QlLabelNet scored together
+            List<int[]> framed = filterFramedForSmartAuto(
+                    pl, BrotherRaster.detectFramedLabels(pl.lum, pl.w, pl.h),
+                    cropMode, allowGenericBlockFallback, sourceHints);
+            List<int[]> neuralCrops = new ArrayList<>();
+            List<int[]> neuralRefinedSub = new ArrayList<>();
+            List<QlLabelNet.Detection> neuralRawDets = new ArrayList<>();
+            List<QlLabelNet.Detection> neuralScaledHints = new ArrayList<>();
+            if (cropMode == BrotherRaster.CROP_HYBRID && cachedLabelNet != null) {
                 List<QlLabelNet.Detection> dets = cachedLabelNet.predict(pl.lum, pl.w, pl.h, 0.36f);
-                if (!dets.isEmpty()) {
-                    for (QlLabelNet.Detection d : dets) {
-                        int[] refined = BrotherRaster.refinePredictedLabelBox(
-                                pl.lum, pl.w, pl.h, d.x0, d.y0, d.x1, d.y1);
-                        if (BrotherRaster.scoreNeuralCandidate(
-                                pl.lum, pl.w, pl.h, refined, d.confidence) > 0f) {
-                            crops.add(mapSubRect(refined, pl.step, w, h, Math.max(0, marginPx)));
-                            if (outHints != null) outHints.add(scaleDetectionToFull(d, pl.step, w, h));
-                        }
-                    }
-                    if (!crops.isEmpty()) {
-                        if (crops.size() >= 2) {
-                            List<int[]> keptCrops = BrotherRaster.suppressContainedBoxes(crops, h);
-                            if (outHints != null && keptCrops.size() != crops.size()) {
-                                List<QlLabelNet.Detection> keptHints = new ArrayList<>(keptCrops.size());
-                                for (int[] kc : keptCrops) {
-                                    for (int ci = 0; ci < crops.size(); ci++) {
-                                        if (crops.get(ci) == kc && ci < outHints.size()) {
-                                            keptHints.add(outHints.get(ci));
-                                            break;
-                                        }
-                                    }
-                                }
-                                outHints.clear();
-                                outHints.addAll(keptHints);
-                            }
-                            return keptCrops;
-                        }
-                        return crops;
+                for (QlLabelNet.Detection d : dets) {
+                    int[] refined = BrotherRaster.refinePredictedLabelBox(
+                            pl.lum, pl.w, pl.h, d.x0, d.y0, d.x1, d.y1, sourceHints);
+                    if (BrotherRaster.scoreNeuralCandidate(
+                            pl.lum, pl.w, pl.h, refined, d.confidence, sourceHints) > 0f) {
+                        neuralCrops.add(mapSubRect(refined, pl.step, w, h, Math.max(0, marginPx)));
+                        neuralRefinedSub.add(refined);
+                        neuralRawDets.add(d);
+                        neuralScaledHints.add(scaleDetectionToFull(d, pl.step, w, h));
                     }
                 }
             }
-            List<int[]> framed = filterFramedForSmartAuto(
-                    pl, BrotherRaster.detectFramedLabels(pl.lum, pl.w, pl.h),
-                    cropMode, allowGenericBlockFallback);
+            if (!neuralCrops.isEmpty()
+                    && (framed.isEmpty() || prefersNeuralOverFramed(
+                            pl, neuralRawDets.get(0), neuralRefinedSub.get(0), sourceHints))) {
+                if (neuralCrops.size() >= 2) {
+                    List<int[]> keptCrops = BrotherRaster.suppressContainedBoxes(neuralCrops, h);
+                    if (outHints != null) {
+                        for (int[] kc : keptCrops) {
+                            for (int ci = 0; ci < neuralCrops.size(); ci++) {
+                                if (neuralCrops.get(ci) == kc) {
+                                    outHints.add(neuralScaledHints.get(ci));
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    return keptCrops;
+                }
+                if (outHints != null) outHints.addAll(neuralScaledHints);
+                return neuralCrops;
+            }
             if (!framed.isEmpty()) {
                 int pad = Math.min(Math.max(0, marginPx), 8);
                 for (int[] b : framed) {
                     crops.add(mapSubRect(b, pl.step, w, h, pad));
+                    if (outHints != null) {
+                        QlLabelNet.Detection matchedHint = null;
+                        for (int ni = 0; ni < neuralRawDets.size(); ni++) {
+                            QlLabelNet.Detection nd = neuralRawDets.get(ni);
+                            if (BrotherRaster.boxIou(nd.x0, nd.y0, nd.x1, nd.y1,
+                                    b[0], b[1], b[2], b[3]) >= 0.45f) {
+                                matchedHint = neuralScaledHints.get(ni);
+                                break;
+                            }
+                        }
+                        outHints.add(matchedHint);
+                    }
                 }
                 if (framed.size() == 1) {
                     int[] slip = BrotherRaster.findTrailingBarcodeSlip(pl.lum, pl.w, pl.h, framed.get(0)[3]);
                     if (slip != null) {
                         crops.add(mapSubRect(slip, pl.step, w, h, Math.max(0, marginPx)));
+                        if (outHints != null) outHints.add(null);
                     }
                 }
                 return crops;
-            }
-            if (isDigital && cropMode == BrotherRaster.CROP_HYBRID && cachedLabelNet != null) {
-                List<QlLabelNet.Detection> dets = cachedLabelNet.predict(pl.lum, pl.w, pl.h, 0.36f);
-                if (!dets.isEmpty()) {
-                    for (QlLabelNet.Detection d : dets) {
-                        int[] refined = BrotherRaster.refinePredictedLabelBox(
-                                pl.lum, pl.w, pl.h, d.x0, d.y0, d.x1, d.y1);
-                        if (BrotherRaster.scoreNeuralCandidate(
-                                pl.lum, pl.w, pl.h, refined, d.confidence) > 0f) {
-                            crops.add(mapSubRect(refined, pl.step, w, h, Math.max(0, marginPx)));
-                            if (outHints != null) outHints.add(scaleDetectionToFull(d, pl.step, w, h));
-                        }
-                    }
-                    if (!crops.isEmpty()) {
-                        if (crops.size() >= 2) {
-                            List<int[]> keptCrops = BrotherRaster.suppressContainedBoxes(crops, h);
-                            if (outHints != null && keptCrops.size() != crops.size()) {
-                                List<QlLabelNet.Detection> keptHints = new ArrayList<>(keptCrops.size());
-                                for (int[] kc : keptCrops) {
-                                    for (int ci = 0; ci < crops.size(); ci++) {
-                                        if (crops.get(ci) == kc && ci < outHints.size()) {
-                                            keptHints.add(outHints.get(ci));
-                                            break;
-                                        }
-                                    }
-                                }
-                                outHints.clear();
-                                outHints.addAll(keptHints);
-                            }
-                            return keptCrops;
-                        }
-                        return crops;
-                    }
-                }
             }
             List<int[]> anchored = BrotherRaster.detectAnchoredLabels(pl.lum, pl.w, pl.h);
             if (!anchored.isEmpty()) {
@@ -830,7 +828,9 @@ public final class Rasterizer {
                                                      boolean twoColor, int fitMode,
                                                      int cropMarginPx,
                                                      BrotherRaster.HalftoneTuning tuning,
-                                                     int cropMode, int printScope) {
+                                                     int cropMode, int printScope,
+                                                     BrotherRaster.SourceHints sourceHints) {
+        BrotherRaster.SourceHints effHints = (sourceHints != null) ? sourceHints : BrotherRaster.SourceHints.UNKNOWN;
         List<PageRaster> out = new ArrayList<>();
         if (printScope == BrotherRaster.SCOPE_FULL_PAGE || !autoCrop) {
             boolean allowDist = true;
@@ -841,7 +841,7 @@ public final class Rasterizer {
             out.add(renderBitmapWithCrop(src, null, null, devicePx, printablePx, rightMargin,
                     targetRows, fixedRows, dieCut, thresholdByte, autoLength,
                     halftoneMode, rotationMode, rollMm, twoColor, fitMode, tuning,
-                    false, allowDist, -1));
+                    false, allowDist, -1, effHints));
             return out;
         }
         if (printScope == BrotherRaster.SCOPE_BARCODE_QR_ONLY) {
@@ -850,18 +850,18 @@ public final class Rasterizer {
                     ? BrotherRaster.HALFTONE_SHARP : halftoneMode;
             out.add(renderBitmapWithCrop(src, symCrop, null, devicePx, printablePx, rightMargin,
                     targetRows, fixedRows, dieCut, thresholdByte, autoLength,
-                    effHalftone, rotationMode, rollMm, twoColor, fitMode, tuning));
+                    effHalftone, rotationMode, rollMm, twoColor, fitMode, tuning, effHints));
             return out;
         }
         boolean allowBlockFallback = (printScope != BrotherRaster.SCOPE_SMART_AUTO)
                 || (cropMode == BrotherRaster.CROP_CLASSIC);
         List<QlLabelNet.Detection> hints = new ArrayList<>();
         List<int[]> crops = splitMulti
-                ? detectMultiCrops(src, cropMarginPx, cropMode, hints, allowBlockFallback)
+                ? detectMultiCrops(src, cropMarginPx, cropMode, hints, allowBlockFallback, effHints)
                 : new ArrayList<int[]>();
         if (!splitMulti) {
             QlLabelNet.Detection[] hArr = new QlLabelNet.Detection[1];
-            int[] single = detectCrop(src, cropMarginPx, cropMode, hArr, allowBlockFallback);
+            int[] single = detectCrop(src, cropMarginPx, cropMode, hArr, allowBlockFallback, effHints);
             if (single != null) {
                 crops.add(single);
                 hints.add(hArr[0]);
@@ -878,11 +878,11 @@ public final class Rasterizer {
                 };
             }
             float neuralConf = (!hints.isEmpty() && hints.get(0) != null) ? hints.get(0).confidence : -1f;
-            if (BrotherRaster.shouldKeepFullPhotoInSmartAuto(pl.lum, pl.w, pl.h, subCand, neuralConf)) {
+            if (BrotherRaster.shouldKeepFullPhotoInSmartAuto(pl.lum, pl.w, pl.h, subCand, neuralConf, effHints)) {
                 out.add(renderBitmapWithCrop(src, null, null, devicePx, printablePx, rightMargin,
                         targetRows, fixedRows, dieCut, thresholdByte, autoLength,
                         halftoneMode, rotationMode, rollMm, twoColor, fitMode, tuning,
-                        false, false, -1));
+                        false, false, -1, effHints));
                 return out;
             }
             int effAreaRows = dieCut ? fixedRows : targetRows;
@@ -903,7 +903,7 @@ public final class Rasterizer {
                             ? BrotherRaster.HALFTONE_SHARP : halftoneMode;
                     out.add(renderBitmapWithCrop(src, symCrop, null, devicePx, printablePx, rightMargin,
                             targetRows, fixedRows, dieCut, thresholdByte, autoLength,
-                            effHt, rotationMode, rollMm, twoColor, fitMode, tuning));
+                            effHt, rotationMode, rollMm, twoColor, fitMode, tuning, effHints));
                     return out;
                 }
             }
@@ -913,7 +913,7 @@ public final class Rasterizer {
                 QlLabelNet.Detection hDet = (i < hints.size()) ? hints.get(i) : null;
                 out.add(renderBitmapWithCrop(src, crops.get(i), hDet, devicePx, printablePx, rightMargin,
                         targetRows, fixedRows, dieCut, thresholdByte, autoLength,
-                        halftoneMode, rotationMode, rollMm, twoColor, fitMode, tuning));
+                        halftoneMode, rotationMode, rollMm, twoColor, fitMode, tuning, effHints));
             }
             return out;
         }
@@ -921,7 +921,7 @@ public final class Rasterizer {
         QlLabelNet.Detection singleHint = hints.isEmpty() ? null : hints.get(0);
         out.add(renderBitmapWithCrop(src, single, singleHint, devicePx, printablePx, rightMargin,
                 targetRows, fixedRows, dieCut, thresholdByte, autoLength,
-                halftoneMode, rotationMode, rollMm, twoColor, fitMode, tuning));
+                halftoneMode, rotationMode, rollMm, twoColor, fitMode, tuning, effHints));
         return out;
     }
 
@@ -934,10 +934,11 @@ public final class Rasterizer {
                                                    boolean autoLength, int halftoneMode,
                                                    int rotationMode, int rollMm,
                                                    boolean twoColor, int fitMode,
-                                                   BrotherRaster.HalftoneTuning tuning) {
+                                                   BrotherRaster.HalftoneTuning tuning,
+                                                   BrotherRaster.SourceHints sourceHints) {
         return renderBitmapWithCrop(src, crop, neuralHint, devicePx, printablePx, rightMargin,
                 targetRows, fixedRows, dieCut, thresholdByte, autoLength, halftoneMode,
-                rotationMode, rollMm, twoColor, fitMode, tuning, false, true, -1);
+                rotationMode, rollMm, twoColor, fitMode, tuning, false, true, -1, sourceHints);
     }
 
     private static PageRaster renderBitmapWithCrop(Bitmap src, int[] crop,
@@ -952,17 +953,31 @@ public final class Rasterizer {
                                                    BrotherRaster.HalftoneTuning tuning,
                                                    boolean customCrop,
                                                    boolean allowDistortionFix,
-                                                   int lockedAutoRotDeg) {
-        boolean digitalScreen = false;
+                                                   int lockedAutoRotDeg,
+                                                   BrotherRaster.SourceHints sourceHints) {
+        boolean flatContent = false;
         int[] sDims = new int[2];
         int[] sLum = null;
         if (src.getWidth() >= 80 && src.getHeight() >= 80) {
             sLum = subsampleCropLuminance(src, null, 720, sDims);
-            digitalScreen = BrotherRaster.isAxisAlignedDigitalScreen(sLum, sDims[0], sDims[1]);
+            // Content-level flatness check evaluated on the detected label crop itself (not blindly
+            // from the outer container) so screenshots of tilted/curled parcel photos still dewarp.
+            int[] flatRegion = crop;
+            if (flatRegion == null && neuralHint != null && neuralHint.x1 > neuralHint.x0 + 64
+                    && neuralHint.y1 > neuralHint.y0 + 64) {
+                flatRegion = new int[]{neuralHint.x0, neuralHint.y0, neuralHint.x1, neuralHint.y1};
+            }
+            if (flatRegion != null) {
+                int[] fDims = new int[2];
+                int[] fLum = subsampleCropLuminance(src, flatRegion, 720, fDims);
+                flatContent = BrotherRaster.isFlatAxisAlignedContent(fLum, fDims[0], fDims[1], sourceHints);
+            } else {
+                flatContent = BrotherRaster.isFlatAxisAlignedContent(sLum, sDims[0], sDims[1], sourceHints);
+            }
         }
 
-        boolean useMesh = (!customCrop && !digitalScreen && neuralHint != null && neuralHint.meshXY != null && neuralHint.meshXY.length >= 162);
-        boolean usePerspective = (!customCrop && !digitalScreen && !useMesh && neuralHint != null && neuralHint.quadXY != null && crop != null
+        boolean useMesh = (!customCrop && !flatContent && neuralHint != null && neuralHint.meshXY != null && neuralHint.meshXY.length >= 162);
+        boolean usePerspective = (!customCrop && !flatContent && !useMesh && neuralHint != null && neuralHint.quadXY != null && crop != null
                 && BrotherRaster.isPerspectiveQuadNeeded(
                         neuralHint.quadXY, crop[0], crop[1], crop[2], crop[3]));
 
@@ -1101,7 +1116,7 @@ public final class Rasterizer {
                     effFitMode = BrotherRaster.FIT_STRETCH;
                     autoUnstretched = true;
                     aspectFix = tf.aspectFix;
-                } else if (!digitalScreen) {
+                } else if (!flatContent) {
                     fineSkew = BrotherRaster.estimateFineSkewDeg(
                             cropLum, cDims[0], cDims[1], 0, 0, cDims[0] - 1, cDims[1] - 1);
                     if (fineSkew == 0f && neuralHint != null && Math.abs(neuralHint.angleDeg) >= 3.5f) {
@@ -1175,7 +1190,7 @@ public final class Rasterizer {
                         describe(crop, rotDeg, halftoneMode, true, autoUnstretched),
                         null, 0, autoUnstretched, bNorm, rotDeg, bDfW, bDfH);
             }
-            byte[] data = packHalftone(dst, thresholdByte, halftoneMode, tuning, digitalScreen ? null : neuralHint);
+            byte[] data = packHalftone(dst, thresholdByte, halftoneMode, tuning, flatContent ? null : neuralHint);
             return new PageRaster(data, null, rows,
                     describe(crop, rotDeg, halftoneMode, false, autoUnstretched),
                     null, 0, autoUnstretched, bNorm, rotDeg, bDfW, bDfH);
@@ -1193,14 +1208,15 @@ public final class Rasterizer {
                                                     boolean twoColor, int fitMode,
                                                     BrotherRaster.HalftoneTuning tuning,
                                                     int effectiveScope,
-                                                    int lockedAutoRotDeg) {
+                                                    int lockedAutoRotDeg,
+                                                    BrotherRaster.SourceHints sourceHints) {
         int[] customCrop = BrotherRaster.normalizedToCrop(normCrop, src.getWidth(), src.getHeight());
         int effHt = (effectiveScope == BrotherRaster.SCOPE_BARCODE_QR_ONLY
                 && halftoneMode == BrotherRaster.HALFTONE_AUTO)
                 ? BrotherRaster.HALFTONE_SHARP : halftoneMode;
         return renderBitmapWithCrop(src, customCrop, null, devicePx, printablePx, rightMargin,
                 targetRows, fixedRows, dieCut, thresholdByte, autoLength, effHt, rotationMode,
-                rollMm, twoColor, fitMode, tuning, true, true, lockedAutoRotDeg);
+                rollMm, twoColor, fitMode, tuning, true, true, lockedAutoRotDeg, sourceHints);
     }
 
     /** Renders a PDF page directly from vectors using an explicit normalized crop [nx0, ny0, nx1, ny1]. */
@@ -1212,7 +1228,9 @@ public final class Rasterizer {
                                                   boolean twoColor, int fitMode,
                                                   BrotherRaster.HalftoneTuning tuning,
                                                   int effectiveScope,
-                                                  int lockedAutoRotDeg) {
+                                                  int lockedAutoRotDeg,
+                                                  BrotherRaster.SourceHints sourceHints) {
+        BrotherRaster.SourceHints effHints = (sourceHints != null) ? sourceHints : BrotherRaster.SourceHints.PDF;
         int ptW = Math.max(1, page.getWidth());
         int ptH = Math.max(1, page.getHeight());
         int w300 = Math.max(1, Math.round(ptW * RENDER_SCALE));
@@ -1234,7 +1252,7 @@ public final class Rasterizer {
             return renderPdfCropDirect(page, proxyBmp, pCrop, null, proxyDiv, w300, h300,
                     devicePx, printablePx, rightMargin, targetRows, fixedRows, dieCut,
                     thresholdByte, autoLength, effHt, rotationMode, rollMm, twoColor, fitMode,
-                    tuning, true, true, lockedAutoRotDeg);
+                    tuning, true, true, lockedAutoRotDeg, effHints);
         } finally {
             proxyBmp.recycle();
         }
@@ -1251,7 +1269,9 @@ public final class Rasterizer {
                                                    boolean twoColor, int fitMode,
                                                    int cropMarginPx,
                                                    BrotherRaster.HalftoneTuning tuning,
-                                                   int cropMode, int printScope) {
+                                                   int cropMode, int printScope,
+                                                   BrotherRaster.SourceHints sourceHints) {
+        BrotherRaster.SourceHints effHints = (sourceHints != null) ? sourceHints : BrotherRaster.SourceHints.PDF;
         int ptW = Math.max(1, page.getWidth());
         int ptH = Math.max(1, page.getHeight());
         int w300 = Math.max(1, Math.round(ptW * RENDER_SCALE));
@@ -1298,12 +1318,12 @@ public final class Rasterizer {
                             : null;
                     proxyCrops.add(tight);
                 } else if (splitMulti) {
-                    List<int[]> mc = detectMultiCrops(proxyBmp, pMargin, cropMode, proxyHints, allowBlockFallback);
+                    List<int[]> mc = detectMultiCrops(proxyBmp, pMargin, cropMode, proxyHints, allowBlockFallback, effHints);
                     if (mc.isEmpty()) proxyCrops.add(null);
                     else proxyCrops.addAll(mc);
                 } else {
                     QlLabelNet.Detection[] hArr = new QlLabelNet.Detection[1];
-                    proxyCrops.add(detectCrop(proxyBmp, pMargin, cropMode, hArr, allowBlockFallback));
+                    proxyCrops.add(detectCrop(proxyBmp, pMargin, cropMode, hArr, allowBlockFallback, effHints));
                     proxyHints.add(hArr[0]);
                 }
                 if (printScope == BrotherRaster.SCOPE_SMART_AUTO && pl != null) {
@@ -1317,7 +1337,7 @@ public final class Rasterizer {
                     }
                     float pNeuralConf = (!proxyHints.isEmpty() && proxyHints.get(0) != null)
                             ? proxyHints.get(0).confidence : -1f;
-                    if (BrotherRaster.shouldKeepFullPhotoInSmartAuto(pl.lum, pl.w, pl.h, subCand, pNeuralConf)) {
+                    if (BrotherRaster.shouldKeepFullPhotoInSmartAuto(pl.lum, pl.w, pl.h, subCand, pNeuralConf, effHints)) {
                         proxyCrops.clear();
                         proxyHints.clear();
                         proxyCrops.add(null);
@@ -1354,7 +1374,7 @@ public final class Rasterizer {
                 out.add(renderPdfCropDirect(page, proxyBmp, proxyCrops.get(i), hDet, proxyDiv, w300, h300,
                         devicePx, printablePx, rightMargin, targetRows, fixedRows, dieCut,
                         thresholdByte, autoLength, effHalftone, rotationMode, rollMm,
-                        twoColor, fitMode, tuning, false, allowPdfDistortionFix, -1));
+                        twoColor, fitMode, tuning, false, allowPdfDistortionFix, -1, effHints));
             }
             return out;
         } finally {
@@ -1373,7 +1393,8 @@ public final class Rasterizer {
                                                   BrotherRaster.HalftoneTuning tuning,
                                                   boolean customCrop,
                                                   boolean allowDistortionFix,
-                                                  int lockedAutoRotDeg) {
+                                                  int lockedAutoRotDeg,
+                                                  BrotherRaster.SourceHints sourceHints) {
         int[] crop300 = null;
         if (pCrop != null) {
             int x0 = Math.max(0, Math.min(w300 - 2, pCrop[0] * proxyDiv));
@@ -1384,11 +1405,11 @@ public final class Rasterizer {
         }
         float cw = (crop300 != null) ? crop300[2] - crop300[0] + 1 : w300;
         float ch = (crop300 != null) ? crop300[3] - crop300[1] + 1 : h300;
-        boolean digitalScreen = false;
+        boolean flatContent = false;
         if (proxyBmp != null && proxyBmp.getWidth() >= 80 && proxyBmp.getHeight() >= 80) {
             int[] pDims = new int[2];
-            int[] pLum = subsampleCropLuminance(proxyBmp, null, 720, pDims);
-            digitalScreen = BrotherRaster.isAxisAlignedDigitalScreen(pLum, pDims[0], pDims[1]);
+            int[] pLum = subsampleCropLuminance(proxyBmp, pCrop, 720, pDims);
+            flatContent = BrotherRaster.isFlatAxisAlignedContent(pLum, pDims[0], pDims[1], sourceHints);
         }
 
         int rotDeg;
@@ -1444,7 +1465,7 @@ public final class Rasterizer {
                     effFitMode = BrotherRaster.FIT_STRETCH;
                     autoUnstretched = true;
                     aspectFix = tf.aspectFix;
-                } else if (!digitalScreen) {
+                } else if (!flatContent) {
                     fineSkew = BrotherRaster.estimateFineSkewDeg(
                             cropLum, cDims[0], cDims[1], 0, 0, cDims[0] - 1, cDims[1] - 1);
                     if (fineSkew == 0f && neuralHint != null && Math.abs(neuralHint.angleDeg) >= 3.5f) {
@@ -1507,7 +1528,7 @@ public final class Rasterizer {
         int drawH = Math.max(1, Math.round(hDim * scaleY));
 
         float[] pdfMesh300 = null;
-        if (!customCrop && !digitalScreen && neuralHint != null && neuralHint.meshXY != null && neuralHint.meshXY.length >= 162 && crop300 != null) {
+        if (!customCrop && !flatContent && neuralHint != null && neuralHint.meshXY != null && neuralHint.meshXY.length >= 162 && crop300 != null) {
             pdfMesh300 = new float[162];
             for (int i = 0; i < 81; i++) {
                 pdfMesh300[i * 2] = Math.max(0f, Math.min(w300 - 1f, neuralHint.meshXY[i * 2] * proxyDiv));
@@ -1515,7 +1536,7 @@ public final class Rasterizer {
             }
         }
         float[] pdfQuad300 = null;
-        if (!customCrop && !digitalScreen && pdfMesh300 == null && neuralHint != null && neuralHint.quadXY != null
+        if (!customCrop && !flatContent && pdfMesh300 == null && neuralHint != null && neuralHint.quadXY != null
                 && neuralHint.quadXY.length >= 8 && crop300 != null) {
             float[] q300 = new float[8];
             for (int i = 0; i < 4; i++) {
@@ -1595,7 +1616,7 @@ public final class Rasterizer {
                         describe(crop300, rotDeg, halftoneMode, true, autoUnstretched),
                         null, 0, autoUnstretched, pNorm, rotDeg, pDfW, pDfH);
             }
-            byte[] data = packHalftone(dst, thresholdByte, halftoneMode, tuning, digitalScreen ? null : neuralHint);
+            byte[] data = packHalftone(dst, thresholdByte, halftoneMode, tuning, flatContent ? null : neuralHint);
             return new PageRaster(data, null, rows,
                     describe(crop300, rotDeg, halftoneMode, false, autoUnstretched),
                     null, 0, autoUnstretched, pNorm, rotDeg, pDfW, pDfH);

@@ -1,0 +1,1 @@
+Unified the screenshot and photo extraction pipelines into one path guided by EXIF and share provenance (SourceHints). Screenshots of normal photos stay whole, screenshots of tilted parcel photos still get full 3D rectification, and camera photos with EXIF never skip rectification.

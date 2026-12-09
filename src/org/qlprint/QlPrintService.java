@@ -1118,7 +1118,8 @@ public class QlPrintService extends PrintService {
                                 geom.fixedRows, diecut, th, opts.autoLength, opts.autoCrop,
                                 opts.splitMulti, opts.halftoneMode, opts.rotationMode,
                                 rollMm, twoColor, diecut ? opts.fitMode : BrotherRaster.FIT_BOTH,
-                                cropMarginPx, tuning, opts.cropMode, opts.printScope);
+                                cropMarginPx, tuning, opts.cropMode, opts.printScope,
+                                BrotherRaster.SourceHints.PDF);
                         for (Rasterizer.PageRaster pr : pageLabels) {
                             if (pr.info != null && pr.info.length() > 0) {
                                 Log.i(TAG, "Page " + (i + 1) + ": " + pr.info);

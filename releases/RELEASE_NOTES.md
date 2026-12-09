@@ -5,6 +5,12 @@ Archived APKs are stored under `releases/QL-Printer_v<Version>_code<Build>.apk`.
 
 ---
 
+## v3.8.0 (Build 69) — 2026-12-09
+- **Unified Single-Path Extraction & Rendering Pipeline (`BrotherRaster.SourceHints` / `QlLayout` / `Rasterizer` / `SharePrintActivity`):**
+  - Replaced the separate screenshot vs. camera-photo branches in `Rasterizer.detectCrop` / `detectMultiCrops` with a single-pass candidate discovery and unified arbitration pipeline guided by zero-permission ingest provenance (`SourceHints`: camera EXIF tags, share referrer package via `getReferrer()`, `OpenableColumns.DISPLAY_NAME`, MIME type, screen-size match, and PDF/WebView/Text origin)
+  - Separated **outer container provenance** (`isDigitalUiFrame`: modal scrim snapping, UI card filtering, and `mayHavePhoneOsd()`-gated volume-slider exclusion) from **inner label content geometry** (`isFlatAxisAlignedContent` evaluated on the detected label crop itself), so screenshots of normal photos stay whole (checking the central viewport inside gallery/chat bars), screenshots of tilted/curled parcel photos still get full 3D rectification + Sauvola, and camera photos with EXIF never skip camera rectification or trip phone-OSD rules
+  - Updated `docs/ARCHITECTURE.md` and `docs/QLNET.md` to document the unified pipeline and added `SourceHints` + screenshot-of-photo regression tests in `TestLabelNet`
+
 ## v3.7.11 (Build 68) — 2026-12-09
 - **Restore Aspect Recovery & Auto-Rotation for Sideways/Squeezed Label Screenshots (`QlLayout` / `BrotherRaster` / `Rasterizer`):**
   - Added pure-Java `QlLayout.resolveCustomCropTransform` and re-enabled distortion recovery on manual crops (`renderBitmapCustomCrop` / `renderPageCustomCrop`) so cropping down to a sideways or aspect-squeezed Amazon shipping label restores both `90°` auto-rotation and aspect ratio — while still keeping orientation locked and stretch-free for ordinary photos, dark lockscreens, and near-square QR card nudges

@@ -919,6 +919,75 @@ public class TestLabelNet {
         check("v3.7.3 6-arg recommendSmartScope favors QR for QR-dominant or heavily-shrunk labels, never overriding photos",
                 smart6Ok);
 
+        // v3.8.0: Unified pipeline SourceHints classification + container vs content separation
+        BrotherRaster.SourceHints hCam = BrotherRaster.SourceHints.classifyImage(
+                true, false, "com.google.android.apps.photos", "image/jpeg", "PXL_20261209_120000.jpg");
+        BrotherRaster.SourceHints hShotName = BrotherRaster.SourceHints.classifyImage(
+                false, false, "com.amazon.mShop.android.shopping", "image/png", "Screenshot_20261209-120000.png");
+        BrotherRaster.SourceHints hShotSys = BrotherRaster.SourceHints.classifyImage(
+                false, true, "com.android.systemui", "image/png", "image.png");
+        BrotherRaster.SourceHints hUnknown = BrotherRaster.SourceHints.classifyImage(
+                false, false, null, null, null);
+        check("v3.8.0 SourceHints.classifyImage distinguishes camera EXIF, screenshots, and stripped images",
+                hCam.origin == BrotherRaster.SourceHints.ORIGIN_CAMERA_PHOTO
+                && hCam.isCameraOrigin() && !hCam.isDigitalContainer() && !hCam.mayHavePhoneOsd()
+                && hShotName.origin == BrotherRaster.SourceHints.ORIGIN_SCREENSHOT
+                && hShotName.isDigitalContainer() && hShotName.mayHavePhoneOsd()
+                && hShotSys.origin == BrotherRaster.SourceHints.ORIGIN_SCREENSHOT
+                && hUnknown.origin == BrotherRaster.SourceHints.ORIGIN_UNKNOWN && !hUnknown.isCameraOrigin());
+
+        // v3.8.0: Screenshot of a tilted/textured camera photo of a parcel label:
+        // outer frame is digital UI (screenshot), but inner tilted parcel crop is NOT flat!
+        int tw = 320, th = 320;
+        int[] tiltedCropLum = new int[tw * th];
+        for (int y = 0; y < th; y++) {
+            for (int x = 0; x < tw; x++) {
+                // Smooth diagonal lighting + angled sticker edge (non-zero horizontal deltas & diagonal gradient)
+                int bg = 60 + ((x * 23 + y * 19) % 35) + (y / 8);
+                int rx = (int) ((x - 160) * 0.96 - (y - 160) * 0.28);
+                int ry = (int) ((x - 160) * 0.28 + (y - 160) * 0.96);
+                boolean inSticker = Math.abs(rx) < 105 && Math.abs(ry) < 120;
+                tiltedCropLum[y * tw + x] = inSticker ? Math.min(248, 210 + ((x + y * 3) % 19)) : Math.min(255, bg);
+            }
+        }
+        check("v3.8.0 screenshot of tilted parcel photo: container=digitalUi, inner crop=non-flat (rectification stays ON)",
+                BrotherRaster.isDigitalUiFrame(tiltedCropLum, tw, th, hShotName)
+                && !BrotherRaster.isFlatAxisAlignedContent(tiltedCropLum, tw, th, hShotName));
+
+        // v3.8.0: Screenshot of a flat modal QR card -> both container and inner crop are flat digital UI
+        int fw = 320, fh = 400;
+        int[] flatModalLum = new int[fw * fh];
+        Arrays.fill(flatModalLum, 255);
+        for (int y = 0; y < 60; y++) Arrays.fill(flatModalLum, y * fw, (y + 1) * fw, 28);
+        for (int y = 120; y < 280; y++) {
+            for (int x = 80; x < 240; x++) {
+                if (((x / 8) + (y / 8)) % 2 == 0) flatModalLum[y * fw + x] = 0;
+            }
+        }
+        check("v3.8.0 screenshot of flat modal QR card: container=digitalUi AND content=flat (0-deg lock)",
+                BrotherRaster.isDigitalUiFrame(flatModalLum, fw, fh, hShotName)
+                && BrotherRaster.isFlatAxisAlignedContent(flatModalLum, fw, fh, hShotName));
+
+        // v3.8.0: Camera photo with EXIF -> NEVER treated as digital UI or flat digital content
+        check("v3.8.0 camera photo with EXIF never triggers digital UI or skips camera rectification",
+                !BrotherRaster.isDigitalUiFrame(flatModalLum, fw, fh, hCam)
+                && !BrotherRaster.isFlatAxisAlignedContent(flatModalLum, fw, fh, hCam));
+
+        // v3.8.0: Screenshot of a normal continuous-tone photo inside dark Gallery top/bottom bars
+        int gpw = 360, gph = 760;
+        int[] galleryShotLum = new int[gpw * gph];
+        Arrays.fill(galleryShotLum, 16); // solid dark gallery chrome top & bottom
+        for (int y = 160; y < 600; y++) {
+            for (int x = 0; x < gpw; x++) {
+                // Continuous-tone photo in center viewport (mid-tones 75..195, smooth sinusoidal/gradient texture)
+                double wave = 45.0 * Math.sin(x * 0.045) * Math.cos((y - 160) * 0.035);
+                int v = (int) Math.round(130.0 + wave + ((x * 20.0) / gpw) - (((y - 160) * 18.0) / 440.0));
+                galleryShotLum[y * gpw + x] = Math.max(40, Math.min(220, v));
+            }
+        }
+        check("v3.8.0 screenshot of normal photo inside dark Gallery bars stays Full Photo in Smart Auto",
+                BrotherRaster.shouldKeepFullPhotoInSmartAuto(galleryShotLum, gpw, gph, null, -1f, hShotName));
+
         System.out.println(fails == 0 ? "TestLabelNet: ALL PASSED" : fails + " FAILURES");
         if (fails > 0) System.exit(1);
     }

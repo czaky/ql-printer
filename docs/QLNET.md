@@ -50,13 +50,13 @@ Each Stage A proposal is expanded by `+12%` context padding and resampled into a
 
 ---
 
-## 3. Runtime Model + Heuristic Fusion
+## 3. Unified Model + Heuristic + Provenance Fusion
 
-`QlLabelNet` never operates blindly in isolation—its predictions are fused with deterministic geometric and signal-processing checks in `BrotherRaster` and `Rasterizer`:
+`QlLabelNet` runs inside **one unified pipeline** across PDFs, camera photos, screenshots, and webpages—combining neural predictions with deterministic geometry and zero-permission ingest provenance (`BrotherRaster.SourceHints`: camera EXIF, share referrer package, display name, MIME type, screen-size match, or PDF/WebView origin):
 
-- **Digital Screenshots (`isAxisAlignedDigitalScreen`):** Flat phone/web screenshots lock skew to `0.0°`, strip floating Android volume-slider OSD pills, and snap strictly inside white modal cards (`refineDigitalCardCrop`), ignoring non-label chats and settings screens.
-- **Camera Photos (`isPredominantlyPhoto`):** `QlLabelNet` runs first on camera photos. `BrotherRaster.scoreNeuralCandidate` verifies detections using an adaptive indoor-paper ink threshold (`p85 >= 130`, `p90 - p02 >= 55`), requiring high neural confidence (`>= 0.74`) or moderate confidence (`>= 0.54`) paired with a verified 1D/2D barcode (`hasBarcode1D` / `hasMatrixCode2D`). Natural camera photos without labels remain untouched in `Smart Auto`.
-- **Rectification & Dewarping:** When perspective foreshortening or tilt is detected (`isPerspectiveQuadNeeded`), `Rasterizer.rectifyCameraStickerBitmap` expands dark-backdrop corners by `+6.5%`, applies either `3×3` homography (`solveHomography3x3` + `warpPerspectiveLuminance`) or `16.16` fixed-point `9×9` scanline mesh dewarping (`warpMeshLuminance` when curvature `>= 2%`), runs lossless residual fine deskew, and trims remaining exterior desk backdrop via connected-paper flood fill.
+- **Container Provenance (`isDigitalUiFrame`):** Separates the outer container from the content inside it. Confirmed screenshots/webpages (or flat UI fallbacks without camera EXIF) enable modal card scrim snapping (`refineDigitalCardCrop`), non-label UI card filtering, and—only when `mayHavePhoneOsd()` is true—floating Android volume-slider OSD exclusion. Real camera photos (`hasCameraExif`) never trigger phone-OSD or modal-scrim rules.
+- **Single-Pass Arbitration & Photo Protection:** `QlLabelNet` and `detectFramedLabels` are scored together in one pass. `BrotherRaster.scoreNeuralCandidate` verifies detections using an adaptive indoor-paper ink threshold (`p85 >= 130`, `p90 - p02 >= 55`), requiring high neural confidence (`>= 0.74`) or moderate confidence (`>= 0.54`) paired with a verified 1D/2D barcode. Natural photos—including **screenshots of photos** viewed inside dark or light gallery/chat bars—remain untouched in `Smart Auto`.
+- **Content-Level Rectification (`isFlatAxisAlignedContent`):** Evaluated on the **detected label crop itself** rather than blindly on the outer container. Flat UI cards and vector PDFs lock to `0.0°` with zero 3D warp or Sauvola drift, while physical labels—including **screenshots of tilted or curled parcel photos**—still run `Rasterizer.rectifyCameraStickerBitmap` (`+6.5%` dark-backdrop expansion, `3×3` homography or `9×9` scanline mesh dewarp, lossless fine deskew, connected-paper backdrop trim, and neural-gated Sauvola + unsharp).
 
 ---
 
