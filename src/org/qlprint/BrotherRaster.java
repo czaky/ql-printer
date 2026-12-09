@@ -86,6 +86,13 @@ public final class BrotherRaster {
         return QlLayout.detectDistortedLabelTransform(lum, w, h, printablePx, targetRows, dieCut, neuralRot90Prob, neuralRot180Prob, neuralAspectFix);
     }
 
+    public static AutoLayoutTransform resolveCustomCropTransform(int[] lum, int w, int h,
+                                                                 int printablePx, int targetRows,
+                                                                 boolean dieCut,
+                                                                 int lockedAutoRotDeg) {
+        return QlLayout.resolveCustomCropTransform(lum, w, h, printablePx, targetRows, dieCut, lockedAutoRotDeg);
+    }
+
     public static int[] computeBlocks(long[] rowInk, int gapPx) {
         return QlLayout.computeBlocks(rowInk, gapPx);
     }

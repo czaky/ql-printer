@@ -5,6 +5,13 @@ Archived APKs are stored under `releases/QL-Printer_v<Version>_code<Build>.apk`.
 
 ---
 
+## v3.7.11 (Build 68) — 2026-12-09
+- **Restore Aspect Recovery & Auto-Rotation for Sideways/Squeezed Label Screenshots (`QlLayout` / `BrotherRaster` / `Rasterizer`):**
+  - Added pure-Java `QlLayout.resolveCustomCropTransform` and re-enabled distortion recovery on manual crops (`renderBitmapCustomCrop` / `renderPageCustomCrop`) so cropping down to a sideways or aspect-squeezed Amazon shipping label restores both `90°` auto-rotation and aspect ratio — while still keeping orientation locked and stretch-free for ordinary photos, dark lockscreens, and near-square QR card nudges
+  - Fixed `QlLayout.detectFramedLabels` clustering thick dark-mode phone UI bars (`> 16 px` tall) into fake border lines that previously shadowed `QlLabelNet` and inner dashed shipping labels
+  - Relaxed the white-paper Guard 1 threshold in `detectDistortedLabelTransform` only when a real 1D/2D barcode is present (up to `65%` dark chrome / `25%` bright paper) and removed the coarse `720 px` `SCOPE_FULL_PAGE` barcode pre-gate so thin squeezed barcodes aren't aliased away
+  - Added regression tests in `TestRotate` covering manual crops of sideways/squeezed and unstretched UPS labels, dark-chrome screenshots, lockscreens, photos, and near-square QR cards
+
 ## v3.7.10 (Build 67) — 2026-12-08
 - **F-Droid readiness:** `build.sh` gains an `UNSIGNED=1` mode that stops after `zipalign` (`build/aligned.apk`) so external packagers can sign; two builds are byte-identical (deterministic packaging)
 - **Store metadata:** added `fastlane/metadata/android/` (en-US, de-DE, es-ES, pl-PL, ru-RU titles, descriptions and changelog) and a draft `fdroid/org.qlprint.yml` with submission notes in `docs/FDROID.md`

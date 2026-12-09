@@ -59,20 +59,7 @@ public final class QlLayout {
         int step = maxDim > 900 ? (maxDim + 899) / 900 : 1;
         int sw = Math.max(1, w / step);
         int sh = Math.max(1, h / step);
-        int[] work;
-        if (step == 1) {
-            work = lum;
-        } else {
-            work = new int[sw * sh];
-            for (int y = 0; y < sh; y++) {
-                int sy = Math.min(h - 1, y * step);
-                int srcRow = sy * w;
-                int dstRow = y * sw;
-                for (int x = 0; x < sw; x++) {
-                    work[dstRow + x] = lum[srcRow + Math.min(w - 1, x * step)];
-                }
-            }
-        }
+        int[] work = (step == 1) ? lum : subsampleLuminance(lum, w, h, step, sw, sh);
 
         final int thr = 185;
         int totalPx = sw * sh;
@@ -85,13 +72,16 @@ public final class QlLayout {
             if (v >= 65 && v <= 195) midGrayPx++;
             if (v >= 205) brightPaperPx++;
         }
-        // Guard 1: White-paper document precondition (blocks dark-mode screenshots & dark album covers)
-        if (darkPx * 100L > totalPx * 40L || brightPaperPx * 100L < totalPx * 45L) {
+        boolean hasAnyBarcode = QlSymbology.hasBarcode1D(work, sw, sh, 0, 0, sw - 1, sh - 1)
+                || QlSymbology.hasMatrixCode2D(work, sw, sh, 0, 0, sw - 1, sh - 1);
+        // Guard 1: White-paper document precondition (blocks dark-mode screenshots & dark album covers).
+        // When a real 1D/2D barcode is present, allow dark app/status chrome up to 65% of the frame.
+        int maxDarkPct = hasAnyBarcode ? 65 : 40;
+        int minBrightPct = hasAnyBarcode ? 25 : 45;
+        if (darkPx * 100L > totalPx * maxDarkPct || brightPaperPx * 100L < totalPx * minBrightPct) {
             return new AutoLayoutTransform(stdRot, false, false, 1.0f);
         }
         // Guard 2: Continuous-tone photo rejection (photos without barcodes must never auto-stretch)
-        boolean hasAnyBarcode = QlSymbology.hasBarcode1D(work, sw, sh, 0, 0, sw - 1, sh - 1)
-                || QlSymbology.hasMatrixCode2D(work, sw, sh, 0, 0, sw - 1, sh - 1);
         if (QlHalftone.isPredominantlyPhoto(work, sw, sh)
                 || (midGrayPx * 100L > totalPx * 22L && !hasAnyBarcode)) {
             return new AutoLayoutTransform(stdRot, false, false, 1.0f);
@@ -394,6 +384,72 @@ public final class QlLayout {
         return new AutoLayoutTransform(finalStdRot, false, false, 1.0f);
     }
 
+    private static int[] subsampleLuminance(int[] lum, int w, int h, int step, int sw, int sh) {
+        int[] work = new int[sw * sh];
+        for (int y = 0; y < sh; y++) {
+            int sy = Math.min(h - 1, y * step);
+            int srcRow = sy * w;
+            int dstRow = y * sw;
+            for (int x = 0; x < sw; x++) {
+                work[dstRow + x] = lum[srcRow + Math.min(w - 1, x * step)];
+            }
+        }
+        return work;
+    }
+
+    /**
+     * Evaluates orientation and aspect-distortion recovery for a user-adjusted custom crop.
+     * Preserves {@code lockedAutoRotDeg} for ordinary photos, dark UI screenshots, and
+     * near-square nudges so crop handles never jitter-flip, while restoring both aspect
+     * ratio and auto-rotation whenever the cropped region is a distorted or clearly
+     * sideways barcode/shipping label.
+     */
+    public static AutoLayoutTransform resolveCustomCropTransform(int[] lum, int w, int h,
+                                                                 int printablePx, int targetRows,
+                                                                 boolean dieCut,
+                                                                 int lockedAutoRotDeg) {
+        boolean hasValidLock = (lockedAutoRotDeg == 0 || lockedAutoRotDeg == 90
+                || lockedAutoRotDeg == 180 || lockedAutoRotDeg == 270);
+        int fallbackRot = hasValidLock
+                ? lockedAutoRotDeg
+                : (shouldRotateToFill(w, h, printablePx, targetRows) ? 90 : 0);
+        if (lum == null || w < 64 || h < 64 || lum.length < w * h
+                || printablePx <= 0 || targetRows <= 0) {
+            return new AutoLayoutTransform(fallbackRot, false, false, 1.0f);
+        }
+        AutoLayoutTransform tf = detectDistortedLabelTransform(
+                lum, w, h, printablePx, targetRows, dieCut, -1f, -1f, 1.0f);
+        if (tf.autoStretch) {
+            return tf;
+        }
+        if (!hasValidLock) {
+            return tf;
+        }
+        float aspect = Math.max(w, h) / (float) Math.max(1, Math.min(w, h));
+        if (aspect >= 1.22f && (tf.rotDeg % 180) != (lockedAutoRotDeg % 180)) {
+            int maxDim = Math.max(w, h);
+            int step = maxDim > 900 ? (maxDim + 899) / 900 : 1;
+            int sw = Math.max(1, w / step);
+            int sh = Math.max(1, h / step);
+            int[] work = (step == 1) ? lum : subsampleLuminance(lum, w, h, step, sw, sh);
+            int totalPx = sw * sh;
+            int darkPx = 0;
+            int brightPx = 0;
+            for (int i = 0; i < totalPx; i++) {
+                int v = work[i];
+                if (v < 185) darkPx++;
+                if (v >= 205) brightPx++;
+            }
+            boolean hasBarcode = QlSymbology.hasBarcode1D(work, sw, sh, 0, 0, sw - 1, sh - 1)
+                    || QlSymbology.hasMatrixCode2D(work, sw, sh, 0, 0, sw - 1, sh - 1);
+            if (hasBarcode && darkPx * 100L <= totalPx * 45L && brightPx * 100L >= totalPx * 40L
+                    && !QlHalftone.isPredominantlyPhoto(work, sw, sh)) {
+                return new AutoLayoutTransform(tf.rotDeg, false, false, 1.0f);
+            }
+        }
+        return new AutoLayoutTransform(lockedAutoRotDeg, false, false, 1.0f);
+    }
+
     /**
      * Detects content blocks from the per-row ink profile. A gap larger than
      * {@code gapPx} pixels ends the current block.
@@ -660,7 +716,10 @@ public final class QlLayout {
                     if (cur[2] > gX1) gX1 = cur[2];
                 }
             }
-            hLines.add(new int[]{(gStart + gEnd) / 2, gX0, gX1});
+            // Reject thick dark UI slabs masquerading as horizontal border lines.
+            if (gEnd - gStart <= 16) {
+                hLines.add(new int[]{(gStart + gEnd) / 2, gX0, gX1});
+            }
         }
         if (hLines.size() < 2) return result;
 

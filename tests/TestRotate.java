@@ -550,7 +550,103 @@ public class TestRotate {
             check("v3.5.1 continuous-tone photo " + pw + "x" + ph + " never auto-stretches ("
                     + "stretch=" + rPhoto.autoStretch + ", fix=" + rPhoto.aspectFix + ")",
                     !rPhoto.autoStretch && Math.abs(rPhoto.aspectFix - 1.0f) < 1e-4f);
+            BrotherRaster.AutoLayoutTransform rPhotoCrop = BrotherRaster.resolveCustomCropTransform(
+                    pLum, pw, ph, 1200, 1822, true, 0);
+            check("v3.7.11 custom-crop photo " + pw + "x" + ph + " preserves locked rot=0 & no stretch",
+                    rPhotoCrop.rotDeg == 0 && !rPhotoCrop.autoStretch && Math.abs(rPhotoCrop.aspectFix - 1.0f) < 1e-4f);
         }
+
+        // v3.7.11 regression 1: Manual crop of sideways + squeezed Amazon label (lockedAutoRotDeg=0)
+        // must recover both rotDeg=90 and aspectFix on die-cut and continuous rolls
+        BrotherRaster.AutoLayoutTransform rCustomAmzDie = BrotherRaster.resolveCustomCropTransform(
+                toLum(amazonStretched), 800, 1200, 1200, 1878, true, 0);
+        check("v3.7.11 custom-crop sideways+squeezed Amazon (die-cut) -> rot=90 + autoStretch ("
+                + String.format(java.util.Locale.US, "rot=%d stretch=%s fix=%.2f",
+                rCustomAmzDie.rotDeg, rCustomAmzDie.autoStretch, rCustomAmzDie.aspectFix) + ")",
+                rCustomAmzDie.rotDeg == 90 && rCustomAmzDie.autoStretch && rCustomAmzDie.aspectFix >= 1.35f);
+        BrotherRaster.AutoLayoutTransform rCustomAmzCont = BrotherRaster.resolveCustomCropTransform(
+                toLum(amazonStretched), 800, 1200, 696, 1044, false, 0);
+        check("v3.7.11 custom-crop sideways+squeezed Amazon (continuous) -> rot=90 + autoStretch ("
+                + String.format(java.util.Locale.US, "rot=%d stretch=%s fix=%.2f",
+                rCustomAmzCont.rotDeg, rCustomAmzCont.autoStretch, rCustomAmzCont.aspectFix) + ")",
+                rCustomAmzCont.rotDeg == 90 && rCustomAmzCont.autoStretch && rCustomAmzCont.aspectFix >= 1.35f);
+
+        // v3.7.11 regression 2: Manual crop of sideways unstretched UPS label (1200x800, locked=0)
+        // must unlock rotation to 90 deg without stretching
+        BrotherRaster.AutoLayoutTransform rCustomSideways = BrotherRaster.resolveCustomCropTransform(
+                toLum(rotUnstretched), 1200, 800, 1200, 1878, true, 0);
+        check("v3.7.11 custom-crop sideways unstretched label -> unlocks rot=90, no stretch ("
+                + "rot=" + rCustomSideways.rotDeg + ", stretch=" + rCustomSideways.autoStretch + ")",
+                rCustomSideways.rotDeg == 90 && !rCustomSideways.autoStretch);
+
+        // v3.7.11 regression 3: Manual crop safety — dark lockscreen (full + landscape slice) and
+        // near-square QR card (800x760) must keep locked rot=0 and never stretch
+        BrotherRaster.AutoLayoutTransform rLockCrop = BrotherRaster.resolveCustomCropTransform(
+                toLum(darkLock), 401, 900, 1200, 1822, true, 0);
+        BufferedImage darkLockLand = darkLock.getSubimage(0, 260, 401, 280);
+        BrotherRaster.AutoLayoutTransform rLockLandCrop = BrotherRaster.resolveCustomCropTransform(
+                toLum(darkLockLand), 401, 280, 1200, 1822, true, 0);
+        check("v3.7.11 custom-crop dark lockscreen (full & landscape slice) stays rot=0, no stretch",
+                rLockCrop.rotDeg == 0 && !rLockCrop.autoStretch && Math.abs(rLockCrop.aspectFix - 1.0f) < 1e-4f
+                && rLockLandCrop.rotDeg == 0 && !rLockLandCrop.autoStretch && Math.abs(rLockLandCrop.aspectFix - 1.0f) < 1e-4f);
+
+        BufferedImage nearSqQr = new BufferedImage(800, 760, BufferedImage.TYPE_INT_RGB);
+        Graphics2D gns = nearSqQr.createGraphics();
+        gns.setColor(Color.WHITE);
+        gns.fillRect(0, 0, 800, 760);
+        gns.setColor(Color.BLACK);
+        gns.setFont(new Font("SansSerif", Font.BOLD, 34));
+        gns.drawString("Drop off at any Staples", 80, 90);
+        // Simple 2D QR pattern centered
+        int qx = 220, qy = 170, cell = 12;
+        for (int r = 0; r < 29; r++) {
+            for (int c = 0; c < 29; c++) {
+                boolean finder = (r < 7 && c < 7) || (r < 7 && c >= 22) || (r >= 22 && c < 7);
+                boolean dark = finder
+                        ? (r == 0 || r == 6 || c == 0 || c == 6 || c == 22 || c == 28 || r == 22 || r == 28
+                        || ((r >= 2 && r <= 4) && (c >= 2 && c <= 4 || c >= 24 && c <= 26))
+                        || ((r >= 24 && r <= 26) && (c >= 2 && c <= 4)))
+                        : (((r * 7 + c * 13) % 3) == 0);
+                if (dark) gns.fillRect(qx + c * cell, qy + r * cell, cell, cell);
+            }
+        }
+        gns.dispose();
+        BrotherRaster.AutoLayoutTransform rNearSq = BrotherRaster.resolveCustomCropTransform(
+                toLum(nearSqQr), 800, 760, 1200, 1822, true, 0);
+        check("v3.7.11 custom-crop near-square QR card (800x760) stays locked rot=0, no stretch",
+                rNearSq.rotDeg == 0 && !rNearSq.autoStretch);
+
+        // v3.7.11 regression 4: Dark-mode phone screenshot wrapping a sideways+squeezed white label
+        // must not produce a fake dark-bar framed box, and full-frame distortion recovery still works
+        BufferedImage darkShot = new BufferedImage(1080, 2400, BufferedImage.TYPE_INT_RGB);
+        Graphics2D gds = darkShot.createGraphics();
+        gds.setColor(new Color(0x14, 0x18, 0x1E));
+        gds.fillRect(0, 0, 1080, 2400);
+        gds.setColor(Color.WHITE);
+        gds.fillRect(40, 420, 1000, 1500);
+        gds.drawImage(amazonStretched, 60, 440, 960, 1460, null);
+        gds.dispose();
+        int[] darkShotLum = toLum(darkShot);
+        int dsStep = 3, dsW = 1080 / dsStep, dsH = 2400 / dsStep;
+        int[] dsSub = new int[dsW * dsH];
+        for (int y = 0; y < dsH; y++) {
+            for (int x = 0; x < dsW; x++) {
+                dsSub[y * dsW + x] = darkShotLum[y * dsStep * 1080 + x * dsStep];
+            }
+        }
+        java.util.List<int[]> dsFramed = BrotherRaster.detectFramedLabels(dsSub, dsW, dsH);
+        boolean okNoDarkBar = true;
+        for (int[] f : dsFramed) {
+            if (f[1] * dsStep < 300 || f[3] * dsStep > 2050) okNoDarkBar = false;
+        }
+        check("v3.7.11 dark-mode screenshot never produces fake dark-bar framed box (count=" + dsFramed.size() + ")",
+                okNoDarkBar);
+        BrotherRaster.AutoLayoutTransform rDarkShot = BrotherRaster.detectDistortedLabelTransform(
+                darkShotLum, 1080, 2400, 1200, 1822, true, -1f, -1f, 1.0f);
+        check("v3.7.11 dark-chrome screenshot w/ sideways+squeezed label recovers rot=90 + autoStretch ("
+                + String.format(java.util.Locale.US, "rot=%d stretch=%s fix=%.2f",
+                rDarkShot.rotDeg, rDarkShot.autoStretch, rDarkShot.aspectFix) + ")",
+                rDarkShot.rotDeg == 90 && rDarkShot.autoStretch);
 
         System.out.println(fails == 0 ? "TestRotate: ALL PASSED" : fails + " FAILURES");
         if (fails > 0) System.exit(1);

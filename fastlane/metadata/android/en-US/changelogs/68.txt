@@ -1,0 +1,1 @@
+Restored auto-rotation and aspect-ratio recovery for sideways and squeezed Amazon shipping-label screenshots (both auto-cropped and manually cropped), and fixed dark-mode phone UI bars interfering with framed-label detection — while keeping dark lockscreens and natural photos protected from false stretching.

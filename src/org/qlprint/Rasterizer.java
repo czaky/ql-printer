@@ -836,9 +836,7 @@ public final class Rasterizer {
             boolean allowDist = true;
             if (printScope == BrotherRaster.SCOPE_FULL_PAGE && src.getWidth() >= 64 && src.getHeight() >= 64) {
                 PageLum pl = subsampleForLayout(src);
-                allowDist = !BrotherRaster.isPredominantlyPhoto(pl.lum, pl.w, pl.h)
-                        && (BrotherRaster.hasBarcode1D(pl.lum, pl.w, pl.h, 0, 0, pl.w - 1, pl.h - 1)
-                        || BrotherRaster.hasMatrixCode2D(pl.lum, pl.w, pl.h, 0, 0, pl.w - 1, pl.h - 1));
+                allowDist = !BrotherRaster.isPredominantlyPhoto(pl.lum, pl.w, pl.h);
             }
             out.add(renderBitmapWithCrop(src, null, null, devicePx, printablePx, rightMargin,
                     targetRows, fixedRows, dieCut, thresholdByte, autoLength,
@@ -1071,6 +1069,20 @@ public final class Rasterizer {
                 float areaH = dieCut ? fixedRows : (autoLength ? MAX_ROWS : targetRows);
                 rotDeg = BrotherRaster.shouldRotateToFill(cw, ch, printablePx, areaH) ? 90 : 0;
             }
+            if (fitMode == BrotherRaster.FIT_BOTH && allowDistortionFix) {
+                int[] cDims = new int[2];
+                int[] cropLum = subsampleCropLuminance(src, crop, 900, cDims);
+                int probeTargetRows = dieCut ? fixedRows
+                        : (autoLength ? Math.round(printablePx * 1.5f) : targetRows);
+                BrotherRaster.AutoLayoutTransform tf = BrotherRaster.resolveCustomCropTransform(
+                        cropLum, cDims[0], cDims[1], printablePx, probeTargetRows, dieCut, lockedAutoRotDeg);
+                rotDeg = tf.rotDeg;
+                if (tf.autoStretch) {
+                    effFitMode = BrotherRaster.FIT_STRETCH;
+                    autoUnstretched = true;
+                    aspectFix = tf.aspectFix;
+                }
+            }
         } else {
             float areaH = dieCut ? fixedRows : (autoLength ? MAX_ROWS : targetRows);
             rotDeg = BrotherRaster.shouldRotateToFill(cw, ch, printablePx, areaH) ? 90 : 0;
@@ -1188,7 +1200,7 @@ public final class Rasterizer {
                 ? BrotherRaster.HALFTONE_SHARP : halftoneMode;
         return renderBitmapWithCrop(src, customCrop, null, devicePx, printablePx, rightMargin,
                 targetRows, fixedRows, dieCut, thresholdByte, autoLength, effHt, rotationMode,
-                rollMm, twoColor, fitMode, tuning, true, false, lockedAutoRotDeg);
+                rollMm, twoColor, fitMode, tuning, true, true, lockedAutoRotDeg);
     }
 
     /** Renders a PDF page directly from vectors using an explicit normalized crop [nx0, ny0, nx1, ny1]. */
@@ -1222,7 +1234,7 @@ public final class Rasterizer {
             return renderPdfCropDirect(page, proxyBmp, pCrop, null, proxyDiv, w300, h300,
                     devicePx, printablePx, rightMargin, targetRows, fixedRows, dieCut,
                     thresholdByte, autoLength, effHt, rotationMode, rollMm, twoColor, fitMode,
-                    tuning, true, false, lockedAutoRotDeg);
+                    tuning, true, true, lockedAutoRotDeg);
         } finally {
             proxyBmp.recycle();
         }
@@ -1265,9 +1277,7 @@ public final class Rasterizer {
                 proxyCrops.add(null);
                 if (printScope == BrotherRaster.SCOPE_FULL_PAGE && pw >= 64 && ph >= 64) {
                     PageLum plFull = subsampleForLayout(proxyBmp);
-                    allowPdfDistortionFix = !BrotherRaster.isPredominantlyPhoto(plFull.lum, plFull.w, plFull.h)
-                            && (BrotherRaster.hasBarcode1D(plFull.lum, plFull.w, plFull.h, 0, 0, plFull.w - 1, plFull.h - 1)
-                            || BrotherRaster.hasMatrixCode2D(plFull.lum, plFull.w, plFull.h, 0, 0, plFull.w - 1, plFull.h - 1));
+                    allowPdfDistortionFix = !BrotherRaster.isPredominantlyPhoto(plFull.lum, plFull.w, plFull.h);
                 }
             } else if (printScope == BrotherRaster.SCOPE_BARCODE_QR_ONLY) {
                 proxyCrops.add(detectSymbologyCrop(proxyBmp, pMargin, true));
@@ -1401,6 +1411,20 @@ public final class Rasterizer {
             } else {
                 float areaH = dieCut ? fixedRows : (autoLength ? MAX_ROWS : targetRows);
                 rotDeg = BrotherRaster.shouldRotateToFill(cw, ch, printablePx, areaH) ? 90 : 0;
+            }
+            if (fitMode == BrotherRaster.FIT_BOTH && allowDistortionFix && proxyBmp != null) {
+                int[] cDims = new int[2];
+                int[] cropLum = subsampleCropLuminance(proxyBmp, pCrop, 900, cDims);
+                int probeTargetRows = dieCut ? fixedRows
+                        : (autoLength ? Math.round(printablePx * 1.5f) : targetRows);
+                BrotherRaster.AutoLayoutTransform tf = BrotherRaster.resolveCustomCropTransform(
+                        cropLum, cDims[0], cDims[1], printablePx, probeTargetRows, dieCut, lockedAutoRotDeg);
+                rotDeg = tf.rotDeg;
+                if (tf.autoStretch) {
+                    effFitMode = BrotherRaster.FIT_STRETCH;
+                    autoUnstretched = true;
+                    aspectFix = tf.aspectFix;
+                }
             }
         } else {
             float areaH = dieCut ? fixedRows : (autoLength ? MAX_ROWS : targetRows);
