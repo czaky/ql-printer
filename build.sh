@@ -2,14 +2,15 @@
 # Builds the QL-Printer APK.
 # Requires: JDK 11+, Android build-tools (aapt2, d8, zipalign, apksigner), and android.jar.
 # Usage:    BT=/path/to/build-tools AJ=/path/to/android.jar ./build.sh
+#           (UNSIGNED=1 stops after zipalign and leaves build/aligned.apk for external signing)
 set -e
 
 BT="${BT:?Set environment variable BT to Android build-tools directory (aapt2, d8, ...)}"
 AJ="${AJ:?Set environment variable AJ to android.jar}"
 
 # Version (override via environment variables if needed):
-VERSION_CODE="${VERSION_CODE:-66}"
-VERSION_NAME="${VERSION_NAME:-3.7.9}"
+VERSION_CODE="${VERSION_CODE:-67}"
+VERSION_NAME="${VERSION_NAME:-3.7.10}"
 ARCHIVE_DIR="releases"
 
 cd "$(dirname "$0")"
@@ -61,6 +62,13 @@ with zipfile.ZipFile(tmp_apk, "w") as zout:
 os.replace(tmp_apk, src_apk)
 PY
 "$BT/zipalign" -f 4 build/base.apk build/aligned.apk
+
+if [ "${UNSIGNED:-0}" = "1" ]; then
+    # Reproducible-build / F-Droid mode: stop after zipalign; the packager signs the APK itself.
+    echo
+    echo "Built (unsigned, zipaligned): $(pwd)/build/aligned.apk"
+    exit 0
+fi
 
 echo "[6/6] Signing APK ..."
 # keytool may live only in the JDK bin directory (not on PATH)

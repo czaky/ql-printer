@@ -1,0 +1,19 @@
+QL-Printer to natywna usługa drukowania dla Androida i aplikacja „Udostępnij i drukuj” dla termicznych drukarek etykiet Brother QL (od QL-500 do QL-1115NWB). Wszystko działa na urządzeniu: bez chmury, kont, reklam, śledzenia i zewnętrznych bibliotek.
+
+<b>Dwa sposoby drukowania</b>
+• Ze standardowego okna drukowania Androida w dowolnej aplikacji, z opcjonalnym szybkim podglądem.
+• Lub Udostępnij → Drukuj etykietę dla plików PDF, zdjęć, zrzutów ekranu, stron WWW, adresów URL, zaznaczonego tekstu i etykiet z szybkim tekstem.
+
+<b>Inteligentne wykrywanie etykiet</b>
+• Wbudowany lokalny detektor neuronowy oraz kontrole geometrii i kodów QR/kreskowych wyodrębniają etykiety wysyłkowe, druki zwrotów i karty QR ze zrzutów i zdjęć, a zwykłe zdjęcia i dokumenty zostają w całości.
+• Przeciągaj uchwyty kadrowania w podglądzie na żywo; adaptacyjny półton zachowuje ostrość zdjęć i kodów QR; obsługiwane są dwukolorowe rolki czarno-czerwone.
+
+<b>Obsługa drukarki</b>
+• Automatycznie znajduje drukarki Brother QL w sieci Wi-Fi (mDNS i skanowanie sieci LAN), naprawia zmiany adresu DHCP i drukuje także przez Bluetooth.
+• Na bieżąco odczytuje szerokość rolki, typ etykiety wykrawanej i stan drukarki oraz ostrzega o otwartej pokrywie, braku nośnika lub zacięciu.
+• Ponowny wydruk ostatniej etykiety jednym dotknięciem i domyślny limit długości chroniący przed niekontrolowanym drukiem.
+
+<b>Obsługiwane drukarki i nośniki</b>
+18 modeli, w tym QL-710W, QL-720NW, QL-810W, QL-820NWB, QL-1060N i QL-1110NWB (przetestowana sprzętowo). Rolki ciągłe od 12 do 103 mm i 16 rozmiarów etykiet wykrawanych Brother DK.
+
+Android 5.0 lub nowszy. Języki: angielski, niemiecki, hiszpański, polski, rosyjski.

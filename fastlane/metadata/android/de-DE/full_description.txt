@@ -1,0 +1,19 @@
+QL-Printer ist ein nativer Android-Druckdienst und Teilen-zum-Drucken-App für Brother-QL-Thermo-Etikettendrucker (QL-500 bis QL-1115NWB). Alles läuft auf dem Gerät: keine Cloud, keine Konten, keine Werbung, kein Tracking und keine externen Bibliotheken.
+
+<b>Zwei Wege zum Drucken</b>
+• Aus jeder App über den normalen Android-Druckdialog, optional mit Sofort-Vorschau.
+• Oder Teilen → Etikett drucken für PDFs, Fotos, Screenshots, Webseiten, URLs, markierten Text und Schnelltext-Etiketten.
+
+<b>Intelligente Etikett-Erkennung</b>
+• Ein eingebauter, lokaler Neuronal-Detektor sowie Geometrie- und QR-/Barcode-Prüfungen finden Versandetiketten, Retourenscheine und QR-Karten in Screenshots und Fotos; normale Fotos und Dokumente bleiben vollständig.
+• Zuschneide-Griffe in der Live-Vorschau ziehen; adaptives Halbtonraster hält Fotos und QR-Codes scharf; zweifarbige Schwarz/Rot-Rollen werden unterstützt.
+
+<b>Druckerverwaltung</b>
+• Findet Brother-QL-Drucker im WLAN automatisch (mDNS plus LAN-Suche), korrigiert geänderte DHCP-Adressen und druckt auch per Bluetooth.
+• Liest Rollenbreite, Stanzetikett-Typ und Druckerstatus live aus und warnt bei offener Abdeckung, fehlendem Medium oder Stau.
+• Letztes Etikett mit einem Tipp erneut drucken; Standard-Längenlimit verhindert Endlosdrucke.
+
+<b>Unterstützte Drucker und Medien</b>
+18 Modelle, darunter QL-710W, QL-720NW, QL-810W, QL-820NWB, QL-1060N und QL-1110NWB (hardwaregetestet). Endlosrollen von 12 mm bis 103 mm und 16 Brother-DK-Stanzformate.
+
+Android 5.0 oder neuer. Sprachen: Englisch, Deutsch, Spanisch, Polnisch, Russisch.

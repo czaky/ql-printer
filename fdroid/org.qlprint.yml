@@ -1,0 +1,38 @@
+# Draft fdroiddata metadata for the official f-droid.org submission.
+# Copy to <fdroiddata>/metadata/org.qlprint.yml and open a merge request
+# against https://gitlab.com/fdroid/fdroiddata (see docs/FDROID.md).
+
+Categories:
+  - System
+  - Connectivity
+License: GPL-3.0-only
+AuthorName: czaky
+WebSite: https://github.com/czaky/ql-printer
+SourceCode: https://github.com/czaky/ql-printer
+IssueTracker: https://github.com/czaky/ql-printer/issues
+Changelog: https://github.com/czaky/ql-printer/blob/HEAD/releases/RELEASE_NOTES.md
+
+AutoName: QL-Printer
+
+RepoType: git
+Repo: https://github.com/czaky/ql-printer.git
+
+Builds:
+  - versionName: 3.7.10
+    versionCode: 67
+    commit: v3.7.10
+    output: build/aligned.apk
+    build:
+      - UNSIGNED=1 BT=$$SDK$$/build-tools/34.0.0 AJ=$$SDK$$/platforms/android-35/android.jar ./build.sh
+
+# Optional, once F-Droid's build is confirmed byte-identical to the GitHub release APK:
+# F-Droid then publishes the upstream-signed APK, so sideloaded/Obtainium and F-Droid
+# installs update each other. Leave commented for a first submission (F-Droid signs).
+#Binaries: https://github.com/czaky/ql-printer/releases/download/v%v/QL-Printer.apk
+#AllowedAPKSigningKeys: 62b345421be41f23d95f0326e151d662dd07f461bf09a09da640534fafc4c263
+
+AutoUpdateMode: Version
+UpdateCheckMode: Tags
+UpdateCheckData: build.sh|VERSION_CODE="\$\{VERSION_CODE:-(\d+)\}"|.|VERSION_NAME="\$\{VERSION_NAME:-([\d.]+)\}"
+CurrentVersion: 3.7.10
+CurrentVersionCode: 67

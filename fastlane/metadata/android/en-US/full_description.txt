@@ -1,0 +1,19 @@
+QL-Printer is a native Android print service and Share-to-Print app for Brother QL thermal label printers (QL-500 through QL-1115NWB). It works fully on-device: no cloud relay, no accounts, no ads, no tracking, and no external libraries.
+
+<b>Two ways to print</b>
+• Print from any app's standard Android Print dialog, with an optional instant preview popup.
+• Or use Share → Print Label for PDFs, photos, screenshots, webpages, URLs, selected text and Quick Text labels.
+
+<b>Smart label extraction</b>
+• An embedded on-device neural detector plus geometric and QR/barcode checks isolate shipping labels, return slips and QR cards from screenshots and photos, and keep ordinary photos and documents whole.
+• Drag the crop handles in the live preview; adaptive halftoning keeps photos and QR codes crisp, and 2-colour black/red rolls are supported.
+
+<b>Printer handling</b>
+• Finds Brother QL printers on your Wi-Fi automatically (mDNS plus LAN sweep), heals changed DHCP addresses, and can also print over Bluetooth.
+• Reads live roll size, die-cut label type and printer status, and warns about cover open, no media or jams.
+• One-tap reprint of the last label and a default length cap to prevent runaway prints.
+
+<b>Supported printers and media</b>
+18 models including QL-710W, QL-720NW, QL-810W, QL-820NWB, QL-1060N and QL-1110NWB (hardware-tested). Continuous rolls from 12 mm to 103 mm and 16 Brother DK die-cut sizes.
+
+Android 5.0 or newer. Languages: English, German, Spanish, Polish, Russian.

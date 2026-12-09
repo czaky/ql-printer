@@ -9,7 +9,7 @@
 [![QLNet: Pure-Java INT8](https://img.shields.io/badge/QLNet-Pure--Java%20INT8-blue)](docs/QLNET.md)
 [![i18n: 5 languages](https://img.shields.io/badge/i18n-EN%20%7C%20DE%20%7C%20ES%20%7C%20PL%20%7C%20RU-informational)](res/xml/locales_config.xml)
 [![Android 5.0+](https://img.shields.io/badge/Android-5.0%2B-3DDC84?logo=android&logoColor=white)](AndroidManifest.xml)
-[![Release v3.7.9](https://img.shields.io/badge/release-v3.7.9-blue)](releases/)
+[![Release v3.7.10](https://img.shields.io/badge/release-v3.7.10-blue)](releases/)
 [![License: GPL v3](https://img.shields.io/badge/license-GPLv3-blue.svg)](LICENSE)
 
 [Releases / APKs](releases/) · [Architecture](docs/ARCHITECTURE.md) · [QLNet Neural Engine](docs/QLNET.md) · [Changelog](releases/RELEASE_NOTES.md) · [Contributing](CONTRIBUTING.md)
@@ -89,6 +89,7 @@ Rendered directly by `org.qlprint.QlLabelNet` and `BrotherRaster` on synthetic d
 
 ## Documentation
 
+- **[F-Droid submission notes](docs/FDROID.md)** — unsigned reproducible build mode, fastlane metadata and the fdroiddata recipe.
 - **[Software Design & Architecture](docs/ARCHITECTURE.md)** — Strict pure-Java core boundary, module map, dual print pipelines, Smart Scope rectification, `16×16` adaptive halftoning, multi-protocol telemetry fusion, and streaming memory architecture.
 - **[QLNet (`QLN8`) Neural Engine & Training Guide](docs/QLNET.md)** — Two-stage architecture, pure-Java ART ARMv8.2 `SDOT` INT8 runtime, binary format, permissibly licensed public datasets, and reproducible PyTorch QAT training instructions.
 - **[Contributing](CONTRIBUTING.md)** — Code layout, CI verification gates, and pull-request guidelines.

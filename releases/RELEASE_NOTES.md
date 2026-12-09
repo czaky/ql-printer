@@ -5,6 +5,12 @@ Archived APKs are stored under `releases/QL-Printer_v<Version>_code<Build>.apk`.
 
 ---
 
+## v3.7.10 (Build 67) — 2026-12-08
+- **F-Droid readiness:** `build.sh` gains an `UNSIGNED=1` mode that stops after `zipalign` (`build/aligned.apk`) so external packagers can sign; two builds are byte-identical (deterministic packaging)
+- **Store metadata:** added `fastlane/metadata/android/` (en-US, de-DE, es-ES, pl-PL, ru-RU titles, descriptions and changelog) and a draft `fdroid/org.qlprint.yml` with submission notes in `docs/FDROID.md`
+- **CI / releases:** tagged builds now sign with the project key from GitHub secrets (refusing to publish otherwise), and the GitHub Release body is taken from this file; the Code Quality gate compiles tests/tools on the plain JDK
+- **README:** Obtainium one-tap install link and manual steps
+
 ## v3.7.9 (Build 66) — 2026-12-08
 - **Thread-safety (`SharePrintActivity` / `SettingsActivity`):** print and preview workers now render from an immutable UI-thread snapshot of all options, crops, rotations, checked items and cached files instead of reading live activity fields; the selected preview index is only written on the UI thread; the Settings printer-selection race (worker writing `selectedPrinterId`) is gone via a side-effect-free `peekActivePrinter()`
 - **Bluetooth (`QlBluetooth`):** RFCOMM connects now have a 4 s (status) / 8 s (print) watchdog so an unreachable printer can no longer hang the worker; discovery is cancelled before connecting; the discovery receiver is registered `RECEIVER_NOT_EXPORTED`

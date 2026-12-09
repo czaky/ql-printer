@@ -1,0 +1,1 @@
+Thread-safe print and preview rendering, Bluetooth connect timeout, smoother crop dragging, localized accessibility labels, dead-code cleanup. First release prepared for F-Droid (unsigned reproducible build mode).
