@@ -67,7 +67,9 @@ Rendered directly by `org.qlprint.QlLabelNet` and `BrotherRaster` on synthetic d
 
 ## Install
 
-1. Download the latest APK from [releases/](releases/) (or track GitHub Releases with **Obtainium**).
+1. Get the latest APK from [GitHub Releases](https://github.com/czaky/ql-printer/releases/latest) (SHA-256 checksum attached), **or** track it with [Obtainium](https://github.com/ImranR98/Obtainium) for automatic updates:
+   - [**Add QL-Printer to Obtainium**](obtainium://add/https://github.com/czaky/ql-printer) (one tap, if Obtainium is installed), or in Obtainium choose **Add App** and paste `https://github.com/czaky/ql-printer`.
+   - Releases are signed with a fixed key, so updates install over any earlier sideloaded build.
 2. Install on your Android device (**Android 5.0+**).
 3. Open **QL-Printer** — it automatically scans your Wi-Fi for Brother QL printers (or tap **Auto-Scan** / **+ By IP**) and lets you run a **Test Print**.
 4. Tap **Print Settings** (or Android *Settings → Connected devices → Connection preferences → Printing*) and enable **QL-Printer**.
