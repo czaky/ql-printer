@@ -351,16 +351,22 @@ public final class QlLayout {
         float glyphFix = Math.max(0.45f, Math.min(2.30f, 1.38f / Math.max(0.25f, p60)));
         boolean classicStretch = (p60 < 0.92f && corr > 1.22f && restored >= 1.02f && restored <= 2.10f)
                 || (p60 > 2.05f && corr < 0.82f && restored >= 1.02f && restored <= 1.95f);
+        boolean condensedSidewaysStretch = textVertical && hasAnyBarcode
+                && textWinCount >= 8 && ratioCount >= 40
+                && sumVarCols >= sumVarRows * 1.80 && normCols >= normRows * 1.60
+                && p60 <= 1.05f && corr >= 1.35f && restored >= 1.15f && restored <= 2.15f;
         boolean landscapeSquash = textHorizontal && p60 < 0.90f && glyphFix >= 1.25f;
         boolean neuralCorroborated = (p60 < 1.08f && neuralAspectFix >= 1.18f)
                 || (p60 > 1.80f && neuralAspectFix <= 0.84f);
         boolean hasStretchEvidence = hasAnyBarcode || neuralCorroborated
                 || (textWinCount >= 6 && ratioCount >= 25 && midGrayPx * 100L <= totalPx * 18L);
-        if (hasStretchEvidence && (classicStretch || landscapeSquash || neuralCorroborated)) {
-            float fusedFix = glyphFix;
-            if ((glyphFix > 1.0f && neuralAspectFix > 1.08f)
-                    || (glyphFix < 1.0f && neuralAspectFix < 0.92f)) {
-                fusedFix = Math.max(0.45f, Math.min(2.30f, 0.72f * glyphFix + 0.28f * neuralAspectFix));
+        if (hasStretchEvidence && (classicStretch || condensedSidewaysStretch || landscapeSquash || neuralCorroborated)) {
+            float fusedFix = (condensedSidewaysStretch && !classicStretch && !landscapeSquash && !neuralCorroborated)
+                    ? Math.max(1.25f, Math.min(2.10f, corr))
+                    : glyphFix;
+            if ((fusedFix > 1.0f && neuralAspectFix > 1.08f)
+                    || (fusedFix < 1.0f && neuralAspectFix < 0.92f)) {
+                fusedFix = Math.max(0.45f, Math.min(2.30f, 0.72f * fusedFix + 0.28f * neuralAspectFix));
             }
             return new AutoLayoutTransform(alignedRot4, true, true, fusedFix);
         }

@@ -1,6 +1,7 @@
 import org.qlprint.BrotherRaster;
 import org.qlprint.QlLayout;
 
+import java.awt.BasicStroke;
 import java.awt.Color;
 import java.awt.Font;
 import java.awt.Graphics2D;
@@ -647,6 +648,71 @@ public class TestRotate {
                 + String.format(java.util.Locale.US, "rot=%d stretch=%s fix=%.2f",
                 rDarkShot.rotDeg, rDarkShot.autoStretch, rDarkShot.aspectFix) + ")",
                 rDarkShot.rotDeg == 90 && rDarkShot.autoStretch);
+
+        // v3.8.1 regression 1: Real ISO/IEC 16023 3-ring white-center UPS MaxiCode bullseye
+        // (11 alternating runs D-L-D-L-D-[L]-D-L-D-L-D), both unstretched and 1.75x vertically squeezed
+        BufferedImage mcCircle = new BufferedImage(320, 320, BufferedImage.TYPE_INT_RGB);
+        Graphics2D gmc = mcCircle.createGraphics();
+        gmc.setColor(Color.WHITE);
+        gmc.fillRect(0, 0, 320, 320);
+        gmc.setColor(Color.BLACK);
+        gmc.setStroke(new BasicStroke(6f));
+        gmc.drawOval(160 - 42, 160 - 42, 84, 84);
+        gmc.drawOval(160 - 27, 160 - 27, 54, 54);
+        gmc.drawOval(160 - 12, 160 - 12, 24, 24);
+        gmc.dispose();
+        float mcNormFix = BrotherRaster.estimateGeometricAspectFix(toLum(mcCircle), 320, 320);
+        check("v3.8.1 unstretched 3-ring white-center MaxiCode bullseye -> aspectFix == 1.00 (" + mcNormFix + ")",
+                Math.abs(mcNormFix - 1.0f) < 0.02f);
+
+        BufferedImage mcVertOval = new BufferedImage(320, 420, BufferedImage.TYPE_INT_RGB);
+        Graphics2D gmo = mcVertOval.createGraphics();
+        gmo.setColor(Color.WHITE);
+        gmo.fillRect(0, 0, 320, 420);
+        gmo.setColor(Color.BLACK);
+        gmo.setStroke(new BasicStroke(5f));
+        // 1.75x taller than wide (matching sideways Amazon UPS screenshot: fw/fh ~ 0.57)
+        gmo.drawOval(160 - 32, 210 - 56, 64, 112);
+        gmo.drawOval(160 - 21, 210 - 37, 42, 74);
+        gmo.drawOval(160 - 10, 210 - 17, 20, 34);
+        gmo.dispose();
+        float mcOvalFix = BrotherRaster.estimateGeometricAspectFix(toLum(mcVertOval), 320, 420);
+        check("v3.8.1 1.75x vertically-squeezed 3-ring white-center MaxiCode -> rawFix ~ 0.57 ("
+                + String.format(java.util.Locale.US, "%.3f", mcOvalFix) + ")",
+                mcOvalFix >= 0.50f && mcOvalFix <= 0.65f);
+
+        // v3.8.1 regression 2: Condensed-font sideways+squeezed barcode label (no MaxiCode, p60 ~ 1.00)
+        // stretched into 1200x1512 must still recover rot=90 + autoStretch on 62mm roll & die-cut
+        BufferedImage condLbl = new BufferedImage(1200, 1512, BufferedImage.TYPE_INT_RGB);
+        Graphics2D gcl = condLbl.createGraphics();
+        gcl.setColor(Color.WHITE);
+        gcl.fillRect(0, 0, 1200, 1512);
+        gcl.setColor(Color.BLACK);
+        // Horizontal bars (vertical 1D barcode after 90-deg CCW rotation)
+        for (int y = 260; y < 1260; y += 14) {
+            int bh = ((y / 14) % 3 == 0) ? 7 : 4;
+            gcl.fillRect(620, y, 220, bh);
+        }
+        // Rotated 90 CCW condensed text lines (squeezed horizontally so bw/bh ~ 0.95..1.02)
+        AffineTransform saveAt = gcl.getTransform();
+        gcl.translate(0, 1512);
+        gcl.rotate(-Math.PI / 2.0);
+        gcl.scale(1.45, 0.95);
+        gcl.setFont(new Font("SansSerif", Font.BOLD, 34));
+        for (int row = 0; row < 6; row++) {
+            gcl.drawString("UPS GROUND TRACKING 1Z 196 1F4 90 3022", 80, 120 + row * 78);
+        }
+        gcl.setTransform(saveAt);
+        gcl.dispose();
+        BrotherRaster.AutoLayoutTransform rCond62 = BrotherRaster.detectDistortedLabelTransform(
+                toLum(condLbl), 1200, 1512, 696, 1044, false, -1f, -1f, 1.0f);
+        BrotherRaster.AutoLayoutTransform rCondDc = BrotherRaster.detectDistortedLabelTransform(
+                toLum(condLbl), 1200, 1512, 1200, 1822, true, -1f, -1f, 1.0f);
+        check("v3.8.1 condensed-font sideways+squeezed barcode label (no MaxiCode) recovers rot=90 + autoStretch ("
+                + String.format(java.util.Locale.US, "62mm:rot=%d/str=%s/fix=%.2f dc:rot=%d/str=%s/fix=%.2f",
+                rCond62.rotDeg, rCond62.autoStretch, rCond62.aspectFix,
+                rCondDc.rotDeg, rCondDc.autoStretch, rCondDc.aspectFix) + ")",
+                rCond62.rotDeg == 90 && rCond62.autoStretch && rCondDc.rotDeg == 90 && rCondDc.autoStretch);
 
         System.out.println(fails == 0 ? "TestRotate: ALL PASSED" : fails + " FAILURES");
         if (fails > 0) System.exit(1);

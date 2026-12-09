@@ -259,7 +259,138 @@ public final class QlSymbology {
                 return Math.abs(med - 1.0f) >= 0.08f ? med : 1.0f;
             }
         }
+
+        // Cue B2: ISO/IEC 16023 3-ring white-center bullseye scanner (real UPS MaxiCode:
+        // 11 alternating runs D0 L1 D2 L3 D4 [L5 white center] D6 L7 D8 L9 D10).
+        float[] mcRatios = new float[32];
+        int mcCnt = 0;
+        int[] r11 = new int[11];
+        int[] v11 = new int[11];
+        for (int y = 8; y < h - 8 && mcCnt < mcRatios.length; y += 2) {
+            int row = y * w;
+            int x = 0;
+            while (x < w && lum[row + x] >= thr) x++;
+            while (x < w && mcCnt < mcRatios.length) {
+                int start = x;
+                boolean ok = true;
+                int fw = 0;
+                int maxHRun = 0;
+                for (int s = 0; s < 11; s++) {
+                    boolean wantDark = (s % 2 == 0);
+                    int s0 = x;
+                    while (x < w && ((lum[row + x] < thr) == wantDark)) x++;
+                    int len = x - s0;
+                    if (len <= 0) { ok = false; break; }
+                    r11[s] = len;
+                    fw += len;
+                    if (len > maxHRun) maxHRun = len;
+                }
+                if (ok) {
+                    boolean hSym = (fw >= 18 && fw <= maxSym && r11[5] >= 2 && maxHRun <= fw / 3);
+                    for (int m = 0; m < 5 && hSym; m++) {
+                        if (Math.abs(r11[m] - r11[10 - m]) > Math.max(2, (r11[m] + r11[10 - m]) / 2)) {
+                            hSym = false;
+                        }
+                    }
+                    if (hSym) {
+                        int cx = start + r11[0] + r11[1] + r11[2] + r11[3] + r11[4] + r11[5] / 2;
+                        if (cx >= 0 && cx < w && lum[y * w + cx] >= thr) {
+                            int yT = y;
+                            while (yT > 0 && lum[(yT - 1) * w + cx] >= thr) yT--;
+                            int yB = y;
+                            while (yB + 1 < h && lum[(yB + 1) * w + cx] >= thr) yB++;
+                            v11[5] = yB - yT + 1;
+                            int cy = (yT + yB) / 2;
+                            boolean vOk = (v11[5] >= 2 && Math.abs(cy - y) <= Math.max(3, v11[5]));
+                            int py = yT - 1;
+                            for (int s = 4; s >= 0 && vOk; s--) {
+                                boolean wantDark = (s % 2 == 0);
+                                int p0 = py;
+                                while (py >= 0 && ((lum[py * w + cx] < thr) == wantDark)) py--;
+                                v11[s] = p0 - py;
+                                if (v11[s] <= 0) vOk = false;
+                            }
+                            py = yB + 1;
+                            for (int s = 6; s <= 10 && vOk; s++) {
+                                boolean wantDark = (s % 2 == 0);
+                                int p0 = py;
+                                while (py < h && ((lum[py * w + cx] < thr) == wantDark)) py++;
+                                v11[s] = py - p0;
+                                if (v11[s] <= 0) vOk = false;
+                            }
+                            if (vOk) {
+                                int fh = 0;
+                                int maxVRun = 0;
+                                for (int s = 0; s < 11; s++) {
+                                    fh += v11[s];
+                                    if (v11[s] > maxVRun) maxVRun = v11[s];
+                                }
+                                boolean vSym = (fh >= 18 && fh <= maxSym && maxVRun <= fh / 3);
+                                for (int m = 0; m < 5 && vSym; m++) {
+                                    if (Math.abs(v11[m] - v11[10 - m]) > Math.max(2, (v11[m] + v11[10 - m]) / 2)) {
+                                        vSym = false;
+                                    }
+                                }
+                                if (vSym) {
+                                    float ratio = fw / (float) fh;
+                                    if (ratio >= 0.42f && ratio <= 2.35f) {
+                                        float rx = (fw - r11[0]) * 0.5f;
+                                        float ry = (fh - v11[0]) * 0.5f;
+                                        float gx = (fw - 2 * r11[0] - r11[1]) * 0.5f;
+                                        float gy = (fh - 2 * v11[0] - v11[1]) * 0.5f;
+                                        int diagDark = 0;
+                                        int diagLight = 0;
+                                        final float c45 = 0.7071f;
+                                        for (int sgnX = -1; sgnX <= 1; sgnX += 2) {
+                                            for (int sgnY = -1; sgnY <= 1; sgnY += 2) {
+                                                int ox = Math.round(cx + sgnX * rx * c45);
+                                                int oy = Math.round(cy + sgnY * ry * c45);
+                                                int ix = Math.round(cx + sgnX * gx * c45);
+                                                int iy = Math.round(cy + sgnY * gy * c45);
+                                                if (hasPixelIn3x3(lum, w, h, ox, oy, thr, true)) diagDark++;
+                                                if (hasPixelIn3x3(lum, w, h, ix, iy, thr, false)) diagLight++;
+                                            }
+                                        }
+                                        if (diagDark >= 3 && diagLight >= 3) {
+                                            mcRatios[mcCnt++] = ratio;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    x = start + r11[0] + r11[1];
+                } else {
+                    while (x < w && lum[row + x] >= thr) x++;
+                }
+            }
+        }
+        if (mcCnt >= 2) {
+            java.util.Arrays.sort(mcRatios, 0, mcCnt);
+            float med = mcRatios[mcCnt / 2];
+            int inliers = 0;
+            for (int i = 0; i < mcCnt; i++) {
+                if (Math.abs(mcRatios[i] - med) <= Math.max(0.10f, med * 0.10f)) inliers++;
+            }
+            if (inliers >= 2) {
+                return Math.abs(med - 1.0f) >= 0.08f ? med : 1.0f;
+            }
+        }
         return 1.0f;
+    }
+
+    private static boolean hasPixelIn3x3(int[] lum, int w, int h, int px, int py, int thr, boolean wantDark) {
+        int x0 = Math.max(0, px - 1);
+        int x1 = Math.min(w - 1, px + 1);
+        int y0 = Math.max(0, py - 1);
+        int y1 = Math.min(h - 1, py + 1);
+        for (int y = y0; y <= y1; y++) {
+            int off = y * w;
+            for (int x = x0; x <= x1; x++) {
+                if ((lum[off + x] < thr) == wantDark) return true;
+            }
+        }
+        return false;
     }
 
     /**

@@ -1,0 +1,1 @@
+Fixed auto-rotation and aspect-ratio recovery on real sideways and squeezed Amazon UPS label screenshots by adding a 3-ring white-center MaxiCode bullseye ellipse detector and condensed-font sideways stretch detection.

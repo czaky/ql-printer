@@ -5,6 +5,12 @@ Archived APKs are stored under `releases/QL-Printer_v<Version>_code<Build>.apk`.
 
 ---
 
+## v3.8.1 (Build 70) — 2026-12-09
+- **Fix Sideways + Squeezed Amazon UPS Label Screenshot Recovery (`QlSymbology` / `QlLayout`):**
+  - Added an ISO/IEC 16023 3-ring white-center MaxiCode bullseye/ellipse scanner (`11` symmetric alternating runs + 45° diagonal ring verification) to `QlSymbology.estimateGeometricAspectFix` so real UPS MaxiCode bullseyes recover exact aspect ratio (`~1.74×`) and `90°` auto-rotation
+  - Added `condensedSidewaysStretch` handling in `QlLayout.detectDistortedLabelTransform` for condensed-font sideways squeezed barcode labels without a MaxiCode (`p60 <= 1.05`, strong vertical text + 1D/2D barcode + `corr >= 1.35`)
+  - Verified on the real Amazon mobile WebView screenshot (`1200×1512` dashed UPS label on both `62 mm` continuous rolls and `103×164 mm` die-cut labels) and added regression tests in `TestRotate`
+
 ## v3.8.0 (Build 69) — 2026-12-09
 - **Unified Single-Path Extraction & Rendering Pipeline (`BrotherRaster.SourceHints` / `QlLayout` / `Rasterizer` / `SharePrintActivity`):**
   - Replaced the separate screenshot vs. camera-photo branches in `Rasterizer.detectCrop` / `detectMultiCrops` with a single-pass candidate discovery and unified arbitration pipeline guided by zero-permission ingest provenance (`SourceHints`: camera EXIF tags, share referrer package via `getReferrer()`, `OpenableColumns.DISPLAY_NAME`, MIME type, screen-size match, and PDF/WebView/Text origin)
