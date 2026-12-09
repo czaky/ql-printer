@@ -29,7 +29,23 @@ jobs:
           yes | "$SDKMANAGER" --licenses >/dev/null || true
           "$SDKMANAGER" --install "platforms;android-35" "build-tools;34.0.0" >/dev/null
 
+      - name: Restore release signing key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+              echo "ERROR: KEYSTORE_BASE64 secret is missing; refusing to publish an APK signed with a throwaway key."
+              exit 1
+            fi
+            echo "No KEYSTORE_BASE64 secret: build will use a throwaway key (not published)."
+          else
+            echo "$KEYSTORE_BASE64" | base64 -d > keystore.jks
+          fi
+
       - name: Build & verify release APK
+        env:
+          KS_PASS: ${{ secrets.KS_PASS }}
         run: |
           BT=/usr/local/lib/android/sdk/build-tools/34.0.0
           AJ=/usr/local/lib/android/sdk/platforms/android-35/android.jar
