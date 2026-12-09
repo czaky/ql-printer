@@ -16,7 +16,7 @@
 # QL-Printer
 
 **Print from any Android app to a Brother QL label printer. Locally, in one tap.**
-QL-Printer is a free, open-source Android print service and *Share → Print Label* app. It finds your printer on Wi-Fi, crops the shipping label or return QR code out of whatever you share (a PDF, a screenshot, a crooked photo of a parcel), and prints it at exactly the right size. No cloud, no account, no ads, no tracking.
+QL-Printer is a free, open-source Android print service and *Share → Print Label* app. It finds your printer on Wi-Fi, crops the shipping label or return QR code out of whatever you share (a return-QR screenshot, a shipping-label PDF, an order page), and prints it at exactly the right size. No cloud, no account, no ads, no tracking.
 
 [Install](#install) · [What it does](#what-it-does) · [Supported printers](#supported-printers) · [FAQ](#faq) · [Build it](#build--test) · [Changelog](releases/RELEASE_NOTES.md)
 
@@ -32,7 +32,7 @@ QL-Printer fixes that. Share the thing, check the preview, press **Print**.
 
 | | |
 |---|---|
-| **Crops the label for you** | A small on-device neural detector plus QR/barcode and layout checks find the shipping label, RMA slip or return QR card inside a page, screenshot or photo, then straighten it. Ordinary photos and documents stay whole. One-tap chips (*Label · QR code · Full page*) override it. |
+| **Crops the label for you** | A small on-device neural detector plus QR/barcode and layout checks find the shipping label, RMA slip or return QR card inside a page or screenshot (it can even straighten a photo of a label), and crop it cleanly. Ordinary photos and documents stay whole. One-tap chips (*Label · QR code · Full page*) override it. |
 | **Fits any roll** | Continuous rolls from 12 mm to 103 mm and 16 Brother die-cut sizes. Labels are 29–250 mm long (auto-fitted to the content, or up to 3 m if you opt in). |
 | **Works from everywhere** | The normal Android **Print** dialog (with an optional instant preview) or **Share → Print Label** for PDFs, photos, screenshots, web pages, URLs and selected text. Quick Text makes a label from a few words. |
 | **Finds your printer** | Wi-Fi discovery (mDNS plus a LAN sweep), Bluetooth printing, and automatic recovery when your router hands out a new IP address. |
@@ -44,7 +44,7 @@ QL-Printer fixes that. Share the thing, check the preview, press **Print**.
 
 Real output of the on-device engine on synthetic demo inputs (random, non-routable barcodes):
 
-![Smart extraction: untrimmed PDF, tilted photo and return-QR screenshot become clean labels](docs/smart-extraction-demo.png)
+![Smart extraction: untrimmed PDF, return-QR screenshot and even a tilted photo become clean labels](docs/smart-extraction-demo.png)
 
 And the app itself on a Pixel 10 Pro (addresses and barcodes replaced with placeholders):
 
@@ -73,11 +73,11 @@ And the app itself on a Pixel 10 Pro (addresses and barcodes replaced with place
 |---|---|---|
 | Roll length | Preset sizes | **Any length**, auto-fitted to the content |
 | Untrimmed shipping PDF | Whole page, shrunk | **Label cropped out**, rotated to fill the roll |
-| Tilted parcel photo | Printed as-is | **Detected, straightened, backdrop removed** |
 | Return-QR screenshot | Includes status bar and dimmed scrim | **Card-only crop** |
 | Share-to-Print | Separate companion app | **Built in**, with a live preview in mm or inches |
 | Printer status | Limited | **Live roll, cover, jam and empty alerts** |
 | Source and size | Closed source | **GPLv3**, about 3 MB, no third-party libraries |
+| Photo of a label (bonus) | Printed as-is | **Detected, straightened, backdrop removed** |
 
 For a server-based alternative, see [`brother_ql`](https://github.com/pklaus/brother_ql) and its web UIs. QL-Printer is the phone-native counterpart: no Raspberry Pi in between.
 
