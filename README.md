@@ -9,7 +9,7 @@
   <a href="LICENSE"><img alt="License: GPL v3" src="https://img.shields.io/badge/license-GPLv3-blue.svg"></a>
   <a href="AndroidManifest.xml"><img alt="Android 5.0+" src="https://img.shields.io/badge/Android-5.0%2B-3DDC84?logo=android&logoColor=white"></a>
   <a href="build.sh"><img alt="Dependencies: 0" src="https://img.shields.io/badge/dependencies-0-success"></a>
-  <a href="https://apps.obtainium.imranr.dev/redirect.html?r=obtainium://add/https://github.com/czaky/ql-printer"><img alt="Get it on Obtainium" src="https://img.shields.io/badge/Obtainium-add%20to%20app-8A2BE2"></a>
+  <a href="https://apps.obtainium.imranr.dev/redirect?r=obtainium%3A%2F%2Fadd%2Fhttps%3A%2F%2Fgithub.com%2Fczaky%2Fql-printer"><img alt="Get it on Obtainium" src="https://img.shields.io/badge/Obtainium-add%20to%20app-8A2BE2"></a>
   <a href="docs/FDROID.md"><img alt="F-Droid: submission prepared" src="https://img.shields.io/badge/F--Droid-submission%20prepared-lightgrey"></a>
 </p>
 
@@ -52,7 +52,7 @@ And the app itself on a Pixel 10 Pro (addresses and barcodes replaced with place
 
 ## Install
 
-1. **Get the APK.** Download it from [GitHub Releases](https://github.com/czaky/ql-printer/releases/latest) (SHA-256 attached), or track releases with [Obtainium](https://github.com/ImranR98/Obtainium) for automatic updates: [**add QL-Printer to Obtainium**](https://apps.obtainium.imranr.dev/redirect.html?r=obtainium://add/https://github.com/czaky/ql-printer), or paste `https://github.com/czaky/ql-printer` into *Add App*. An official F-Droid listing is in preparation (see [docs/FDROID.md](docs/FDROID.md)). Releases use a fixed signing key, so updates install over earlier sideloaded builds.
+1. **Get the APK.** Download it from [GitHub Releases](https://github.com/czaky/ql-printer/releases/latest) (SHA-256 attached), or track releases with [Obtainium](https://github.com/ImranR98/Obtainium) for automatic updates: [**add QL-Printer to Obtainium**](https://apps.obtainium.imranr.dev/redirect?r=obtainium%3A%2F%2Fadd%2Fhttps%3A%2F%2Fgithub.com%2Fczaky%2Fql-printer), or paste `https://github.com/czaky/ql-printer` into *Add App*. An official F-Droid listing is in preparation (see [docs/FDROID.md](docs/FDROID.md)). Releases use a fixed signing key, so updates install over earlier sideloaded builds.
 2. **Open QL-Printer.** It scans your Wi-Fi for Brother QL printers (or tap **Auto-Scan** / **+ By IP**). Run a **Test Print**.
 3. **Turn on the print service.** Tap **Print Settings**, or go to Android *Settings → Connected devices → Connection preferences → Printing*, and enable **QL-Printer**.
 4. **Print.** Use any app's **Print** menu, or **Share → Print Label**.
