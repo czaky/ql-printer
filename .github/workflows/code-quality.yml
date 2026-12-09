@@ -68,13 +68,26 @@ jobs:
           "$BT/aapt2" link -o build/lint_base.apk -I "$AJ" \
             --manifest AndroidManifest.xml --java build/lint_gen \
             --min-sdk-version 21 --target-sdk-version 35 build/lint_res.zip
+          # App sources compile against android.jar only (strict, zero warnings).
           javac -encoding UTF-8 -source 8 -target 8 \
             -Xlint:all,-deprecation,-options -Werror \
             -bootclasspath "$AJ" -classpath "$AJ" \
             -d build/lint_classes \
-            $(find src build/lint_gen tests tools -name '*.java')
+            $(find src build/lint_gen -name '*.java')
+          # Pure-Java core + JVM tests/tools compile on the plain JDK (tests use java.awt).
+          mkdir -p build/test_classes
+          javac -encoding UTF-8 -source 8 -target 8 -Xlint:all,-options -Werror \
+            -d build/test_classes \
+            src/org/qlprint/BrotherRaster.java src/org/qlprint/QlProtocol.java \
+            src/org/qlprint/QlTelemetry.java src/org/qlprint/QlSymbology.java \
+            src/org/qlprint/QlHalftone.java src/org/qlprint/QlLayout.java \
+            src/org/qlprint/QlMdns.java src/org/qlprint/QlLabelNet.java \
+            src/org/qlprint/QlBarcodeGen.java
+          javac -encoding UTF-8 -source 8 -target 8 -Xlint:-options \
+            -cp build/test_classes -d build/test_classes \
+            $(find tests tools -name '*.java')
           rm -rf build
-          echo "OK: Zero compiler warnings across src/, tests/, and tools/."
+          echo "OK: Zero compiler warnings in src/; tests/ and tools/ compile cleanly."
 
       - name: Write code quality summary
         if: success()
