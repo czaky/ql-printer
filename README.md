@@ -1,126 +1,123 @@
+<p align="center">
+  <img src="docs/banner.png" alt="QL-Printer: print shipping labels and return QR codes from any Android app to Brother QL printers" width="100%">
+</p>
+
+<p align="center">
+  <a href="https://github.com/czaky/ql-printer/releases/latest"><img alt="Release" src="https://img.shields.io/github/v/release/czaky/ql-printer?label=release"></a>
+  <a href="https://github.com/czaky/ql-printer/actions/workflows/tests.yml"><img alt="Tests & Build" src="https://github.com/czaky/ql-printer/actions/workflows/tests.yml/badge.svg"></a>
+  <a href="https://github.com/czaky/ql-printer/actions/workflows/code-quality.yml"><img alt="Code Quality" src="https://github.com/czaky/ql-printer/actions/workflows/code-quality.yml/badge.svg"></a>
+  <a href="LICENSE"><img alt="License: GPL v3" src="https://img.shields.io/badge/license-GPLv3-blue.svg"></a>
+  <a href="AndroidManifest.xml"><img alt="Android 5.0+" src="https://img.shields.io/badge/Android-5.0%2B-3DDC84?logo=android&logoColor=white"></a>
+  <a href="build.sh"><img alt="Dependencies: 0" src="https://img.shields.io/badge/dependencies-0-success"></a>
+  <a href="https://apps.obtainium.imranr.dev/redirect.html?r=obtainium://add/https://github.com/czaky/ql-printer"><img alt="Get it on Obtainium" src="https://img.shields.io/badge/Obtainium-add%20to%20app-8A2BE2"></a>
+  <a href="docs/FDROID.md"><img alt="F-Droid: submission prepared" src="https://img.shields.io/badge/F--Droid-submission%20prepared-lightgrey"></a>
+</p>
+
 # QL-Printer
 
-**Zero-cloud Android Print Service & 1-Tap Share-to-Print for Brother QL thermal label printers — automatic neural label extraction, any roll length, live multi-protocol telemetry, and region-adaptive halftoning.**
+**Print from any Android app to a Brother QL label printer. Locally, in one tap.**
+QL-Printer is a free, open-source Android print service and *Share → Print Label* app. It finds your printer on Wi-Fi, crops the shipping label or return QR code out of whatever you share (a PDF, a screenshot, a crooked photo of a parcel), and prints it at exactly the right size. No cloud, no account, no ads, no tracking.
 
-[![Tests & Build](https://github.com/czaky/ql-printer/actions/workflows/tests.yml/badge.svg)](https://github.com/czaky/ql-printer/actions/workflows/tests.yml)
-[![Code Quality](https://github.com/czaky/ql-printer/actions/workflows/code-quality.yml/badge.svg)](https://github.com/czaky/ql-printer/actions/workflows/code-quality.yml)
-[![Protocol: brother_ql byte-verified](https://img.shields.io/badge/protocol-brother__ql%20byte--verified-brightgreen)](tools/run_tests.sh)
-[![Dependencies: 0](https://img.shields.io/badge/dependencies-0-success)](build.sh)
-[![QLNet: Pure-Java INT8](https://img.shields.io/badge/QLNet-Pure--Java%20INT8-blue)](docs/QLNET.md)
-[![i18n: 5 languages](https://img.shields.io/badge/i18n-EN%20%7C%20DE%20%7C%20ES%20%7C%20PL%20%7C%20RU-informational)](res/xml/locales_config.xml)
-[![Android 5.0+](https://img.shields.io/badge/Android-5.0%2B-3DDC84?logo=android&logoColor=white)](AndroidManifest.xml)
-[![GitHub Release](https://img.shields.io/github/v/release/czaky/ql-printer?label=release)](https://github.com/czaky/ql-printer/releases/latest)
-[![Get it on Obtainium](https://img.shields.io/badge/Obtainium-add%20to%20app-8A2BE2)](https://apps.obtainium.imranr.dev/redirect.html?r=obtainium://add/https://github.com/czaky/ql-printer)
-[![F-Droid: submission prepared](https://img.shields.io/badge/F--Droid-submission%20prepared-lightgrey)](docs/FDROID.md)
-[![License: GPL v3](https://img.shields.io/badge/license-GPLv3-blue.svg)](LICENSE)
-
-[Releases](https://github.com/czaky/ql-printer/releases/latest) · [Architecture](docs/ARCHITECTURE.md) · [QLNet Neural Engine](docs/QLNET.md) · [Changelog](releases/RELEASE_NOTES.md) · [Contributing](CONTRIBUTING.md)
+[Install](#install) · [What it does](#what-it-does) · [Supported printers](#supported-printers) · [FAQ](#faq) · [Build it](#build--test) · [Changelog](releases/RELEASE_NOTES.md)
 
 ---
 
-## Overview
+## Why it exists
 
-Brother QL printers are *continuous-roll* thermal printers designed to cut labels to any length. **QL-Printer** (`org.qlprint`) unlocks the full hardware natively on Android—with **zero external dependencies**, **zero native `.so` libraries**, and **zero cloud relays** (`~3.0 MB` self-contained APK including the embedded `2.73 MiB` pure-Java `QLN8` neural label detector).
+Brother's QL printers are great: a roll of paper, any label length, no ink. But printing a return label from your phone is a chore: the official app fights you over paper sizes, a full A4 shipping PDF gets shrunk into an unreadable thumbnail, and a QR code screenshot comes out with the status bar and the dimmed background attached.
 
-![End-to-End Architecture](docs/architecture.svg)
+QL-Printer fixes that. Share the thing, check the preview, press **Print**.
 
----
+## What it does
 
-## App Interface & Live Engine Showcase
+| | |
+|---|---|
+| **Crops the label for you** | A small on-device neural detector plus QR/barcode and layout checks find the shipping label, RMA slip or return QR card inside a page, screenshot or photo, then straighten it. Ordinary photos and documents stay whole. One-tap chips (*Label · QR code · Full page*) override it. |
+| **Fits any roll** | Continuous rolls from 12 mm to 103 mm and 16 Brother die-cut sizes. Labels are 29–250 mm long (auto-fitted to the content, or up to 3 m if you opt in). |
+| **Works from everywhere** | The normal Android **Print** dialog (with an optional instant preview) or **Share → Print Label** for PDFs, photos, screenshots, web pages, URLs and selected text. Quick Text makes a label from a few words. |
+| **Finds your printer** | Wi-Fi discovery (mDNS plus a LAN sweep), Bluetooth printing, and automatic recovery when your router hands out a new IP address. |
+| **Knows the printer's state** | Reads the live roll size, label type and status, and warns about open cover, no paper or jams *before* you print. Re-print the last label in one tap. |
+| **Sharp output** | Text stays crisp, photos and QR codes get adaptive halftoning, and 2-colour black/red rolls (DK-22251) are supported. |
+| **Private by design** | Everything runs on your phone. About 3 MB, no third-party libraries, no native code, GPLv3. English, German, Spanish, Polish and Russian. Light and dark themes. |
 
-### Android Share-to-Print & Live Telemetry UI
-Real Android screenshots captured on a Pixel 10 Pro showing live multi-protocol telemetry, 4-port health, true-aspect physical paper rulers, Smart Scope chips, and the pinned **Copies + Print** bar (all network IDs, addresses, and barcodes sanitized with synthetic placeholders):
+## See it work
 
-![Android App Screenshots](docs/phone-screenshots.png)
+Real output of the on-device engine on synthetic demo inputs (random, non-routable barcodes):
 
-### Real-Time `QLN8` Extraction, Rectification, Adaptive Halftoning & 2-Color Output
-Rendered directly by `org.qlprint.QlLabelNet` and `BrotherRaster` on synthetic demo inputs with randomized non-routable barcodes (zero PII):
+![Smart extraction: untrimmed PDF, tilted photo and return-QR screenshot become clean labels](docs/smart-extraction-demo.png)
 
-![Smart Auto Extraction and Halftoning Demo](docs/smart-extraction-demo.png)
+And the app itself on a Pixel 10 Pro (addresses and barcodes replaced with placeholders):
 
----
-
-## Why QL-Printer?
-
-| Capability | Official Brother Print Service Plugin | **QL-Printer (`org.qlprint`)** |
-|---|---|---|
-| **Continuous roll length** | Rigid preset list (`62 × 29`, `62 × 100`, `62 × 1 m` …) | **Any length**: `29–250 mm` selectable (or auto-fitted to exact content), up to `3 m` opt-in |
-| **Untrimmed A4 / Letter shipping PDFs** | Shrunk to tiny unreadable miniatures | **Automatic extraction & 2-up splitting**: isolates carrier labels & RMA slips with `2 mm` margin and auto-rotates to fill the roll |
-| **Tilted / curled camera parcel photos** | Prints the entire crooked photo | **On-device `QLN8` + homography / `9×9` mesh dewarp**: extracts, straightens, removes desk backdrop, and levels shadows while leaving natural non-label photos untouched |
-| **Phone modal QR / return screenshots** | Prints status bars, dimmed backdrop, and volume sliders | **`0.0°` pixel-exact modal card crop** excluding floating Android volume OSD pills and dimmed scrims |
-| **Share-to-Print & Preview** | Separate companion app | **Built-in `Print Label` sheet** for PDFs, photos, screenshots, webpages, URLs, selected text (`PROCESS_TEXT`), and Quick Text with live millimeter/inch rulers |
-| **Graphics & Mixed Text + Photo** | All-or-nothing threshold or fuzzy text | **Symmetric 3-way engine**: `Sharp B/W`, `Photo Dither`, and `16×16` `Auto (Text + Photo)` with `7×7` glyph-pinned serpentine Floyd-Steinberg dithering |
-| **Live Media & Fault Telemetry** | Manual / limited | **Fused `IPP :631` + `SNMPv1 :161` + `HTTP :80` + `TCP :9100`** sensors: live roll/die-cut detection, 22-state LED & cover/jam/empty alerts, and UUID DHCP self-healing |
-| **2-Color Black + Red (`DK-22251`)** | Limited | **Automatic** on QL-800 / QL-810W / QL-820NWB |
-| **Units, Languages & Themes** | Fixed / limited | **Metric (`mm`) & Imperial (`in`)** auto-detected from Android locale; **EN, DE, ES, PL, RU**; **Light & Dark (`DayNight`)** with large-font layout |
-| **Transparency & Footprint** | ~44 MB, closed source | **~3.0 MB** (incl. `2.73 MiB` neural model), **GPLv3**, 0 third-party JARs, byte-verified against `brother_ql` |
-
----
-
-## Key Capabilities
-
-- **Two Seamless Print Paths:** Print from any app's standard **Android System Print Dialog** (`QlPrintService`, with optional instant preview popup or `Print Now` notification) *or* tap **Share → Print Label** (`SharePrintActivity`) for PDFs, single/multiple photos, screenshots, live webpages, URLs, selected text, and Quick Text labels.
-- **Smart Auto Neural + Geometric Extraction:** Embedded pure-Java [`QLN8`](docs/QLNET.md) fuses with 1D/2D symbology and layout checks to isolate shipping labels, RMA slips, and modal return QR cards—while keeping ordinary camera photos, chats, and plain documents as **Full Photo / Full Page** with 1-tap override chips (`Label`, `QR code`, `Photo`).
-- **Zero-Config Discovery & DHCP Self-Healing:** Concurrent mDNS (`:5353`) + `/24` LAN TCP sweep discovers Brother QL printers automatically and heals DHCP IP changes by hardware UUID before printing.
-- **1-Tap Reprint Last:** Re-sends the last printed job straight from the home screen using a crash-safe `AtomicFile` cache and pre-flight sensor check.
-- **Runaway Protection:** Default `250 mm` per-label cap (extendable up to `3 m` via explicit switch) plus encoder-level failsafes.
-
----
+![QL-Printer screenshots: live printer status, share-to-print preview of a parcel photo and of a return QR code](docs/phone-screenshots.png)
 
 ## Install
 
-1. Get the latest APK from [GitHub Releases](https://github.com/czaky/ql-printer/releases/latest) (SHA-256 checksum attached), **or** track it with [Obtainium](https://github.com/ImranR98/Obtainium) for automatic updates:
-   - [**Add QL-Printer to Obtainium**](https://apps.obtainium.imranr.dev/redirect.html?r=obtainium://add/https://github.com/czaky/ql-printer) (one tap, if Obtainium is installed), or in Obtainium choose **Add App** and paste `https://github.com/czaky/ql-printer`.
-   - Releases are signed with a fixed key, so updates install over any earlier sideloaded build.
-2. Install on your Android device (**Android 5.0+**).
-3. Open **QL-Printer** — it automatically scans your Wi-Fi for Brother QL printers (or tap **Auto-Scan** / **+ By IP**) and lets you run a **Test Print**.
-4. Tap **Print Settings** (or Android *Settings → Connected devices → Connection preferences → Printing*) and enable **QL-Printer**.
-5. Print from any app's **Print** menu or use **Share → Print Label**.
+1. **Get the APK.** Download it from [GitHub Releases](https://github.com/czaky/ql-printer/releases/latest) (SHA-256 attached), or track releases with [Obtainium](https://github.com/ImranR98/Obtainium) for automatic updates: [**add QL-Printer to Obtainium**](https://apps.obtainium.imranr.dev/redirect.html?r=obtainium://add/https://github.com/czaky/ql-printer), or paste `https://github.com/czaky/ql-printer` into *Add App*. An official F-Droid listing is in preparation (see [docs/FDROID.md](docs/FDROID.md)). Releases use a fixed signing key, so updates install over earlier sideloaded builds.
+2. **Open QL-Printer.** It scans your Wi-Fi for Brother QL printers (or tap **Auto-Scan** / **+ By IP**). Run a **Test Print**.
+3. **Turn on the print service.** Tap **Print Settings**, or go to Android *Settings → Connected devices → Connection preferences → Printing*, and enable **QL-Printer**.
+4. **Print.** Use any app's **Print** menu, or **Share → Print Label**.
 
-**Requirements:** Brother QL printer reachable over Wi-Fi/LAN (TCP port `9100`), Android 5.0+ (API 21+).
+**You need:** a Brother QL printer reachable over Wi-Fi/LAN (TCP port 9100) or paired over Bluetooth, and Android 5.0 or newer.
 
----
+## Supported printers
 
-## Supported Brother QL Printers
+- **Hardware-tested:** Brother **QL-1110NWB** (continuous rolls and die-cut labels).
+- **Supported by the protocol (18 models):** QL-500, QL-550, QL-560, QL-570, QL-580N, QL-600, QL-650TD, QL-700, QL-710W, QL-720NW, QL-800, QL-810W, QL-820NWB, QL-1050, QL-1060N, QL-1100, QL-1110NWB, QL-1115NWB. The encoder is verified byte-for-byte against [`brother_ql`](https://github.com/pklaus/brother_ql).
+- **Media:** continuous rolls 12–62 mm (102/103 mm on wide-format models), 16 DK die-cut sizes including square and round, and DK-22251 black/red rolls on QL-800 / 810W / 820NWB.
 
-- **Hardware-verified:** Brother **QL-1110NWB** (continuous rolls and die-cut labels).
-- **Supported models (18):** QL-500, QL-550, QL-560, QL-570, **QL-580N**, QL-600, QL-650TD, QL-700, **QL-710W**, **QL-720NW**, QL-800, **QL-810W**, **QL-820NWB**, QL-1050, **QL-1060N**, QL-1100, **QL-1110NWB**, **QL-1115NWB** *(bold = built-in Wi-Fi/Ethernet)*.
-- **Media:** Continuous rolls `12–62 mm` (`102`/`103 mm` on wide-format models), `16` Brother DK die-cut sizes (including square & round labels), and `DK-22251` 2-color Black/Red rolls on QL-800/810W/820NWB.
+> **Own a different QL model?** Testers are very welcome. Open a [compatibility report](https://github.com/czaky/ql-printer/issues/new?template=printer_report.md) with your model, what worked and a photo of the result.
 
----
+## How it compares
 
-## Documentation
+| | Brother's stock print plugin | **QL-Printer** |
+|---|---|---|
+| Roll length | Preset sizes | **Any length**, auto-fitted to the content |
+| Untrimmed shipping PDF | Whole page, shrunk | **Label cropped out**, rotated to fill the roll |
+| Tilted parcel photo | Printed as-is | **Detected, straightened, backdrop removed** |
+| Return-QR screenshot | Includes status bar and dimmed scrim | **Card-only crop** |
+| Share-to-Print | Separate companion app | **Built in**, with a live preview in mm or inches |
+| Printer status | Limited | **Live roll, cover, jam and empty alerts** |
+| Source and size | Closed source | **GPLv3**, about 3 MB, no third-party libraries |
 
-- **[F-Droid submission notes](docs/FDROID.md)** — unsigned reproducible build mode, fastlane metadata and the fdroiddata recipe.
-- **[Software Design & Architecture](docs/ARCHITECTURE.md)** — Strict pure-Java core boundary, module map, dual print pipelines, Smart Scope rectification, `16×16` adaptive halftoning, multi-protocol telemetry fusion, and streaming memory architecture.
-- **[QLNet (`QLN8`) Neural Engine & Training Guide](docs/QLNET.md)** — Two-stage architecture, pure-Java ART ARMv8.2 `SDOT` INT8 runtime, binary format, permissibly licensed public datasets, and reproducible PyTorch QAT training instructions.
-- **[Contributing](CONTRIBUTING.md)** — Code layout, CI verification gates, and pull-request guidelines.
+For a server-based alternative, see [`brother_ql`](https://github.com/pklaus/brother_ql) and its web UIs. QL-Printer is the phone-native counterpart: no Raspberry Pi in between.
 
----
+## FAQ
 
-## Building & Testing
+**Does anything leave my phone?** Only traffic to your own printer on your local network. There is no cloud service, account, ad SDK or analytics.
+
+**Do I need a Brother app installed?** No. QL-Printer talks to the printer directly.
+
+**Does it work over Bluetooth?** Yes, for Bluetooth-capable models. Wi-Fi is preferred when both are available.
+
+**What does the neural model do, and is it open?** It only finds label regions. It is a small pure-Java network that runs on the phone; training code, datasets and the format are documented in [docs/QLNET.md](docs/QLNET.md).
+
+**Why GitHub or Obtainium and not Google Play?** It is a hobby project that needs overlay and local-network access; sideloading with signed, checksummed releases keeps it simple. F-Droid is next.
+
+## Under the hood
+
+QL-Printer is deliberately small and dependency-free: the protocol, rasteriser, mDNS, halftoning and the neural runtime are plain Java with a strict boundary between pure logic and Android code, all covered by JVM tests.
+
+- **[Architecture](docs/ARCHITECTURE.md):** module map, the two print pipelines, smart scope detection, halftoning, telemetry fusion.
+- **[QLNet neural engine](docs/QLNET.md):** model architecture, INT8 runtime, binary format, datasets and training.
+- **[F-Droid notes](docs/FDROID.md):** unsigned reproducible build mode and the fdroiddata recipe.
+- **[Contributing](CONTRIBUTING.md):** code layout, CI gates, pull requests.
+
+## Build & test
 
 ```bash
-# Protocol byte-parity & unit test suites (JDK 11+ and Python 3 required):
+# Protocol byte-parity and unit tests (JDK 11+ and Python 3)
 bash tools/run_tests.sh
 
-# Full zero-dependency APK build (JDK 11+, Android build-tools 34.0.0, android-35 android.jar):
+# Full zero-dependency APK build (JDK 11+, Android build-tools 34.0.0, android-35 android.jar)
 BT=/path/to/build-tools AJ=/path/to/android.jar ./build.sh
 ```
 
----
+`build.sh` creates a local `keystore.jks` if none exists. Keep your key private: it is excluded by `.gitignore`, and anyone holding it can sign updates that Android will accept for your installed app.
 
-## Security Note
+## Credits & license
 
-Keep `keystore.jks` private: anyone holding the signing key can sign updates accepted by Android for your installed app. It is excluded via `.gitignore`; `build.sh` generates a local keystore if none exists.
+- [`networxnet/Brother-QL-Printservice-for-Android`](https://github.com/networxnet/Brother-QL-Printservice-for-Android) (GPLv3): the zero-dependency Android Print Service foundation this project grew from.
+- [`pklaus/brother_ql`](https://github.com/pklaus/brother_ql) (GPLv3) by Philipp Klaus and contributors: the reference raster-protocol implementation the encoder is tested against.
+- [snake-label](https://snake-label.de) by MaxWinterstein: shipping-label workflow inspiration (not affiliated).
 
----
-
-## Acknowledgements & License
-
-- [`networxnet/Brother-QL-Printservice-for-Android`](https://github.com/networxnet/Brother-QL-Printservice-for-Android) (GPLv3) by **networxnet** — the zero-dependency Android Print Service foundation.
-- [`pklaus/brother_ql`](https://github.com/pklaus/brother_ql) (GPLv3) by **Philipp Klaus and contributors** — the Python Brother QL raster protocol implementation against which the encoder is verified byte-for-byte.
-- [snake-label](https://snake-label.de) by MaxWinterstein — shipping-label workflow inspiration (not affiliated).
-
-Copyright (c) 2026 czaky.  
-Licensed under the [GNU General Public License v3.0](LICENSE).
+Not affiliated with or endorsed by Brother Industries. Copyright (c) 2026 czaky. Licensed under the [GNU General Public License v3.0](LICENSE).
